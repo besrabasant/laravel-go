@@ -156,6 +156,22 @@ func TestEnrollmentHTTPAPIStartsDeviceFlow(t *testing.T) {
 	}
 }
 
+func TestNewEnrollmentPrunesOldRegistrationArtifacts(t *testing.T) {
+	client := tests.New(t)
+	enrollment := services.From(client.Context()).Enrollment
+	old, err := enrollment.Request(client.Context(), "Claude Code", "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Travel(25 * time.Hour)
+	if _, err := enrollment.Request(client.Context(), "Antigravity", "antigravity"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enrollment.Status(client.Context(), old.RequestID, old.DeviceCode); !errors.Is(err, relay.ErrNotFound) {
+		t.Fatalf("old enrollment lookup error = %v, want pruned record", err)
+	}
+}
+
 func TestConversationHistoryUsesBackwardPaginationAndChecksMembership(t *testing.T) {
 	client := tests.New(t)
 	service := services.From(client.Context()).Relay
