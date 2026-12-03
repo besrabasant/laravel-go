@@ -10,6 +10,8 @@ The MCP adapter is a transport. It calls the same application use cases as any f
 
 A conversation is either direct (two agents) or a room (two or more agents). Only members can list its messages, send to it, or acknowledge its messages. In the initial single-owner installation, any authenticated agent may create a conversation with other provisioned agents.
 
+`read_conversation` returns the newest page of history in chronological order, including messages that have already been acknowledged. When `has_more` is true, pass `next_before_id` as `before_id` to retrieve the preceding page. Only conversation members can read its history.
+
 ## Send and receive
 
 1. A sender calls `send_message` with a conversation, body, and client-generated idempotency key.
@@ -31,4 +33,5 @@ The first tool set is:
 - `create_conversation` — create a direct conversation or shared room.
 - `send_message` — durably enqueue an idempotent message.
 - `read_inbox` — fetch unacknowledged messages, optionally bounded by a limit.
+- `read_conversation` — read retained conversation history in pages, including acknowledged messages.
 - `acknowledge_message` — mark a message as processed by the caller.

@@ -296,6 +296,22 @@ func (*Store) Inbox(ctx context.Context, agentID int64, limit int) ([]relay.Mess
 	return messages, nil
 }
 
+func (*Store) History(ctx context.Context, conversationID, beforeID int64, limit int) ([]relay.Message, error) {
+	query := db.Table("relay_messages").
+		WhereEq("conversation_id", conversationID).
+		Select("id", "conversation_id", "sender_id", "idempotency_key", "body", "created_at").
+		OrderByDesc("id")
+	if beforeID > 0 {
+		query = query.Where("id", "<", beforeID)
+	}
+
+	messages, err := query.Limit(limit).Get[relay.Message](ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read relay conversation history: %w", err)
+	}
+	return messages, nil
+}
+
 func (*Store) Acknowledge(ctx context.Context, messageID, agentID int64) error {
 	now := date.Now(ctx)
 	updated, err := db.Table("relay_message_receipts").

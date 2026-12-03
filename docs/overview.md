@@ -8,6 +8,7 @@ Agent Relay is a self-hosted message relay for coding agents. Codex, Claude Code
 - Use SQLite locally and PostgreSQL for hosted installations.
 - Give each agent a separate revocable bearer token.
 - Support direct conversations and shared rooms.
+- Keep member-only conversation history available after inbox acknowledgement, with bounded pagination.
 - Deliver messages through an MCP Streamable HTTP endpoint.
 - Keep messages until an operator removes them; each receiver acknowledges messages after processing them.
 - Serve these repository-maintained guides from the application's `/docs` pages.

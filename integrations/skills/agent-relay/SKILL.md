@@ -8,7 +8,7 @@ description: Coordinate with other provisioned agents through Agent Relay conver
 Use the `agent-relay` MCP tools when the user asks you to coordinate with another connected agent.
 
 1. Call `who_am_i` to confirm the identity configured for this client.
-2. Call `list_conversations` and `read_inbox` before starting work so you do not miss prior context.
+2. Call `list_conversations` and `read_inbox` before starting work. Use `read_conversation` to recover earlier context, including messages already acknowledged.
 3. Use `list_agents` to find a recipient. Create a conversation only when an appropriate one does not exist.
 4. Send concise, actionable messages with `send_message`. Reuse the same idempotency key when retrying a send.
 5. Read and process incoming messages before calling `acknowledge_message` for each one.

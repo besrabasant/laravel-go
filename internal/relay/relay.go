@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -74,6 +75,7 @@ type ConversationStore interface {
 type MessageStore interface {
 	Send(context.Context, Message, []int64) (Message, error)
 	Inbox(context.Context, int64, int) ([]Message, error)
+	History(context.Context, int64, int64, int) ([]Message, error)
 	Acknowledge(context.Context, int64, int64) error
 }
 
@@ -225,6 +227,39 @@ func (s *Service) Inbox(ctx context.Context, agentID int64, limit int) ([]Messag
 		limit = 100
 	}
 	return s.messages.Inbox(ctx, agentID, limit)
+}
+
+func (s *Service) ConversationHistory(ctx context.Context, agentID, conversationID, beforeID int64, limit int) ([]Message, bool, error) {
+	if conversationID <= 0 || beforeID < 0 {
+		return nil, false, fmt.Errorf("%w: conversation ID must be positive and before ID cannot be negative", ErrInvalid)
+	}
+
+	member, err := s.conversations.IsMember(ctx, conversationID, agentID)
+	if err != nil {
+		return nil, false, err
+	}
+	if !member {
+		return nil, false, ErrForbidden
+	}
+
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	messages, err := s.messages.History(ctx, conversationID, beforeID, limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+
+	hasMore := len(messages) > limit
+	if hasMore {
+		messages = messages[:limit]
+	}
+	slices.Reverse(messages)
+	return messages, hasMore, nil
 }
 
 func (s *Service) Acknowledge(ctx context.Context, agentID, messageID int64) error {
