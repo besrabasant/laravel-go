@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
@@ -310,6 +311,22 @@ func (*Store) History(ctx context.Context, conversationID, beforeID int64, limit
 		return nil, fmt.Errorf("read relay conversation history: %w", err)
 	}
 	return messages, nil
+}
+
+func (*Store) CountBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	count, err := db.Table("relay_messages").WhereLt("created_at", cutoff).Count(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("count relay messages before cutoff: %w", err)
+	}
+	return int64(count), nil
+}
+
+func (*Store) DeleteBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	deleted, err := db.Table("relay_messages").WhereLt("created_at", cutoff).Delete(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("purge relay messages before cutoff: %w", err)
+	}
+	return deleted, nil
 }
 
 func (*Store) Acknowledge(ctx context.Context, messageID, agentID int64) error {

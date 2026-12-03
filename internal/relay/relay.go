@@ -76,6 +76,8 @@ type MessageStore interface {
 	Send(context.Context, Message, []int64) (Message, error)
 	Inbox(context.Context, int64, int) ([]Message, error)
 	History(context.Context, int64, int64, int) ([]Message, error)
+	CountBefore(context.Context, time.Time) (int64, error)
+	DeleteBefore(context.Context, time.Time) (int64, error)
 	Acknowledge(context.Context, int64, int64) error
 }
 
@@ -260,6 +262,20 @@ func (s *Service) ConversationHistory(ctx context.Context, agentID, conversation
 	}
 	slices.Reverse(messages)
 	return messages, hasMore, nil
+}
+
+func (s *Service) MessagesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	if cutoff.IsZero() {
+		return 0, fmt.Errorf("%w: message cutoff is required", ErrInvalid)
+	}
+	return s.messages.CountBefore(ctx, cutoff)
+}
+
+func (s *Service) PurgeMessagesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	if cutoff.IsZero() {
+		return 0, fmt.Errorf("%w: message cutoff is required", ErrInvalid)
+	}
+	return s.messages.DeleteBefore(ctx, cutoff)
 }
 
 func (s *Service) Acknowledge(ctx context.Context, agentID, messageID int64) error {
