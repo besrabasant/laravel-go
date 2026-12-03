@@ -1,0 +1,246 @@
+package relay
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+var (
+	ErrNotFound  = errors.New("relay resource not found")
+	ErrForbidden = errors.New("agent cannot access this resource")
+	ErrInvalid   = errors.New("invalid relay input")
+	ErrConflict  = errors.New("relay resource conflicts with existing data")
+)
+
+type ConversationKind string
+
+const (
+	DirectConversation ConversationKind = "direct"
+	RoomConversation   ConversationKind = "room"
+)
+
+type Agent struct {
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type IssuedToken struct {
+	ID      int64
+	AgentID int64
+	Secret  string
+}
+
+type Conversation struct {
+	ID        int64            `json:"id"`
+	Kind      ConversationKind `json:"kind"`
+	Name      string           `json:"name,omitempty"`
+	CreatedBy int64            `json:"created_by"`
+	CreatedAt time.Time        `json:"created_at"`
+}
+
+type Message struct {
+	ID             int64     `json:"id"`
+	ConversationID int64     `json:"conversation_id"`
+	SenderID       int64     `json:"sender_id"`
+	IdempotencyKey string    `json:"idempotency_key"`
+	Body           string    `json:"body"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+type AgentStore interface {
+	CreateAgent(context.Context, string, string) (Agent, int64, error)
+	IssueToken(context.Context, int64, string) (int64, error)
+	Find(context.Context, int64) (Agent, error)
+	FindByTokenHash(context.Context, string) (Agent, error)
+	List(context.Context) ([]Agent, error)
+	RevokeToken(context.Context, int64) error
+}
+
+type ConversationStore interface {
+	CreateConversation(context.Context, Conversation, []int64) (Conversation, error)
+	ListForAgent(context.Context, int64) ([]Conversation, error)
+	IsMember(context.Context, int64, int64) (bool, error)
+	Recipients(context.Context, int64, int64) ([]int64, error)
+}
+
+type MessageStore interface {
+	Send(context.Context, Message, []int64) (Message, error)
+	Inbox(context.Context, int64, int) ([]Message, error)
+	Acknowledge(context.Context, int64, int64) error
+}
+
+type Service struct {
+	agents        AgentStore
+	conversations ConversationStore
+	messages      MessageStore
+}
+
+func New(agents AgentStore, conversations ConversationStore, messages MessageStore) *Service {
+	return &Service{agents: agents, conversations: conversations, messages: messages}
+}
+
+func (s *Service) CreateAgent(ctx context.Context, name string) (Agent, IssuedToken, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 80 {
+		return Agent{}, IssuedToken{}, fmt.Errorf("%w: agent name must be 1 to 80 characters", ErrInvalid)
+	}
+
+	secret, hash, err := newToken()
+	if err != nil {
+		return Agent{}, IssuedToken{}, fmt.Errorf("generate agent token: %w", err)
+	}
+
+	agent, tokenID, err := s.agents.CreateAgent(ctx, name, hash)
+	if err != nil {
+		return Agent{}, IssuedToken{}, err
+	}
+
+	return agent, IssuedToken{ID: tokenID, AgentID: agent.ID, Secret: secret}, nil
+}
+
+func (s *Service) Authenticate(ctx context.Context, secret string) (Agent, error) {
+	if len(secret) < 16 || len(secret) > 128 {
+		return Agent{}, ErrForbidden
+	}
+
+	hash := sha256.Sum256([]byte(secret))
+	agent, err := s.agents.FindByTokenHash(ctx, hex.EncodeToString(hash[:]))
+	if errors.Is(err, ErrNotFound) {
+		return Agent{}, ErrForbidden
+	}
+	return agent, err
+}
+
+func (s *Service) Agent(ctx context.Context, id int64) (Agent, error) {
+	return s.agents.Find(ctx, id)
+}
+
+func (s *Service) Agents(ctx context.Context) ([]Agent, error) {
+	return s.agents.List(ctx)
+}
+
+func (s *Service) RevokeToken(ctx context.Context, id int64) error {
+	return s.agents.RevokeToken(ctx, id)
+}
+
+func (s *Service) IssueToken(ctx context.Context, agentID int64) (IssuedToken, error) {
+	secret, hash, err := newToken()
+	if err != nil {
+		return IssuedToken{}, fmt.Errorf("generate agent token: %w", err)
+	}
+	tokenID, err := s.agents.IssueToken(ctx, agentID, hash)
+	if err != nil {
+		return IssuedToken{}, err
+	}
+	return IssuedToken{ID: tokenID, AgentID: agentID, Secret: secret}, nil
+}
+
+func (s *Service) CreateConversation(ctx context.Context, creatorID int64, kind ConversationKind, name string, participants []int64) (Conversation, error) {
+	if kind != DirectConversation && kind != RoomConversation {
+		return Conversation{}, fmt.Errorf("%w: conversation kind must be direct or room", ErrInvalid)
+	}
+	if kind == DirectConversation && len(participants) != 1 {
+		return Conversation{}, fmt.Errorf("%w: a direct conversation needs one other agent", ErrInvalid)
+	}
+	if kind == RoomConversation && (len(participants) < 1 || len(participants) > 99) {
+		return Conversation{}, fmt.Errorf("%w: a room needs 2 to 100 agents", ErrInvalid)
+	}
+
+	name = strings.TrimSpace(name)
+	if kind == RoomConversation && (name == "" || len(name) > 120) {
+		return Conversation{}, fmt.Errorf("%w: room name must be 1 to 120 characters", ErrInvalid)
+	}
+	if kind == DirectConversation {
+		name = ""
+	}
+
+	memberSet := map[int64]struct{}{creatorID: {}}
+	for _, id := range participants {
+		if id <= 0 {
+			return Conversation{}, fmt.Errorf("%w: agent IDs must be positive", ErrInvalid)
+		}
+		if _, exists := memberSet[id]; exists {
+			return Conversation{}, fmt.Errorf("%w: conversation participants must be unique", ErrInvalid)
+		}
+		memberSet[id] = struct{}{}
+	}
+	memberIDs := make([]int64, 0, len(memberSet))
+	for id := range memberSet {
+		memberIDs = append(memberIDs, id)
+	}
+
+	return s.conversations.CreateConversation(ctx, Conversation{
+		Kind:      kind,
+		Name:      name,
+		CreatedBy: creatorID,
+	}, memberIDs)
+}
+
+func (s *Service) Conversations(ctx context.Context, agentID int64) ([]Conversation, error) {
+	return s.conversations.ListForAgent(ctx, agentID)
+}
+
+func (s *Service) SendMessage(ctx context.Context, senderID, conversationID int64, key, body string) (Message, error) {
+	key = strings.TrimSpace(key)
+	if len(key) < 1 || len(key) > 128 {
+		return Message{}, fmt.Errorf("%w: idempotency key must be 1 to 128 characters", ErrInvalid)
+	}
+	if strings.TrimSpace(body) == "" || len(body) > 32*1024 {
+		return Message{}, fmt.Errorf("%w: message body must be 1 to 32768 bytes", ErrInvalid)
+	}
+
+	member, err := s.conversations.IsMember(ctx, conversationID, senderID)
+	if err != nil {
+		return Message{}, err
+	}
+	if !member {
+		return Message{}, ErrForbidden
+	}
+
+	recipients, err := s.conversations.Recipients(ctx, conversationID, senderID)
+	if err != nil {
+		return Message{}, err
+	}
+	return s.messages.Send(ctx, Message{
+		ConversationID: conversationID,
+		SenderID:       senderID,
+		IdempotencyKey: key,
+		Body:           body,
+	}, recipients)
+}
+
+func (s *Service) Inbox(ctx context.Context, agentID int64, limit int) ([]Message, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	return s.messages.Inbox(ctx, agentID, limit)
+}
+
+func (s *Service) Acknowledge(ctx context.Context, agentID, messageID int64) error {
+	if messageID <= 0 {
+		return fmt.Errorf("%w: message ID must be positive", ErrInvalid)
+	}
+	return s.messages.Acknowledge(ctx, messageID, agentID)
+}
+
+func newToken() (string, string, error) {
+	bytes := make([]byte, 32)
+	if _, err := rand.Read(bytes); err != nil {
+		return "", "", err
+	}
+
+	secret := "relay_" + base64.RawURLEncoding.EncodeToString(bytes)
+	hash := sha256.Sum256([]byte(secret))
+	return secret, hex.EncodeToString(hash[:]), nil
+}

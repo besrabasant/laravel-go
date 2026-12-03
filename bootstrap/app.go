@@ -6,6 +6,7 @@ import (
 	"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/db/postgres"
+	"go.laravel.com/db/sqlite"
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
@@ -26,6 +27,7 @@ func Options() laravel.Options {
 		Routes: laravel.Routes{
 			Web:      routes.Web,
 			API:      routes.API,
+			Bare:     routes.Bare,
 			Channels: routes.Channels,
 			Health:   "/up",
 		},
@@ -39,7 +41,7 @@ func Options() laravel.Options {
 		},
 		Views: resources.Views,
 
-		Drivers:    []db.Driver{postgres.Driver},
+		Drivers:    []db.Driver{postgres.Driver, sqlite.Driver},
 		Migrations: migrations.All,
 		Schema:     schema.Dumps,
 		Seeders:    seeders.All,
