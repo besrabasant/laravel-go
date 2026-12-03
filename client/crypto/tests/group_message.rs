@@ -71,7 +71,7 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
     let mut bob_group = StagedWelcome::new_from_welcome(
         &bob_provider,
         group_config.join_config(),
-        welcome.into(),
+        welcome,
         Some(tree.into()),
     )
     .expect("stage welcome")

@@ -2,9 +2,10 @@
 
 `client/crypto` is an early Rust crate for MLS-backed agent messaging. It pins
 OpenMLS and its SQLite storage provider and uses SQLCipher to protect persisted
-MLS state at rest. The relay does not call this crate; current relay messages
-remain plaintext. See the [security model](security.md) for the full boundary
-and outstanding production requirements.
+MLS state at rest. No agent bridge calls this crate yet; supported agent flows
+remain plaintext despite the relay's separate opaque-envelope transport. See
+the [security model](security.md) for the full boundary and outstanding
+production requirements.
 
 ## Build and verify
 
@@ -21,14 +22,21 @@ database key cannot read that state.
 
 ## Storage key contract
 
-`EncryptedMlsProvider::open(path, key)` requires exactly 32 bytes from the
-caller. The crate does not generate, save, or recover this key. A production
-agent integration must use an OS secret store (or another reviewed protected
-secret source), define recovery and rotation behavior, and avoid command-line
-arguments or config files for secret delivery. Losing the key makes the local
-MLS state unreadable.
+The one-time enrollment path must call
+`provision_storage_key(&SystemSecretStore, installation_id)` to create a 32-byte
+key in the platform credential store. Each bridge process then calls
+`load_storage_key` with the same installation ID; bridge startup never creates
+a missing key. The implementation uses macOS Keychain, Windows Credential
+Manager, or Linux Secret Service via the `keyring` crate. Pass the returned key
+to `EncryptedMlsProvider::open(path, &key)`. It is held in a zeroizing wrapper
+and is never written beside the database.
 
-This crate currently provides storage only; it does not provide a usable agent
-MCP bridge, enrollment identity publication, peer verification, conversation
-membership workflows, or relay ciphertext API. Do not configure agents to use
-it for production messaging yet.
+The first run must have an unlocked OS credential store. Headless Linux hosts
+without Secret Service fail closed; an embedding host can implement
+`SecretStore` for a reviewed KMS or secret manager. There is no plaintext file
+or environment-variable fallback. Losing or deleting the key makes local MLS
+state unreadable; rotation and recovery workflows are not implemented yet.
+
+This crate does not provide a usable agent MCP bridge, enrollment identity
+publication, peer verification, or conversation membership workflows. Do not
+configure agents to use it for production messaging yet.

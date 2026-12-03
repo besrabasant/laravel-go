@@ -13,6 +13,12 @@ use rusqlite::Connection;
 use serde::{Serialize, de::DeserializeOwned};
 use tls_codec::{Deserialize, Serialize as TlsSerialize};
 
+mod secrets;
+
+pub use secrets::{
+    SecretStore, StorageKeyError, SystemSecretStore, load_storage_key, provision_storage_key,
+};
+
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
     #[error("SQLCipher support is unavailable in the linked SQLite library")]
