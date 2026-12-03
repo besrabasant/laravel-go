@@ -3,6 +3,7 @@ package feature_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"app/internal/relay"
@@ -63,6 +64,10 @@ func TestAgentsExchangeMessagesWithAtLeastOnceAcknowledgements(t *testing.T) {
 	if err != nil || len(inbox) != 0 {
 		t.Fatalf("Inbox() after acknowledgement = (%+v, %v), want empty", inbox, err)
 	}
+	history, hasMore, err := service.ConversationHistory(client.Context(), receiver.ID, conversation.ID, 0, 50)
+	if err != nil || hasMore || len(history) != 1 || history[0].ID != message.ID {
+		t.Fatalf("ConversationHistory() = (%+v, %v, %v), want acknowledged message %d", history, hasMore, err, message.ID)
+	}
 
 	if err := service.RevokeToken(client.Context(), senderToken.ID); err != nil {
 		t.Fatal(err)
@@ -76,6 +81,56 @@ func TestAgentsExchangeMessagesWithAtLeastOnceAcknowledgements(t *testing.T) {
 	}
 	if _, err := service.Authenticate(client.Context(), rotated.Secret); err != nil {
 		t.Fatalf("Authenticate() with replacement token: %v", err)
+	}
+}
+
+func TestConversationHistoryUsesBackwardPaginationAndChecksMembership(t *testing.T) {
+	client := tests.New(t)
+	service := services.From(client.Context()).Relay
+	sender, _, err := service.CreateAgent(client.Context(), "Codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver, _, err := service.CreateAgent(client.Context(), "Claude Code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outsider, _, err := service.CreateAgent(client.Context(), "Antigravity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := service.CreateConversation(client.Context(), sender.ID, relay.DirectConversation, "", []int64{receiver.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	messages := make([]relay.Message, 0, 3)
+	for i, body := range []string{"first", "second", "third"} {
+		message, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, fmt.Sprintf("history-%d", i+1), body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		messages = append(messages, message)
+		if err := service.Acknowledge(client.Context(), receiver.ID, message.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	page, hasMore, err := service.ConversationHistory(client.Context(), receiver.ID, conversation.ID, 0, 2)
+	if err != nil || !hasMore || len(page) != 2 || page[0].ID != messages[1].ID || page[1].ID != messages[2].ID {
+		t.Fatalf("latest history page = (%+v, %v, %v), want second and third messages with more", page, hasMore, err)
+	}
+
+	previous, hasMore, err := service.ConversationHistory(client.Context(), receiver.ID, conversation.ID, page[0].ID, 2)
+	if err != nil || hasMore || len(previous) != 1 || previous[0].ID != messages[0].ID {
+		t.Fatalf("previous history page = (%+v, %v, %v), want first message with no more", previous, hasMore, err)
+	}
+
+	if _, _, err := service.ConversationHistory(client.Context(), outsider.ID, conversation.ID, 0, 2); !errors.Is(err, relay.ErrForbidden) {
+		t.Fatalf("outsider history error = %v, want forbidden", err)
+	}
+	if _, _, err := service.ConversationHistory(client.Context(), receiver.ID, conversation.ID, -1, 2); !errors.Is(err, relay.ErrInvalid) {
+		t.Fatalf("negative cursor error = %v, want invalid", err)
 	}
 }
 
@@ -102,6 +157,11 @@ func TestMCPExposesAuthenticatedRelayTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	authed.PostBody("/mcp", "application/json", initialize).AssertOK().AssertJSONPath("result.serverInfo.name", "agent-relay")
+	toolList, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authed.PostBody("/mcp", "application/json", toolList).AssertOK().AssertSee("read_conversation")
 
 	callTool, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
