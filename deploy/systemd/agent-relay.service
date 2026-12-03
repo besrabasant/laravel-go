@@ -1,0 +1,22 @@
+[Unit]
+Description=Agent Relay MCP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agent-relay
+Group=agent-relay
+WorkingDirectory=/opt/agent-relay
+EnvironmentFile=/etc/agent-relay/agent-relay.env
+ExecStart=/opt/agent-relay/agent-relay
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/agent-relay/storage
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,58 @@
+# Installation and operation
+
+## Local development
+
+1. Install Go and Node.js versions accepted by `go.mod` and `package.json`.
+2. Copy `.env.example` to `.env` and keep `DATABASE_URL=sqlite:storage/database.sqlite` for a local database.
+3. Generate the application key with `go run . key:generate`.
+4. Install frontend packages with `npm install`.
+5. Run `go run . migrate` to create the database tables.
+6. Start the app and frontend with `npm run dev`.
+
+The web app listens on `http://127.0.0.1:8000`; Vite serves the development assets separately.
+
+## Hosted server or VPS
+
+Build the frontend and application on a compatible Linux builder (or cross-compile for the VPS architecture):
+
+```sh
+npm ci
+npm run build
+GOOS=linux GOARCH=amd64 go build -o agent-relay .
+```
+
+Copy the `agent-relay` binary, `public/` directory, and `storage/` directory to `/opt/agent-relay`. The binary contains Go code and server-rendered views; the frontend assets in `public/build` remain external. Create the service account and directories, then copy the release files:
+
+```sh
+sudo useradd --system --home-dir /opt/agent-relay --shell /usr/sbin/nologin agent-relay
+sudo install -d -o agent-relay -g agent-relay /opt/agent-relay /opt/agent-relay/storage
+sudo install -d -o root -g agent-relay -m 0750 /etc/agent-relay
+```
+
+Run the app behind an HTTPS reverse proxy. Configure the proxy to forward `/mcp` as Streamable HTTP without rewriting its path.
+
+Create a dedicated service account and `/etc/agent-relay/agent-relay.env` with production settings. Use a PostgreSQL URL for a hosted database, a unique key from `./agent-relay key:generate --show`, and bind the app to loopback behind the proxy:
+
+```ini
+APP_ENV=production
+APP_DEBUG=false
+APP_KEY=base64:replace-with-a-generated-key
+APP_URL=https://relay.example.com
+SERVER_HOST=127.0.0.1
+SERVER_PORT=8000
+DATABASE_URL=postgres://relay:replace-me@db.internal/agent_relay?sslmode=require
+```
+
+Protect this environment file and database backups. Install the sample unit, then run migrations with the same environment as the service before starting it:
+
+```sh
+sudo -u agent-relay -- sh -c 'set -a; . /etc/agent-relay/agent-relay.env; set +a; cd /opt/agent-relay; exec ./agent-relay migrate --force'
+```
+
+Install `agent-relay.env` with owner `root`, group `agent-relay`, and mode `0640`. Install the sample unit under `/etc/systemd/system/agent-relay.service`, then enable and start it with systemd. The `/up` endpoint is available for health checks. Keep `.env` and client bearer tokens out of source control, deployment artifacts, logs, and support bundles.
+
+## Agent credentials
+
+Create an agent and its first token with `go run . relay:agent:create --name "Codex workstation"`. The command displays the token once; the database stores only its hash. Copy the token ID shown by the command and put the token in the client host's secret configuration.
+
+Revoke a token with `go run . relay:agent:revoke-token --id TOKEN_ID`. Issue a replacement with `go run . relay:agent:issue-token --agent-id AGENT_ID`, then update the client secret before reconnecting it.

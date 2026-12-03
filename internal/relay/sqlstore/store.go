@@ -1,0 +1,346 @@
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+
+	"go.laravel.com/date"
+	"go.laravel.com/db"
+
+	"app/internal/relay"
+)
+
+type Store struct{}
+
+func New() *Store {
+	return &Store{}
+}
+
+func (*Store) CreateAgent(ctx context.Context, name, tokenHash string) (relay.Agent, int64, error) {
+	var agent relay.Agent
+	var tokenID int64
+	now := date.Now(ctx)
+
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		var err error
+		agent.ID, err = db.Table("relay_agents").InsertGetID(ctx, db.Values{
+			"name":       name,
+			"created_at": now,
+			"updated_at": now,
+		})
+		if err != nil {
+			return err
+		}
+
+		tokenID, err = db.Table("relay_agent_tokens").InsertGetID(ctx, db.Values{
+			"agent_id":   agent.ID,
+			"token_hash": tokenHash,
+			"created_at": now,
+			"updated_at": now,
+		})
+		if err != nil {
+			return err
+		}
+
+		agent.Name = name
+		agent.CreatedAt = now
+		return nil
+	})
+	if err != nil {
+		if count, countErr := db.Table("relay_agents").WhereEq("name", name).Count(ctx); countErr == nil && count > 0 {
+			return relay.Agent{}, 0, relay.ErrConflict
+		}
+		return relay.Agent{}, 0, fmt.Errorf("create relay agent: %w", err)
+	}
+
+	return agent, tokenID, nil
+}
+
+func (*Store) Find(ctx context.Context, id int64) (relay.Agent, error) {
+	agent, err := db.Table("relay_agents").WhereEq("id", id).First[relay.Agent](ctx)
+	return agent, mapNotFound(err)
+}
+
+func (*Store) FindByTokenHash(ctx context.Context, tokenHash string) (relay.Agent, error) {
+	agent, err := db.Table("relay_agent_tokens").
+		Join("relay_agents", "relay_agent_tokens.agent_id", "=", "relay_agents.id").
+		WhereEq("relay_agent_tokens.token_hash", tokenHash).
+		WhereNull("relay_agent_tokens.revoked_at").
+		Select("relay_agents.id as id", "relay_agents.name as name", "relay_agents.created_at as created_at").
+		First[relay.Agent](ctx)
+	return agent, mapNotFound(err)
+}
+
+func (*Store) IssueToken(ctx context.Context, agentID int64, tokenHash string) (int64, error) {
+	if _, err := db.Table("relay_agents").WhereEq("id", agentID).First[relay.Agent](ctx); err != nil {
+		return 0, mapNotFound(err)
+	}
+
+	now := date.Now(ctx)
+	tokenID, err := db.Table("relay_agent_tokens").InsertGetID(ctx, db.Values{
+		"agent_id":   agentID,
+		"token_hash": tokenHash,
+		"created_at": now,
+		"updated_at": now,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("issue relay agent token: %w", err)
+	}
+	return tokenID, nil
+}
+
+func (*Store) List(ctx context.Context) ([]relay.Agent, error) {
+	agents, err := db.Table("relay_agents").OrderBy("name").Get[relay.Agent](ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list relay agents: %w", err)
+	}
+	return agents, nil
+}
+
+func (*Store) RevokeToken(ctx context.Context, id int64) error {
+	now := date.Now(ctx)
+	updated, err := db.Table("relay_agent_tokens").WhereEq("id", id).WhereNull("revoked_at").Update(ctx, db.Values{
+		"revoked_at": now,
+		"updated_at": now,
+	})
+	if err != nil {
+		return fmt.Errorf("revoke relay agent token: %w", err)
+	}
+	if updated == 0 {
+		return relay.ErrNotFound
+	}
+	return nil
+}
+
+func (*Store) CreateConversation(ctx context.Context, conversation relay.Conversation, memberIDs []int64) (relay.Conversation, error) {
+	var result relay.Conversation
+	now := date.Now(ctx)
+	memberIDs = slices.Clone(memberIDs)
+	slices.Sort(memberIDs)
+
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		agents, err := db.Table("relay_agents").WhereIn("id", memberIDs).Get[relay.Agent](ctx)
+		if err != nil {
+			return err
+		}
+		if len(agents) != len(memberIDs) {
+			return relay.ErrNotFound
+		}
+
+		id, err := db.Table("relay_conversations").InsertGetID(ctx, db.Values{
+			"kind":       conversation.Kind,
+			"name":       conversation.Name,
+			"created_by": conversation.CreatedBy,
+			"created_at": now,
+			"updated_at": now,
+		})
+		if err != nil {
+			return err
+		}
+
+		members := make([]db.Values, 0, len(memberIDs))
+		for _, agentID := range memberIDs {
+			members = append(members, db.Values{
+				"conversation_id": id,
+				"agent_id":        agentID,
+				"created_at":      now,
+				"updated_at":      now,
+			})
+		}
+		if err := db.Table("relay_conversation_members").Insert(ctx, members...); err != nil {
+			return err
+		}
+
+		result = conversation
+		result.ID = id
+		result.CreatedAt = now
+		return nil
+	})
+	if err != nil {
+		return relay.Conversation{}, fmt.Errorf("create relay conversation: %w", err)
+	}
+	return result, nil
+}
+
+func (*Store) ListForAgent(ctx context.Context, agentID int64) ([]relay.Conversation, error) {
+	conversations, err := db.Table("relay_conversation_members").
+		Join("relay_conversations", "relay_conversation_members.conversation_id", "=", "relay_conversations.id").
+		WhereEq("relay_conversation_members.agent_id", agentID).
+		Select(
+			"relay_conversations.id as id",
+			"relay_conversations.kind as kind",
+			"relay_conversations.name as name",
+			"relay_conversations.created_by as created_by",
+			"relay_conversations.created_at as created_at",
+		).
+		OrderBy("relay_conversations.id").
+		Get[relay.Conversation](ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list relay conversations: %w", err)
+	}
+	return conversations, nil
+}
+
+func (*Store) IsMember(ctx context.Context, conversationID, agentID int64) (bool, error) {
+	count, err := db.Table("relay_conversation_members").
+		WhereEq("conversation_id", conversationID).
+		WhereEq("agent_id", agentID).
+		Count(ctx)
+	if err != nil {
+		return false, fmt.Errorf("check conversation membership: %w", err)
+	}
+	return count > 0, nil
+}
+
+func (*Store) Recipients(ctx context.Context, conversationID, senderID int64) ([]int64, error) {
+	type member struct {
+		AgentID int64
+	}
+	rows, err := db.Table("relay_conversation_members").
+		WhereEq("conversation_id", conversationID).
+		Where("agent_id", "!=", senderID).
+		OrderBy("agent_id").
+		Get[member](ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list conversation recipients: %w", err)
+	}
+	recipients := make([]int64, len(rows))
+	for i, row := range rows {
+		recipients[i] = row.AgentID
+	}
+	return recipients, nil
+}
+
+func (*Store) Send(ctx context.Context, message relay.Message, recipients []int64) (relay.Message, error) {
+	createdAt := date.Now(ctx)
+	var result relay.Message
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		stored, err := findIdempotentMessage(ctx, message.SenderID, message.IdempotencyKey)
+		if err == nil {
+			if stored.ConversationID != message.ConversationID || stored.Body != message.Body {
+				return relay.ErrConflict
+			}
+			result = stored
+			return nil
+		}
+		if !errors.Is(err, relay.ErrNotFound) {
+			return err
+		}
+
+		id, err := db.Table("relay_messages").InsertGetID(ctx, db.Values{
+			"conversation_id": message.ConversationID,
+			"sender_id":       message.SenderID,
+			"idempotency_key": message.IdempotencyKey,
+			"body":            message.Body,
+			"created_at":      createdAt,
+			"updated_at":      createdAt,
+		})
+		if err != nil {
+			return err
+		}
+
+		receipts := make([]db.Values, 0, len(recipients))
+		for _, recipientID := range recipients {
+			receipts = append(receipts, db.Values{
+				"message_id":   id,
+				"recipient_id": recipientID,
+				"created_at":   createdAt,
+				"updated_at":   createdAt,
+			})
+		}
+		if err := db.Table("relay_message_receipts").Insert(ctx, receipts...); err != nil {
+			return err
+		}
+
+		result = message
+		result.ID = id
+		result.CreatedAt = createdAt
+		return nil
+	})
+	if err == nil {
+		return result, nil
+	}
+
+	stored, findErr := findIdempotentMessage(ctx, message.SenderID, message.IdempotencyKey)
+	if findErr == nil {
+		if stored.ConversationID != message.ConversationID || stored.Body != message.Body {
+			return relay.Message{}, relay.ErrConflict
+		}
+		return stored, nil
+	}
+	return relay.Message{}, fmt.Errorf("store relay message: %w", err)
+}
+
+func (*Store) Inbox(ctx context.Context, agentID int64, limit int) ([]relay.Message, error) {
+	messages, err := db.Table("relay_message_receipts").
+		Join("relay_messages", "relay_message_receipts.message_id", "=", "relay_messages.id").
+		WhereEq("relay_message_receipts.recipient_id", agentID).
+		WhereNull("relay_message_receipts.acknowledged_at").
+		Select(
+			"relay_messages.id as id",
+			"relay_messages.conversation_id as conversation_id",
+			"relay_messages.sender_id as sender_id",
+			"relay_messages.idempotency_key as idempotency_key",
+			"relay_messages.body as body",
+			"relay_messages.created_at as created_at",
+		).
+		OrderBy("relay_messages.id").
+		Limit(limit).
+		Get[relay.Message](ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read relay inbox: %w", err)
+	}
+	return messages, nil
+}
+
+func (*Store) Acknowledge(ctx context.Context, messageID, agentID int64) error {
+	now := date.Now(ctx)
+	updated, err := db.Table("relay_message_receipts").
+		WhereEq("message_id", messageID).
+		WhereEq("recipient_id", agentID).
+		WhereNull("acknowledged_at").
+		Update(ctx, db.Values{"acknowledged_at": now, "updated_at": now})
+	if err != nil {
+		return fmt.Errorf("acknowledge relay message: %w", err)
+	}
+	if updated > 0 {
+		return nil
+	}
+
+	count, err := db.Table("relay_message_receipts").
+		WhereEq("message_id", messageID).
+		WhereEq("recipient_id", agentID).
+		Count(ctx)
+	if err != nil {
+		return fmt.Errorf("check relay message receipt: %w", err)
+	}
+	if count == 0 {
+		return relay.ErrNotFound
+	}
+	return nil
+}
+
+func findIdempotentMessage(ctx context.Context, senderID int64, key string) (relay.Message, error) {
+	message, err := db.Table("relay_messages").
+		WhereEq("sender_id", senderID).
+		WhereEq("idempotency_key", key).
+		First[relay.Message](ctx)
+	return message, mapNotFound(err)
+}
+
+func mapNotFound(err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return relay.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("query relay database: %w", err)
+	}
+	return nil
+}
+
+var _ relay.AgentStore = (*Store)(nil)
+var _ relay.ConversationStore = (*Store)(nil)
+var _ relay.MessageStore = (*Store)(nil)

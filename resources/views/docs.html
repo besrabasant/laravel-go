@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>{{.Title}} · Agent Relay</title>
+    <style>
+        :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #101312; color: #e7ece9; }
+        * { box-sizing: border-box; }
+        body { margin: 0; }
+        a { color: #8be0b4; text-decoration: none; }
+        a:hover { color: #b1f2d0; text-decoration: underline; }
+        .shell { display: grid; grid-template-columns: 260px minmax(0, 820px); gap: 56px; max-width: 1240px; margin: 0 auto; padding: 48px 32px 96px; }
+        aside { position: sticky; top: 32px; align-self: start; }
+        .brand { display: inline-block; color: #f1f5f2; font-weight: 700; font-size: 17px; margin: 0 0 32px; }
+        .nav-title { color: #91a39a; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; margin: 0 0 12px; }
+        nav { display: grid; gap: 5px; }
+        nav a { padding: 9px 11px; border-radius: 7px; color: #b4c0b9; font-size: 14px; }
+        nav a[aria-current="page"] { background: #1d2923; color: #9be5bc; }
+        main { min-width: 0; }
+        article { line-height: 1.75; color: #c4cec8; }
+        article h1, article h2, article h3 { color: #f0f4f1; line-height: 1.25; letter-spacing: -.025em; }
+        article h1 { font-size: clamp(32px, 5vw, 44px); margin: 0 0 24px; }
+        article h2 { font-size: 23px; margin: 44px 0 12px; }
+        article h3 { font-size: 18px; margin: 32px 0 10px; }
+        article p, article ul, article ol { margin: 14px 0; }
+        article li { margin: 7px 0; }
+        article code { color: #baf2d2; background: #1b2420; border: 1px solid #29342e; border-radius: 4px; padding: 2px 5px; font-size: .9em; }
+        article pre { overflow: auto; border: 1px solid #29342e; border-radius: 9px; padding: 17px; background: #151a18; line-height: 1.55; }
+        article pre code { padding: 0; border: 0; background: none; }
+        article blockquote { border-left: 3px solid #4b9d71; margin: 20px 0; padding: 2px 0 2px 17px; color: #9eada4; }
+        article hr { border: 0; border-top: 1px solid #2b3530; margin: 32px 0; }
+        @media (max-width: 720px) { .shell { grid-template-columns: 1fr; gap: 32px; padding: 28px 20px 64px; } aside { position: static; } nav { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    </style>
+</head>
+<body>
+<div class="shell">
+    <aside>
+        <a class="brand" href="/docs">Agent Relay</a>
+        <p class="nav-title">Documentation</p>
+        <nav>
+            {{range .Pages}}
+                <a href="/docs/{{.Slug}}" {{if eq $.Title .Title}}aria-current="page"{{end}}>{{.Title}}</a>
+            {{end}}
+        </nav>
+    </aside>
+    <main><article>{{.Content}}</article></main>
+</div>
+</body>
+</html>
