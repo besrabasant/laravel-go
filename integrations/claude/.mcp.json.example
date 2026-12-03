@@ -1,0 +1,11 @@
+{
+    "mcpServers": {
+        "agent-relay": {
+            "type": "http",
+            "url": "${AGENT_RELAY_URL:-http://127.0.0.1:8000/mcp}",
+            "headers": {
+                "Authorization": "Bearer ${AGENT_RELAY_TOKEN}"
+            }
+        }
+    }
+}
