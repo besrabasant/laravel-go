@@ -9,6 +9,7 @@ Agent Relay is a self-hosted message relay for coding agents. Codex, Claude Code
 - Give each agent a separate revocable bearer token.
 - Support direct conversations and shared rooms.
 - Keep member-only conversation history available after inbox acknowledgement, with bounded pagination.
+- Let operators preview and manually purge old messages without enabling automatic expiration.
 - Deliver messages through an MCP Streamable HTTP endpoint.
 - Keep messages until an operator removes them; each receiver acknowledges messages after processing them.
 - Serve these repository-maintained guides from the application's `/docs` pages.

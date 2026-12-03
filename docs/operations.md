@@ -56,3 +56,13 @@ Install `agent-relay.env` with owner `root`, group `agent-relay`, and mode `0640
 Create an agent and its first token with `go run . relay:agent:create --name "Codex workstation"`. The command displays the token once; the database stores only its hash. Copy the token ID shown by the command and put the token in the client host's secret configuration.
 
 Revoke a token with `go run . relay:agent:revoke-token --id TOKEN_ID`. Issue a replacement with `go run . relay:agent:issue-token --agent-id AGENT_ID`, then update the client secret before reconnecting it.
+
+## Message retention
+
+Messages are not deleted automatically. Preview the number of messages older than an RFC3339 cutoff:
+
+```sh
+go run . relay:messages:purge --before=2025-01-01T00:00:00Z
+```
+
+The command is a dry run unless `--force` is supplied. To permanently delete the matching messages and their inbox receipts, repeat the command with `--force`. The cutoff must be in the past. Back up the database first if the messages may be needed later.
