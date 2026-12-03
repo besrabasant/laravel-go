@@ -44,6 +44,18 @@ type inboxOutput struct {
 	Messages []relay.Message `json:"messages"`
 }
 
+type historyInput struct {
+	ConversationID int64 `json:"conversation_id" jsonschema:"Conversation whose message history to read"`
+	BeforeID       int64 `json:"before_id,omitempty" jsonschema:"Exclusive message ID cursor from the previous page"`
+	Limit          int   `json:"limit,omitempty" jsonschema:"Maximum messages; defaults to 50 and is capped at 100"`
+}
+
+type historyOutput struct {
+	Messages     []relay.Message `json:"messages"`
+	HasMore      bool            `json:"has_more"`
+	NextBeforeID int64           `json:"next_before_id,omitempty"`
+}
+
 type acknowledgeInput struct {
 	MessageID int64 `json:"message_id" jsonschema:"Message ID to acknowledge after processing"`
 }
@@ -168,6 +180,25 @@ func registerTools(server *mcp.Server, relayService *relay.Service) {
 		}
 		messages, err := relayService.Inbox(ctx, id, input.Limit)
 		return nil, inboxOutput{Messages: messages}, toolError(err)
+	})
+
+	mcp.AddTool[historyInput, historyOutput](server, &mcp.Tool{
+		Name: "read_conversation", Description: "Read a member-only conversation history in chronological order using before_id for pagination",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input historyInput) (*mcp.CallToolResult, historyOutput, error) {
+		id, err := agentID(ctx)
+		if err != nil {
+			return nil, historyOutput{}, err
+		}
+		messages, hasMore, err := relayService.ConversationHistory(ctx, id, input.ConversationID, input.BeforeID, input.Limit)
+		if err != nil {
+			return nil, historyOutput{}, toolError(err)
+		}
+		output := historyOutput{Messages: messages, HasMore: hasMore}
+		if hasMore && len(messages) > 0 {
+			output.NextBeforeID = messages[0].ID
+		}
+		return nil, output, nil
 	})
 
 	mcp.AddTool[acknowledgeInput, acknowledgeOutput](server, &mcp.Tool{

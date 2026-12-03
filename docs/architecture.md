@@ -4,7 +4,7 @@
 
 The application follows hexagonal architecture. The relay domain owns agent identity, conversation membership, messages, idempotency, and acknowledgement rules. It does not import Laravel, an MCP SDK, a database driver, or GoAkt.
 
-The application core exposes use cases and small ports for operations it needs, such as message persistence, token lookup, and message delivery. Adapters implement those ports:
+The application core exposes use cases and small ports for operations it needs, such as message persistence and token lookup. Adapters implement those ports:
 
 - Laravel handlers and console commands translate web and operator input into use cases.
 - The MCP adapter exposes use cases as tools over Streamable HTTP.
@@ -24,7 +24,7 @@ The first deployment target is one application process. A shared PostgreSQL data
 
 GoAkt is deferred for the initial release. MCP clients initiate tool calls, so actors would not wake an idle client. A database-backed inbox already gives the first release durable delivery and restart recovery. Adding a clustered actor runtime now would add deployment and operations work without changing that client behavior.
 
-The delivery port leaves room for GoAkt if a later release needs live agent presence, room fan-out to connected sessions, or routing among multiple relay nodes. Persisted messages and acknowledgements would still live in the database.
+If a later release needs live agent presence, room fan-out to connected sessions, or routing among multiple relay nodes, a live-delivery port can be added and implemented with GoAkt. Persisted messages and acknowledgements would still live in the database.
 
 ## Design patterns
 
