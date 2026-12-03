@@ -23,11 +23,13 @@ Do not implement a custom key exchange, ratchet, group-key distribution scheme, 
 Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. OpenMLS is the current implementation candidate: its maintainers publish a Rust implementation and reported an independent SRLabs audit in 2026. Seven of eight findings had fixes merged for releases; one low severity finding was still being addressed in the audit report. Pin a reviewed fixed release and its compatible storage crate; do not use a release candidate. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state.
 
 The repository now contains an early local crypto crate under `client/crypto`.
-It exposes MLS application-message encrypt/decrypt helpers and persists
-OpenMLS state in a SQLCipher database. Its storage API accepts a key from its
-caller and does not write that key to disk. A platform credential-store adapter
-is available for this MLS storage key, but the crypto crate is not yet connected
-to the local MCP bridge or agent client.
+It exposes MLS application-message encrypt/decrypt helpers, can persist a
+signing identity and create signed KeyPackages, and stores OpenMLS state in a
+SQLCipher database. Its storage API accepts a key from its caller and does not
+write that key to disk. A platform credential-store adapter is available for
+the MLS storage key and identity locator, but the crypto crate is not yet
+connected to the local MCP bridge or agent client; it does not publish
+KeyPackages through enrollment.
 The relay accepts opaque MLS envelopes through a separate transport tool, but
 the default agent message flow still sends and receives plaintext. This
 prototype must not be used to claim that ordinary relay conversations are

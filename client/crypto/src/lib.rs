@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use openmls::prelude::*;
+use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::RustCrypto;
 use openmls_sqlite_storage::{Codec, SqliteStorageProvider};
 use openmls_traits::{OpenMlsProvider, signatures::Signer};
@@ -18,6 +19,7 @@ mod secrets;
 pub use secrets::{
     SecretStore, StorageKeyError, SystemSecretStore, load_storage_key, provision_storage_key,
 };
+use secrets::{load_identity_public_key, store_identity_public_key};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
@@ -39,6 +41,96 @@ pub enum MessageError {
     Process(String),
     #[error("the incoming MLS message is not an application message")]
     NotApplicationMessage,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum IdentityError {
+    #[error("agent identity must contain 1 to 256 bytes")]
+    InvalidAgentIdentity,
+    #[error("unable to create MLS signing identity: {0}")]
+    Create(String),
+    #[error("the saved MLS identity has no matching private signing key in encrypted storage")]
+    MissingSigningKey,
+    #[error("unable to persist MLS signing identity: {0}")]
+    Storage(String),
+    #[error("unable to create MLS key package: {0}")]
+    KeyPackage(String),
+}
+
+/// A device identity whose private signing key is kept in the encrypted MLS provider.
+pub struct AgentIdentity {
+    credential: CredentialWithKey,
+    signer: SignatureKeyPair,
+}
+
+impl AgentIdentity {
+    pub fn credential(&self) -> &CredentialWithKey {
+        &self.credential
+    }
+
+    pub fn signer(&self) -> &SignatureKeyPair {
+        &self.signer
+    }
+}
+
+/// Load this installation's MLS identity or create it once and persist its public-key locator.
+/// If the locator exists but the encrypted state was lost, this fails closed instead of silently
+/// replacing the identity and invalidating its established fingerprint.
+pub fn load_or_create_identity(
+    provider: &impl OpenMlsProvider,
+    store: &impl SecretStore,
+    installation_id: &str,
+    agent_id: &[u8],
+) -> Result<AgentIdentity, IdentityError> {
+    if agent_id.is_empty() || agent_id.len() > 256 {
+        return Err(IdentityError::InvalidAgentIdentity);
+    }
+
+    let suite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+    let public_key = load_identity_public_key(store, installation_id)
+        .map_err(|error| IdentityError::Storage(error.to_string()))?;
+    let signer = match public_key {
+        Some(public_key) => {
+            SignatureKeyPair::read(provider.storage(), &public_key, suite.signature_algorithm())
+                .ok_or(IdentityError::MissingSigningKey)?
+        }
+        None => {
+            let signer = SignatureKeyPair::new(suite.into())
+                .map_err(|error| IdentityError::Create(error.to_string()))?;
+            signer
+                .store(provider.storage())
+                .map_err(|error| IdentityError::Storage(error.to_string()))?;
+            store_identity_public_key(store, installation_id, &signer.to_public_vec())
+                .map_err(|error| IdentityError::Storage(error.to_string()))?;
+            signer
+        }
+    };
+
+    Ok(AgentIdentity {
+        credential: CredentialWithKey {
+            credential: BasicCredential::new(agent_id.to_vec()).into(),
+            signature_key: signer.to_public_vec().into(),
+        },
+        signer,
+    })
+}
+
+/// Build one signed MLS KeyPackage for publication to the relay or a verified peer.
+pub fn create_key_package(
+    provider: &impl OpenMlsProvider,
+    identity: &AgentIdentity,
+) -> Result<Vec<u8>, IdentityError> {
+    KeyPackage::builder()
+        .build(
+            Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519,
+            provider,
+            identity.signer(),
+            identity.credential().clone(),
+        )
+        .map_err(|error| IdentityError::KeyPackage(error.to_string()))?
+        .key_package()
+        .tls_serialize_detached()
+        .map_err(|error| IdentityError::KeyPackage(error.to_string()))
 }
 
 /// Encrypt plaintext using the supplied MLS group and signer.

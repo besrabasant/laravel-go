@@ -42,6 +42,30 @@ impl SecretStore for SystemSecretStore {
     }
 }
 
+pub(crate) fn load_identity_public_key(
+    store: &impl SecretStore,
+    installation_id: &str,
+) -> Result<Option<Vec<u8>>, StorageKeyError> {
+    validate_installation_id(installation_id)?;
+    store
+        .get(&identity_store_id(installation_id))
+        .map_err(StorageKeyError::Store)
+}
+
+pub(crate) fn store_identity_public_key(
+    store: &impl SecretStore,
+    installation_id: &str,
+    public_key: &[u8],
+) -> Result<(), StorageKeyError> {
+    store
+        .set(&identity_store_id(installation_id), public_key)
+        .map_err(StorageKeyError::Store)
+}
+
+fn identity_store_id(installation_id: &str) -> String {
+    format!("identity-{installation_id}")
+}
+
 pub fn provision_storage_key(
     store: &impl SecretStore,
     installation_id: &str,

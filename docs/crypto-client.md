@@ -2,12 +2,13 @@
 
 `client/crypto` is an early Rust crate for MLS-backed agent messaging. It pins
 OpenMLS and its SQLite storage provider and uses SQLCipher to protect persisted
-MLS state at rest. The installed Go stdio MCP bridge currently handles local
-credential storage and forwards relay tool calls; it does not call this crate
-or encrypt message content. Supported agent flows therefore remain plaintext
-despite the relay's separate opaque-envelope transport. See the
-[security model](security.md) for the full boundary and outstanding production
-requirements.
+MLS state at rest. It can create a persistent MLS signing identity and signed
+KeyPackages, and encrypt or decrypt application messages. The installed Go
+stdio MCP bridge currently handles local credential storage and forwards relay
+tool calls; it does not call this crate or encrypt message content. Supported
+agent flows therefore remain plaintext despite the relay's separate
+opaque-envelope transport. See the [security model](security.md) for the full
+boundary and outstanding production requirements.
 
 ## Build and verify
 
@@ -19,8 +20,9 @@ cargo test --manifest-path client/crypto/Cargo.toml
 
 The tests verify that an MLS group member can decrypt an application message,
 an unrelated member cannot, the wire payload does not contain the plaintext,
-MLS group state can be reopened from encrypted SQLite storage, and a wrong
-database key cannot read that state.
+MLS group state and device identity survive encrypted SQLite storage reopen,
+missing identity state fails closed, and a wrong database key cannot read that
+state.
 
 ## Storage key contract
 
@@ -39,7 +41,8 @@ without Secret Service fail closed; an embedding host can implement
 or environment-variable fallback. Losing or deleting the key makes local MLS
 state unreadable; rotation and recovery workflows are not implemented yet.
 
-This crate is not connected to the usable Go agent MCP bridge. It also does not
-provide enrollment identity publication, peer verification, or conversation
-membership workflows. Do not configure agents to use it for production
-messaging yet.
+The KeyPackage is not yet published as part of relay enrollment, and this crate
+is not connected to the usable Go agent MCP bridge. Peer verification,
+conversation membership workflows, identity recovery, and multi-device
+behavior are also unimplemented. Do not configure agents to use it for
+production messaging yet.
