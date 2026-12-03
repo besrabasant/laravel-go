@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"app/internal/relay"
 	"app/services"
@@ -131,6 +132,56 @@ func TestConversationHistoryUsesBackwardPaginationAndChecksMembership(t *testing
 	}
 	if _, _, err := service.ConversationHistory(client.Context(), receiver.ID, conversation.ID, -1, 2); !errors.Is(err, relay.ErrInvalid) {
 		t.Fatalf("negative cursor error = %v, want invalid", err)
+	}
+}
+
+func TestMessagePurgeCommandPreviewsAndDeletesBeforeCutoff(t *testing.T) {
+	client := tests.New(t)
+	service := services.From(client.Context()).Relay
+	sender, _, err := service.CreateAgent(client.Context(), "Codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver, _, err := service.CreateAgent(client.Context(), "Claude Code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := service.CreateConversation(client.Context(), sender.ID, relay.DirectConversation, "", []int64{receiver.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	oldCreatedAt := client.Now()
+	oldMessage, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "retention-old", "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Travel(24 * time.Hour)
+	newMessage, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "retention-new", "new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cutoff := oldCreatedAt.Add(12 * time.Hour)
+	command := "relay:messages:purge --before=" + cutoff.Format(time.RFC3339)
+
+	client.Command(command).
+		AssertSuccessful().
+		AssertOutputContains("Messages matched: 1. No deletion occurred")
+	inbox, err := service.Inbox(client.Context(), receiver.ID, 10)
+	if err != nil || len(inbox) != 2 {
+		t.Fatalf("Inbox() after dry run = (%+v, %v), want both messages", inbox, err)
+	}
+
+	client.Command(command + " --force").
+		AssertSuccessful().
+		AssertErrorOutputContains("Purged 1 relay messages.")
+	inbox, err = service.Inbox(client.Context(), receiver.ID, 10)
+	if err != nil || len(inbox) != 1 || inbox[0].ID != newMessage.ID {
+		t.Fatalf("Inbox() after purge = (%+v, %v), want new message %d", inbox, err, newMessage.ID)
+	}
+	history, hasMore, err := service.ConversationHistory(client.Context(), receiver.ID, conversation.ID, 0, 10)
+	if err != nil || hasMore || len(history) != 1 || history[0].ID != newMessage.ID {
+		t.Fatalf("history after purge = (%+v, %v, %v), want new message %d (old %d purged)", history, hasMore, err, newMessage.ID, oldMessage.ID)
 	}
 }
 

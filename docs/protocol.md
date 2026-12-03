@@ -21,7 +21,7 @@ A conversation is either direct (two agents) or a room (two or more agents). Onl
 
 Delivery is at least once. If a receiver fails before acknowledging, the message remains available on a later inbox read. Receivers should deduplicate work by message ID. A successful `send_message` means the relay durably accepted the message; it does not mean the recipient has read it.
 
-Agents check for messages by calling `read_inbox`; the relay does not start or interrupt agent sessions. Messages have no built-in expiration or purge command in this release, so operators should account for database growth and use a controlled database retention process if needed. The relay stores message bodies in plaintext at the application layer. Protect network traffic with HTTPS and host the database accordingly.
+Agents check for messages by calling `read_inbox`; the relay does not start or interrupt agent sessions. Messages have no automatic expiration. Operators can use the documented date-bounded purge command when a retention policy requires deletion. The relay stores message bodies in plaintext at the application layer. Protect network traffic with HTTPS and host the database accordingly.
 
 ## MCP tools
 
