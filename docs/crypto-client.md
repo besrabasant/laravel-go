@@ -2,10 +2,12 @@
 
 `client/crypto` is an early Rust crate for MLS-backed agent messaging. It pins
 OpenMLS and its SQLite storage provider and uses SQLCipher to protect persisted
-MLS state at rest. No agent bridge calls this crate yet; supported agent flows
-remain plaintext despite the relay's separate opaque-envelope transport. See
-the [security model](security.md) for the full boundary and outstanding
-production requirements.
+MLS state at rest. The installed Go stdio MCP bridge currently handles local
+credential storage and forwards relay tool calls; it does not call this crate
+or encrypt message content. Supported agent flows therefore remain plaintext
+despite the relay's separate opaque-envelope transport. See the
+[security model](security.md) for the full boundary and outstanding production
+requirements.
 
 ## Build and verify
 
@@ -37,6 +39,7 @@ without Secret Service fail closed; an embedding host can implement
 or environment-variable fallback. Losing or deleting the key makes local MLS
 state unreadable; rotation and recovery workflows are not implemented yet.
 
-This crate does not provide a usable agent MCP bridge, enrollment identity
-publication, peer verification, or conversation membership workflows. Do not
-configure agents to use it for production messaging yet.
+This crate is not connected to the usable Go agent MCP bridge. It also does not
+provide enrollment identity publication, peer verification, or conversation
+membership workflows. Do not configure agents to use it for production
+messaging yet.
