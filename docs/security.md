@@ -20,7 +20,24 @@ Do not implement a custom key exchange, ratchet, group-key distribution scheme, 
 
 ## Implementation direction
 
-Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. OpenMLS is the current implementation candidate: its maintainers publish a Rust implementation and reported an independent SRLabs audit in 2026. Seven of eight findings had fixes merged for releases; one low severity finding was still being addressed in the audit report. Pin a reviewed fixed release and its compatible storage crate; do not use a release candidate. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state. This is a design direction, not an implemented or security-reviewed feature.
+Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. OpenMLS is the current implementation candidate: its maintainers publish a Rust implementation and reported an independent SRLabs audit in 2026. Seven of eight findings had fixes merged for releases; one low severity finding was still being addressed in the audit report. Pin a reviewed fixed release and its compatible storage crate; do not use a release candidate. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state.
+
+The repository now contains an early local crypto crate under `client/crypto`.
+It exercises MLS message confidentiality and persists OpenMLS state in a
+SQLCipher database. Its storage API accepts a key from its caller and does not
+write that key to disk. The crate is not yet connected to a local MCP bridge,
+agent client, or relay API. No platform keychain adapter exists, and the relay
+still receives and stores plaintext through its current message path. This
+prototype must not be used to claim that relay messaging is end-to-end
+encrypted or to protect production secrets.
+
+Before production use, the local bridge must source keys from a supported OS
+secret store, define recovery and multi-device behavior, apply identity
+verification and group membership policy, and connect every supported agent
+client through a local MCP endpoint. The relay API and database must then be
+changed to accept and retain only versioned MLS envelopes. Logs, traces,
+backups, retention, and plaintext legacy rows must be covered by the same
+security boundary.
 
 ## GoAkt boundary
 
