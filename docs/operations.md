@@ -53,7 +53,7 @@ Install `agent-relay.env` with owner `root`, group `agent-relay`, and mode `0640
 
 ## Agent registration and credentials
 
-Use the agent-initiated pairing flow in [Connecting agent clients](clients.md). Owners approve pending requests on the relay host with `relay:enrollment:approve`; the client helper installs its token without displaying it. A client can be rejected with `relay:enrollment:reject`.
+Use the agent-initiated pairing flow in [Connecting agent clients](clients.md). Owners approve pending requests on the relay host with `relay:enrollment:approve`; the client helper stores its token in the agent host's OS credential store and does not display it. A client can be rejected with `relay:enrollment:reject`.
 
 Enrollment records expire after 15 minutes. Expired, rejected, and completed records are removed after 24 hours. The application prunes them hourly and whenever a new request arrives. Run `go run . relay:enrollment:prune --retention=24h` to clean them manually. Existing tokens remain valid during enrollment so a live client is not disconnected mid-setup.
 

@@ -12,7 +12,7 @@ go run . migrate
 npm run dev
 ```
 
-The development command runs the Laravel for Go server, queue worker, Vite, and Air for Go hot reload. Open [http://127.0.0.1:8000](http://127.0.0.1:8000), browse the documentation at `/docs`, and configure an MCP client to use `http://127.0.0.1:8000/mcp`.
+The development command runs the Laravel for Go server, queue worker, Vite, and Air for Go hot reload. Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and browse the documentation at `/docs`. Agent clients connect through the self-registration flow below; do not configure the remote `/mcp` URL with a copied bearer token.
 
 Start an agent-initiated enrollment from the agent machine:
 

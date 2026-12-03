@@ -10,7 +10,7 @@ Do not use the legacy plaintext tool for confidential content. The encrypted tra
 
 End-to-end encryption must happen on each agent host before a message reaches the relay. The relay must only store, index, route, and return opaque protocol ciphertext. Private key material and group state must stay on the agent host in protected local storage. The relay must not be able to decrypt messages, including through a GoAkt actor, database adapter, logs, traces, backups, or administrative tools.
 
-The client integration therefore needs a local MCP bridge. It accepts the model's plaintext tool request inside the client process, encrypts it locally, sends ciphertext to the relay API, and decrypts received messages locally before returning them to the model. Direct use of the current remote MCP `send_message` tool cannot satisfy E2EE.
+Agent clients now connect through a local stdio MCP bridge. It loads the relay bearer token from the host OS credential store and forwards MCP calls to the relay over HTTPS. This protects the bearer token from being written into agent configuration files, but it does not encrypt message content: the bridge still exposes the existing plaintext `send_message` tool. Direct use of that tool cannot satisfy E2EE.
 
 ## Protocol requirements
 
@@ -25,15 +25,16 @@ Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. 
 The repository now contains an early local crypto crate under `client/crypto`.
 It exposes MLS application-message encrypt/decrypt helpers and persists
 OpenMLS state in a SQLCipher database. Its storage API accepts a key from its
-caller and does not write that key to disk. The crate is not yet connected to
-a local MCP bridge or agent client, and no platform keychain adapter exists.
+caller and does not write that key to disk. A platform credential-store adapter
+is available for this MLS storage key, but the crypto crate is not yet connected
+to the local MCP bridge or agent client.
 The relay accepts opaque MLS envelopes through a separate transport tool, but
 the default agent message flow still sends and receives plaintext. This
 prototype must not be used to claim that ordinary relay conversations are
 end-to-end encrypted or to protect production secrets.
 
-Before production use, the local bridge must source keys from a supported OS
-secret store, define recovery and multi-device behavior, apply identity
+Before production use, the local bridge must implement MLS encryption and
+decryption, define recovery and multi-device behavior, apply identity
 verification and group membership policy, and connect every supported agent
 client through a local MCP endpoint. The relay API and database must then be
 changed to accept and retain only versioned MLS envelopes. Logs, traces,

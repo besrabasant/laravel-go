@@ -42,6 +42,10 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 	if err != nil {
 		return err
 	}
+	bridgePath, err := installAgentBridge()
+	if err != nil {
+		return err
+	}
 	challenge, err := requestEnrollment(ctx, baseURL, command.name, command.client)
 	if err != nil {
 		return err
@@ -72,10 +76,13 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 			if result.Token == nil {
 				return errors.New("relay completed enrollment without returning a token")
 			}
-			if err := enrollclient.Configure(command.client, baseURL, result.Token.Secret); err != nil {
+			if err := enrollclient.InstallSkill(command.client); err != nil {
 				return err
 			}
-			c.Successf("Configured %s for %s. The credential is stored in its user-level MCP config with restricted file permissions.", command.client, command.name)
+			if err := enrollclient.Configure(command.client, baseURL, result.Token.Secret, bridgePath); err != nil {
+				return err
+			}
+			c.Successf("Configured %s for %s and installed the automatic inbox skill. Its relay credential is stored in the OS credential store; the client config contains no bearer token.", command.client, command.name)
 			c.Line("Reload the MCP connection in the client to activate it.")
 			return nil
 		default:
@@ -145,8 +152,11 @@ func enrollmentStatus(ctx context.Context, client *http.Client, baseURL string, 
 
 func enrollmentBaseURL(value string) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(value))
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return "", errors.New("--url must be an absolute HTTP or HTTPS relay URL")
+	}
+	if strings.HasSuffix(strings.TrimRight(parsed.Path, "/"), "/mcp") {
+		return "", errors.New("--url must be the relay base URL, without the /mcp endpoint")
 	}
 	if parsed.Scheme == "http" && parsed.Hostname() != "localhost" {
 		ip := net.ParseIP(parsed.Hostname())

@@ -1,0 +1,117 @@
+package mcpproxy
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type bearerTransport struct {
+	base  http.RoundTripper
+	token string
+}
+
+func (transport bearerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	clone := request.Clone(request.Context())
+	clone.Header = request.Header.Clone()
+	if clone.Header == nil {
+		clone.Header = make(http.Header)
+	}
+	clone.Header.Set("Authorization", "Bearer "+transport.token)
+	return transport.base.RoundTrip(clone)
+}
+
+// Run exposes the relay's remote MCP tools over the local client's stdio transport.
+func Run(ctx context.Context, relayURL, token string) error {
+	remote, err := ConnectRemote(ctx, relayURL, token)
+	if err != nil {
+		return err
+	}
+	defer remote.Close()
+
+	server, err := NewForwardingServer(ctx, remote)
+	if err != nil {
+		return err
+	}
+	if err := server.Run(ctx, &mcp.StdioTransport{}); err != nil {
+		return fmt.Errorf("run local MCP bridge: %w", err)
+	}
+	return nil
+}
+
+func ConnectRemote(ctx context.Context, relayURL, token string) (*mcp.ClientSession, error) {
+	endpoint, err := mcpEndpoint(relayURL)
+	if err != nil {
+		return nil, err
+	}
+	if token == "" {
+		return nil, fmt.Errorf("relay credential is empty")
+	}
+
+	remoteClient := mcp.NewClient(&mcp.Implementation{Name: "agent-relay-local-bridge", Version: "1.0.0"}, nil)
+	remoteTransport := &mcp.StreamableClientTransport{
+		Endpoint: endpoint,
+		HTTPClient: &http.Client{Transport: bearerTransport{
+			base:  http.DefaultTransport,
+			token: token,
+		}},
+	}
+	remote, err := remoteClient.Connect(ctx, remoteTransport, nil)
+	if err != nil {
+		return nil, fmt.Errorf("connect local bridge to relay: %w", err)
+	}
+	return remote, nil
+}
+
+func NewForwardingServer(ctx context.Context, remote *mcp.ClientSession) (*mcp.Server, error) {
+	remoteInfo := remote.InitializeResult()
+	version := "unknown"
+	if remoteInfo.ServerInfo != nil && remoteInfo.ServerInfo.Version != "" {
+		version = remoteInfo.ServerInfo.Version
+	}
+	server := mcp.NewServer(&mcp.Implementation{
+		Name:        "agent-relay",
+		Title:       "Agent Relay",
+		Description: "Durable conversations between coding agents",
+		Version:     version,
+	}, &mcp.ServerOptions{Instructions: remoteInfo.Instructions})
+
+	for tool, err := range remote.Tools(ctx, &mcp.ListToolsParams{}) {
+		if err != nil {
+			return nil, fmt.Errorf("list relay MCP tools: %w", err)
+		}
+		toolCopy := *tool
+		server.AddTool(&toolCopy, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return remote.CallTool(ctx, &mcp.CallToolParams{
+				Name:           request.Params.Name,
+				Arguments:      request.Params.Arguments,
+				Meta:           request.Params.Meta,
+				InputResponses: request.Params.InputResponses,
+				RequestState:   request.Params.RequestState,
+			})
+		})
+	}
+
+	return server, nil
+}
+
+func mcpEndpoint(relayURL string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(relayURL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", fmt.Errorf("relay URL must be an absolute HTTP(S) URL")
+	}
+	if parsed.Scheme == "http" {
+		host := parsed.Hostname()
+		ip := net.ParseIP(host)
+		if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			return "", fmt.Errorf("unencrypted relay connections are allowed only to localhost")
+		}
+	}
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/mcp"
+	return parsed.String(), nil
+}

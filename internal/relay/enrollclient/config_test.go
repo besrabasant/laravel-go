@@ -10,7 +10,27 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-func TestConfigureAntigravityPreservesOtherServersAndProtectsToken(t *testing.T) {
+type memoryCredentialStore map[string]string
+
+func (store memoryCredentialStore) Set(account, token string) error {
+	store[account] = token
+	return nil
+}
+
+func (store memoryCredentialStore) Get(account string) (string, error) {
+	token, ok := store[account]
+	if !ok {
+		return "", ErrCredentialNotFound
+	}
+	return token, nil
+}
+
+func (store memoryCredentialStore) Delete(account string) error {
+	delete(store, account)
+	return nil
+}
+
+func TestConfigureAntigravityStoresCredentialOutsideMCPConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	path := filepath.Join(home, ".gemini", "config", "mcp_config.json")
@@ -20,9 +40,17 @@ func TestConfigureAntigravityPreservesOtherServersAndProtectsToken(t *testing.T)
 	if err := os.WriteFile(path, []byte(`{"mcpServers":{"existing":{"serverUrl":"https://example.test/mcp"}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	store := memoryCredentialStore{}
 
-	if err := Configure("antigravity", "https://relay.example.test", "secret-value"); err != nil {
+	id, err := ConfigureWithStore("antigravity", "https://relay.example.test", "secret-value", "/opt/agent-relay", "install-01", store)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if id != "install-01" {
+		t.Fatalf("installation ID = %q", id)
+	}
+	if token, err := LoadToken(store, id); err != nil || token != "secret-value" {
+		t.Fatalf("LoadToken() = (%q, %v)", token, err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -30,8 +58,9 @@ func TestConfigureAntigravityPreservesOtherServersAndProtectsToken(t *testing.T)
 	}
 	var config struct {
 		Servers map[string]struct {
-			URL     string            `json:"serverUrl"`
-			Headers map[string]string `json:"headers"`
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+			URL     string   `json:"serverUrl"`
 		} `json:"mcpServers"`
 	}
 	if err := json.Unmarshal(data, &config); err != nil {
@@ -40,8 +69,12 @@ func TestConfigureAntigravityPreservesOtherServersAndProtectsToken(t *testing.T)
 	if _, exists := config.Servers["existing"]; !exists {
 		t.Fatal("existing MCP server was removed")
 	}
-	if got := config.Servers[serverName].Headers["Authorization"]; got != "Bearer secret-value" {
-		t.Fatalf("Authorization header = %q", got)
+	entry := config.Servers[serverName]
+	if entry.Command != "/opt/agent-relay" || entry.URL != "" || len(entry.Args) != 5 {
+		t.Fatalf("MCP bridge config = %+v", entry)
+	}
+	if strings.Contains(string(data), "secret-value") {
+		t.Fatal("bearer token was written to the MCP config")
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -52,7 +85,7 @@ func TestConfigureAntigravityPreservesOtherServersAndProtectsToken(t *testing.T)
 	}
 }
 
-func TestConfigureCodexPreservesOtherServers(t *testing.T) {
+func TestConfigureCodexPreservesOtherServersAndDoesNotPersistCredential(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	path := filepath.Join(home, ".codex", "config.toml")
@@ -62,7 +95,8 @@ func TestConfigureCodexPreservesOtherServers(t *testing.T) {
 	if err := os.WriteFile(path, []byte("model = \"test-model\"\n\n[mcp_servers.other]\nurl = \"https://other.test/mcp\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Configure("codex", "https://relay.example.test", "secret-value"); err != nil {
+	store := memoryCredentialStore{}
+	if _, err := ConfigureWithStore("codex", "https://relay.example.test", "secret-value", "/opt/agent-relay", "install-02", store); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
@@ -77,8 +111,12 @@ func TestConfigureCodexPreservesOtherServers(t *testing.T) {
 	if _, exists := servers["other"]; !exists {
 		t.Fatal("existing Codex MCP server was removed")
 	}
-	if !strings.Contains(string(data), "secret-value") {
-		t.Fatal("Codex MCP credential was not installed")
+	if strings.Contains(string(data), "secret-value") {
+		t.Fatal("bearer token was written to the Codex config")
+	}
+	bridge := servers[serverName].(map[string]any)
+	if bridge["command"] != "/opt/agent-relay" {
+		t.Fatalf("bridge command = %#v", bridge["command"])
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -86,5 +124,77 @@ func TestConfigureCodexPreservesOtherServers(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0600 {
 		t.Fatalf("config permissions = %v, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestUnsupportedClientDoesNotLeaveCredentialBehind(t *testing.T) {
+	store := memoryCredentialStore{}
+	if _, err := ConfigureWithStore("unknown", "https://relay.example.test", "secret-value", "/opt/agent-relay", "install-03", store); err == nil {
+		t.Fatal("ConfigureWithStore() unexpectedly succeeded")
+	}
+	if _, ok := store["install-03"]; ok {
+		t.Fatal("failed configuration left a credential in the store")
+	}
+}
+
+func TestReenrollmentReplacesClientCredentialAndCleansPreviousEntry(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	store := memoryCredentialStore{}
+	if _, err := ConfigureWithStore("codex", "https://relay.example.test", "old-token", "/opt/agent-relay", "install-old", store); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ConfigureWithStore("codex", "https://relay.example.test", "new-token", "/opt/agent-relay", "install-new", store); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := store["install-old"]; exists {
+		t.Fatal("previous relay credential was not removed")
+	}
+	if store["install-new"] != "new-token" {
+		t.Fatal("replacement credential was not retained")
+	}
+	registry, err := readInstallations(installationRegistryPath(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if registry["codex"] != "install-new" {
+		t.Fatalf("registered Codex installation = %q", registry["codex"])
+	}
+}
+
+func TestLoadTokenRejectsInvalidInstallationIDBeforeStoreAccess(t *testing.T) {
+	if _, err := LoadToken(memoryCredentialStore{}, "bad id"); err == nil {
+		t.Fatal("LoadToken() unexpectedly accepted an invalid installation ID")
+	}
+}
+
+func TestInstallSkillUsesEachClientsGlobalSkillDirectory(t *testing.T) {
+	for client, directory := range map[string]string{
+		"codex":       ".codex/skills/agent-relay",
+		"claude":      ".claude/skills/agent-relay",
+		"antigravity": ".gemini/config/skills/agent-relay",
+	} {
+		t.Run(client, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			if err := InstallSkill(client); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(home, filepath.FromSlash(directory), "SKILL.md")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(data), "check `read_inbox` at the beginning of each work turn") {
+				t.Fatal("installed skill does not request automatic inbox checks")
+			}
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm() != 0600 {
+				t.Fatalf("skill permissions = %v, want 0600", info.Mode().Perm())
+			}
+		})
 	}
 }

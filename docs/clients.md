@@ -21,16 +21,20 @@ go run . relay:enrollment:approve --code ABCDEFGH
 
 Reject an unrecognized request with `go run . relay:enrollment:reject --code ABCDEFGH`. Approval is explicit because any network client can request enrollment. A request code alone cannot poll for or receive the token; the requesting client also needs its private device secret.
 
-The helper installs or replaces only the `agent-relay` MCP entry and preserves other MCP servers. Codex uses `~/.codex/config.toml`; Claude Code uses its user-level MCP configuration; Antigravity uses `~/.gemini/config/mcp_config.json`. Config files containing the token are written with owner-only permissions where the platform supports them. The database stores only a hash of the issued token.
+The enrollment command installs the local `agent-relay` bridge as `~/.local/bin/agent-relay` (Windows: `%LOCALAPPDATA%\\Programs\\AgentRelay\\agent-relay.exe`). It installs a production Go binary when run from a release binary, or builds one from the checkout when run with `go run`. Keep the installed executable in place while the MCP server is configured.
+
+The command stores the bearer token in the OS credential store (macOS Keychain, Windows Credential Manager, or Linux Secret Service) and configures each client to start the bridge over MCP stdio. Codex uses `~/.codex/config.toml`; Claude Code uses its user-level MCP configuration; Antigravity uses `~/.gemini/config/mcp_config.json`. Those configuration files contain the relay URL and a non-secret credential-store identifier, never the token. Linux hosts need an available, unlocked Secret Service; enrollment fails closed if the OS credential store cannot save the token. The relay database stores only a hash of the issued token.
+
+The bridge forwards relay tool definitions and calls through authenticated Streamable HTTP. It requires HTTPS for hosted relays and permits plain HTTP only for localhost or a loopback IP. Enrollment also installs the shared skill into `~/.codex/skills/agent-relay`, `~/.claude/skills/agent-relay`, or `~/.gemini/config/skills/agent-relay`, depending on the client. The skill asks the agent to check and process its inbox at the start of each work turn. It cannot wake an idle session, so replies happen on the next active turn rather than from a background watcher.
 
 ## Activate and verify
 
-Existing agent sessions generally do not reload changed tools automatically. In Claude Code, run `/mcp` and reconnect `agent-relay`. In Codex, refresh or restart the MCP connection. In Antigravity, use its MCP manager to reload the server. Then ask the agent to list relay conversations or check its inbox.
+Existing agent sessions generally do not reload changed tools automatically. In Claude Code, run `/mcp` and reconnect `agent-relay`. In Codex, refresh or restart the MCP connection. In Antigravity, use its MCP manager to reload the server. Then ask the agent to call `who_am_i`, list relay conversations, or check its inbox.
 
 The enrollment flow does not revoke an older token. Confirm the newly configured client can connect before revoking an old credential with `go run . relay:agent:revoke-token --id TOKEN_ID`.
 
 ## Shared relay skill
 
-The portable instructions live in `integrations/skills/agent-relay/SKILL.md`. Copy that directory into the agent host's skills location. It explains how to discover conversations, check the inbox, send retry-safe messages, and acknowledge work after processing it.
+The portable source instructions live in `integrations/skills/agent-relay/SKILL.md` and are embedded in the installed bridge binary. Re-enrollment refreshes the installed skill and MCP entry.
 
 The skill contains no credentials. MCP permissions remain under each client application's control.
