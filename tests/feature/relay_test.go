@@ -1,6 +1,7 @@
 package feature_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,6 +83,55 @@ func TestAgentsExchangeMessagesWithAtLeastOnceAcknowledgements(t *testing.T) {
 	}
 	if _, err := service.Authenticate(client.Context(), rotated.Secret); err != nil {
 		t.Fatalf("Authenticate() with replacement token: %v", err)
+	}
+}
+
+func TestEncryptedMessagesAreStoredAsOpaqueCiphertext(t *testing.T) {
+	client := tests.New(t)
+	service := services.From(client.Context()).Relay
+	sender, _, err := service.CreateAgent(client.Context(), "Codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver, _, err := service.CreateAgent(client.Context(), "Claude Code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outsider, _, err := service.CreateAgent(client.Context(), "Antigravity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := service.CreateConversation(client.Context(), sender.ID, relay.DirectConversation, "", []int64{receiver.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, "encrypted-1", "not base64!"); !errors.Is(err, relay.ErrInvalid) {
+		t.Fatalf("malformed encrypted payload error = %v, want invalid", err)
+	}
+	wire := []byte{0x00, 0x01, 0xfe, 0x7f, 0x80, 0x10}
+	ciphertext := base64.StdEncoding.EncodeToString(wire)
+	message, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, "encrypted-1", ciphertext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if message.ProtocolVersion != relay.MLSProtocolV1 || message.Body != "" || message.Ciphertext != ciphertext {
+		t.Fatalf("stored encrypted message = %+v, want opaque MLS envelope", message)
+	}
+	retried, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, "encrypted-1", ciphertext)
+	if err != nil || retried.ID != message.ID {
+		t.Fatalf("idempotent encrypted retry = (%+v, %v), want message %d", retried, err, message.ID)
+	}
+	if _, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, "encrypted-1", base64.StdEncoding.EncodeToString([]byte("different"))); !errors.Is(err, relay.ErrConflict) {
+		t.Fatalf("reused idempotency key with different ciphertext = %v, want conflict", err)
+	}
+	if _, err := service.SendEncryptedMessage(client.Context(), outsider.ID, conversation.ID, "encrypted-2", ciphertext); !errors.Is(err, relay.ErrForbidden) {
+		t.Fatalf("non-member encrypted send error = %v, want forbidden", err)
+	}
+
+	inbox, err := service.Inbox(client.Context(), receiver.ID, 10)
+	if err != nil || len(inbox) != 1 || inbox[0].ProtocolVersion != relay.MLSProtocolV1 || inbox[0].Body != "" || inbox[0].Ciphertext != ciphertext {
+		t.Fatalf("encrypted inbox = (%+v, %v), want opaque ciphertext", inbox, err)
 	}
 }
 
@@ -299,7 +349,7 @@ func TestMCPExposesAuthenticatedRelayTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	authed.PostBody("/mcp", "application/json", toolList).AssertOK().AssertSee("read_conversation")
+	authed.PostBody("/mcp", "application/json", toolList).AssertOK().AssertSee("read_conversation").AssertSee("send_encrypted_message")
 
 	callTool, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
@@ -311,6 +361,39 @@ func TestMCPExposesAuthenticatedRelayTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	authed.PostBody("/mcp", "application/json", callTool).AssertOK().AssertJSONPath("result.structuredContent.id", agent.ID)
+
+	receiver, _, err := service.CreateAgent(client.Context(), "Claude Code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := service.CreateConversation(client.Context(), agent.ID, relay.DirectConversation, "", []int64{receiver.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encryptedCall, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      5,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "send_encrypted_message",
+			"arguments": map[string]any{
+				"conversation_id": conversation.ID,
+				"idempotency_key": "mcp-encrypted-1",
+				"ciphertext":      "AAH+fw==",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authed.PostBody("/mcp", "application/json", encryptedCall).
+		AssertOK().
+		AssertJSONPath("result.structuredContent.protocol_version", relay.MLSProtocolV1).
+		AssertJSONPath("result.structuredContent.ciphertext", "AAH+fw==")
+	inbox, err := service.Inbox(client.Context(), receiver.ID, 10)
+	if err != nil || len(inbox) != 1 || inbox[0].Body != "" || inbox[0].Ciphertext != "AAH+fw==" {
+		t.Fatalf("encrypted MCP delivery inbox = (%+v, %v), want unchanged opaque payload", inbox, err)
+	}
 
 	unauthorized, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 3, "method": "initialize",

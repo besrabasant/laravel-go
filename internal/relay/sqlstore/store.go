@@ -349,7 +349,7 @@ func (*Store) Send(ctx context.Context, message relay.Message, recipients []int6
 	err := db.Transaction(ctx, func(ctx context.Context) error {
 		stored, err := findIdempotentMessage(ctx, message.SenderID, message.IdempotencyKey)
 		if err == nil {
-			if stored.ConversationID != message.ConversationID || stored.Body != message.Body {
+			if !sameMessagePayload(stored, message) {
 				return relay.ErrConflict
 			}
 			result = stored
@@ -360,12 +360,14 @@ func (*Store) Send(ctx context.Context, message relay.Message, recipients []int6
 		}
 
 		id, err := db.Table("relay_messages").InsertGetID(ctx, db.Values{
-			"conversation_id": message.ConversationID,
-			"sender_id":       message.SenderID,
-			"idempotency_key": message.IdempotencyKey,
-			"body":            message.Body,
-			"created_at":      createdAt,
-			"updated_at":      createdAt,
+			"conversation_id":  message.ConversationID,
+			"sender_id":        message.SenderID,
+			"idempotency_key":  message.IdempotencyKey,
+			"protocol_version": message.ProtocolVersion,
+			"body":             message.Body,
+			"ciphertext":       message.Ciphertext,
+			"created_at":       createdAt,
+			"updated_at":       createdAt,
 		})
 		if err != nil {
 			return err
@@ -395,7 +397,7 @@ func (*Store) Send(ctx context.Context, message relay.Message, recipients []int6
 
 	stored, findErr := findIdempotentMessage(ctx, message.SenderID, message.IdempotencyKey)
 	if findErr == nil {
-		if stored.ConversationID != message.ConversationID || stored.Body != message.Body {
+		if !sameMessagePayload(stored, message) {
 			return relay.Message{}, relay.ErrConflict
 		}
 		return stored, nil
@@ -413,7 +415,9 @@ func (*Store) Inbox(ctx context.Context, agentID int64, limit int) ([]relay.Mess
 			"relay_messages.conversation_id as conversation_id",
 			"relay_messages.sender_id as sender_id",
 			"relay_messages.idempotency_key as idempotency_key",
+			"relay_messages.protocol_version as protocol_version",
 			"relay_messages.body as body",
+			"relay_messages.ciphertext as ciphertext",
 			"relay_messages.created_at as created_at",
 		).
 		OrderBy("relay_messages.id").
@@ -428,7 +432,7 @@ func (*Store) Inbox(ctx context.Context, agentID int64, limit int) ([]relay.Mess
 func (*Store) History(ctx context.Context, conversationID, beforeID int64, limit int) ([]relay.Message, error) {
 	query := db.Table("relay_messages").
 		WhereEq("conversation_id", conversationID).
-		Select("id", "conversation_id", "sender_id", "idempotency_key", "body", "created_at").
+		Select("id", "conversation_id", "sender_id", "idempotency_key", "protocol_version", "body", "ciphertext", "created_at").
 		OrderByDesc("id")
 	if beforeID > 0 {
 		query = query.Where("id", "<", beforeID)
@@ -482,6 +486,13 @@ func (*Store) Acknowledge(ctx context.Context, messageID, agentID int64) error {
 		return relay.ErrNotFound
 	}
 	return nil
+}
+
+func sameMessagePayload(stored, submitted relay.Message) bool {
+	return stored.ConversationID == submitted.ConversationID &&
+		stored.ProtocolVersion == submitted.ProtocolVersion &&
+		stored.Body == submitted.Body &&
+		stored.Ciphertext == submitted.Ciphertext
 }
 
 func findIdempotentMessage(ctx context.Context, senderID int64, key string) (relay.Message, error) {

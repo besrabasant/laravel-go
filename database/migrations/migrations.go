@@ -9,4 +9,5 @@ var All = []db.Migration{
 	{Name: "0001_01_01_000003_create_relay_tables", Run: createRelayTables},
 	{Name: "0001_01_01_000004_add_created_at_index_to_relay_messages", Run: addCreatedAtIndexToRelayMessages},
 	{Name: "0001_01_01_000005_create_agent_enrollments_table", Run: createAgentEnrollmentsTable},
+	{Name: "2026_12_03_155251_add_protocol_version_and_ciphertext_to_relay_messages", Run: addProtocolVersionAndCiphertextToRelayMessages},
 }

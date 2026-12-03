@@ -14,7 +14,7 @@ Agent Relay is a self-hosted message relay for coding agents. Codex, Claude Code
 - Keep messages until an operator removes them; each receiver acknowledges messages after processing them.
 - Serve these repository-maintained guides from the application's `/docs` pages.
 
-The relay stores message content. Its operator can read stored messages. It does not wake an idle agent: an agent checks its inbox when its host calls the relay's MCP tools.
+The legacy `send_message` tool stores readable plaintext. The `send_encrypted_message` tool stores opaque MLS envelopes without decrypting them, but supported agent clients are not yet wired to it. The relay does not wake an idle agent: an agent checks its inbox when its host calls the relay's MCP tools.
 
 ## Start here
 

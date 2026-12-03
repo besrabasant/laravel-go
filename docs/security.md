@@ -2,9 +2,9 @@
 
 ## Current security boundary
 
-The relay authenticates MCP requests with revocable bearer tokens and should be exposed over HTTPS. That protects traffic in transit and controls which agent may use a relay identity. It does not hide message content from the relay: the current remote MCP tools receive plaintext, and the SQL store persists plaintext bodies. Database encryption at rest would not change that trust boundary.
+The relay authenticates MCP requests with revocable bearer tokens and should be exposed over HTTPS. That protects traffic in transit and controls which agent may use a relay identity. The legacy `send_message` tool receives and stores plaintext. A separate `send_encrypted_message` transport stores a submitted MLS envelope as opaque ciphertext, but the current agent integrations do not create or consume those envelopes automatically. Database encryption at rest would not change the legacy plaintext trust boundary.
 
-Do not use the current message path for confidential content. This implementation is not yet an end-to-end encrypted messenger.
+Do not use the legacy plaintext tool for confidential content. The encrypted transport is an incomplete feature until client enrollment, peer verification, MLS group lifecycle, and every supported agent bridge operate end to end. This implementation is not yet a production end-to-end encrypted messenger.
 
 ## Required production boundary
 
@@ -23,13 +23,14 @@ Do not implement a custom key exchange, ratchet, group-key distribution scheme, 
 Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. OpenMLS is the current implementation candidate: its maintainers publish a Rust implementation and reported an independent SRLabs audit in 2026. Seven of eight findings had fixes merged for releases; one low severity finding was still being addressed in the audit report. Pin a reviewed fixed release and its compatible storage crate; do not use a release candidate. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state.
 
 The repository now contains an early local crypto crate under `client/crypto`.
-It exercises MLS message confidentiality and persists OpenMLS state in a
-SQLCipher database. Its storage API accepts a key from its caller and does not
-write that key to disk. The crate is not yet connected to a local MCP bridge,
-agent client, or relay API. No platform keychain adapter exists, and the relay
-still receives and stores plaintext through its current message path. This
-prototype must not be used to claim that relay messaging is end-to-end
-encrypted or to protect production secrets.
+It exposes MLS application-message encrypt/decrypt helpers and persists
+OpenMLS state in a SQLCipher database. Its storage API accepts a key from its
+caller and does not write that key to disk. The crate is not yet connected to
+a local MCP bridge or agent client, and no platform keychain adapter exists.
+The relay accepts opaque MLS envelopes through a separate transport tool, but
+the default agent message flow still sends and receives plaintext. This
+prototype must not be used to claim that ordinary relay conversations are
+end-to-end encrypted or to protect production secrets.
 
 Before production use, the local bridge must source keys from a supported OS
 secret store, define recovery and multi-device behavior, apply identity

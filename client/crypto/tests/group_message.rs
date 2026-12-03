@@ -1,7 +1,8 @@
-use agent_relay_crypto::EncryptedMlsProvider;
+use agent_relay_crypto::{
+    EncryptedMlsProvider, decrypt_application_message, encrypt_application_message,
+};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
-use tls_codec::{Deserialize, Serialize};
 
 fn credential(
     identity: &[u8],
@@ -78,33 +79,19 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
     .expect("join group");
 
     let plaintext = b"Please review the secure enrollment flow.";
-    let encrypted = alice_group
-        .create_message(&alice_provider, &alice_signer, plaintext)
-        .expect("encrypt message");
-    let wire = encrypted
-        .tls_serialize_detached()
-        .expect("serialize MLS message");
+    let wire =
+        encrypt_application_message(&mut alice_group, &alice_provider, &alice_signer, plaintext)
+            .expect("encrypt message");
     assert!(
         !wire
             .windows(plaintext.len())
             .any(|window| window == plaintext)
     );
 
-    let parsed = MlsMessageIn::tls_deserialize_exact(wire.as_slice()).expect("parse MLS message");
-    let decrypted = bob_group
-        .process_message(
-            &bob_provider,
-            parsed
-                .try_into_protocol_message()
-                .expect("application protocol message"),
-        )
+    let decrypted = decrypt_application_message(&mut bob_group, &bob_provider, &wire)
         .expect("decrypt for group member");
-    match decrypted.into_content() {
-        ProcessedMessageContent::ApplicationMessage(message) => {
-            assert_eq!(message.into_bytes(), plaintext);
-        }
-        _ => panic!("expected an application message"),
-    }
+    assert_eq!(decrypted, plaintext);
+    assert!(decrypt_application_message(&mut bob_group, &bob_provider, &wire).is_err());
 
     let mut mallory_group = MlsGroup::new(
         &mallory_provider,
@@ -113,16 +100,5 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
         mallory_credential,
     )
     .expect("create outsider group");
-    let outsider_message =
-        MlsMessageIn::tls_deserialize_exact(wire.as_slice()).expect("parse again");
-    assert!(
-        mallory_group
-            .process_message(
-                &mallory_provider,
-                outsider_message
-                    .try_into_protocol_message()
-                    .expect("application protocol message"),
-            )
-            .is_err()
-    );
+    assert!(decrypt_application_message(&mut mallory_group, &mallory_provider, &wire).is_err());
 }

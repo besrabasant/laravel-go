@@ -48,13 +48,20 @@ type Conversation struct {
 }
 
 type Message struct {
-	ID             int64     `json:"id"`
-	ConversationID int64     `json:"conversation_id"`
-	SenderID       int64     `json:"sender_id"`
-	IdempotencyKey string    `json:"idempotency_key"`
-	Body           string    `json:"body"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID              int64     `json:"id"`
+	ConversationID  int64     `json:"conversation_id"`
+	SenderID        int64     `json:"sender_id"`
+	IdempotencyKey  string    `json:"idempotency_key"`
+	ProtocolVersion string    `json:"protocol_version"`
+	Body            string    `json:"body,omitempty"`
+	Ciphertext      string    `json:"ciphertext,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
 }
+
+const (
+	PlaintextProtocol = "plaintext"
+	MLSProtocolV1     = "mls-v1"
+)
 
 type AgentStore interface {
 	CreateAgent(context.Context, string, string) (Agent, int64, error)
@@ -193,13 +200,38 @@ func (s *Service) Conversations(ctx context.Context, agentID int64) ([]Conversat
 }
 
 func (s *Service) SendMessage(ctx context.Context, senderID, conversationID int64, key, body string) (Message, error) {
-	key = strings.TrimSpace(key)
-	if len(key) < 1 || len(key) > 128 {
-		return Message{}, fmt.Errorf("%w: idempotency key must be 1 to 128 characters", ErrInvalid)
-	}
 	if strings.TrimSpace(body) == "" || len(body) > 32*1024 {
 		return Message{}, fmt.Errorf("%w: message body must be 1 to 32768 bytes", ErrInvalid)
 	}
+	key, err := validateIdempotencyKey(key)
+	if err != nil {
+		return Message{}, err
+	}
+	return s.send(ctx, senderID, conversationID, key, Message{
+		ProtocolVersion: PlaintextProtocol,
+		Body:            body,
+	})
+}
+
+func (s *Service) SendEncryptedMessage(ctx context.Context, senderID, conversationID int64, key, ciphertext string) (Message, error) {
+	key, err := validateIdempotencyKey(key)
+	if err != nil {
+		return Message{}, err
+	}
+	if len(ciphertext) == 0 || len(ciphertext) > 88*1024 {
+		return Message{}, fmt.Errorf("%w: ciphertext must encode 1 to 65536 bytes", ErrInvalid)
+	}
+	wire, err := base64.StdEncoding.Strict().DecodeString(ciphertext)
+	if err != nil || len(wire) == 0 || len(wire) > 64*1024 || base64.StdEncoding.EncodeToString(wire) != ciphertext {
+		return Message{}, fmt.Errorf("%w: ciphertext must be canonical base64 encoding of an MLS envelope", ErrInvalid)
+	}
+	return s.send(ctx, senderID, conversationID, key, Message{
+		ProtocolVersion: MLSProtocolV1,
+		Ciphertext:      ciphertext,
+	})
+}
+
+func (s *Service) send(ctx context.Context, senderID, conversationID int64, key string, message Message) (Message, error) {
 
 	member, err := s.conversations.IsMember(ctx, conversationID, senderID)
 	if err != nil {
@@ -214,11 +246,21 @@ func (s *Service) SendMessage(ctx context.Context, senderID, conversationID int6
 		return Message{}, err
 	}
 	return s.messages.Send(ctx, Message{
-		ConversationID: conversationID,
-		SenderID:       senderID,
-		IdempotencyKey: key,
-		Body:           body,
+		ConversationID:  conversationID,
+		SenderID:        senderID,
+		IdempotencyKey:  key,
+		ProtocolVersion: message.ProtocolVersion,
+		Body:            message.Body,
+		Ciphertext:      message.Ciphertext,
 	}, recipients)
+}
+
+func validateIdempotencyKey(key string) (string, error) {
+	key = strings.TrimSpace(key)
+	if len(key) < 1 || len(key) > 128 {
+		return "", fmt.Errorf("%w: idempotency key must be 1 to 128 characters", ErrInvalid)
+	}
+	return key, nil
 }
 
 func (s *Service) Inbox(ctx context.Context, agentID int64, limit int) ([]Message, error) {

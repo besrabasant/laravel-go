@@ -1,15 +1,17 @@
 //! End-to-end message protection for local agent clients.
 //!
-//! MLS operations are intended to run on the agent host. The relay does not
-//! currently use this crate and its existing message path remains plaintext.
+//! MLS operations are intended to run on the agent host. The relay transports
+//! opaque MLS envelopes separately; its legacy message path remains plaintext.
 
 use std::path::Path;
 
+use openmls::prelude::*;
 use openmls_rust_crypto::RustCrypto;
 use openmls_sqlite_storage::{Codec, SqliteStorageProvider};
-use openmls_traits::OpenMlsProvider;
+use openmls_traits::{OpenMlsProvider, signatures::Signer};
 use rusqlite::Connection;
 use serde::{Serialize, de::DeserializeOwned};
+use tls_codec::{Deserialize, Serialize as TlsSerialize};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
@@ -19,6 +21,54 @@ pub enum ProviderError {
     Storage(#[from] rusqlite::Error),
     #[error("unable to initialize OpenMLS storage schema: {0}")]
     Migrations(String),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MessageError {
+    #[error("unable to create MLS application message: {0}")]
+    Encrypt(String),
+    #[error("invalid MLS message encoding: {0}")]
+    Decode(String),
+    #[error("MLS rejected the incoming message: {0}")]
+    Process(String),
+    #[error("the incoming MLS message is not an application message")]
+    NotApplicationMessage,
+}
+
+/// Encrypt plaintext using the supplied MLS group and signer.
+pub fn encrypt_application_message<Provider: OpenMlsProvider>(
+    group: &mut MlsGroup,
+    provider: &Provider,
+    signer: &impl Signer,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, MessageError> {
+    let message = group
+        .create_message(provider, signer, plaintext)
+        .map_err(|error| MessageError::Encrypt(error.to_string()))?;
+    message
+        .tls_serialize_detached()
+        .map_err(|error| MessageError::Encrypt(error.to_string()))
+}
+
+/// Decrypt and authenticate one MLS application message for the supplied group.
+pub fn decrypt_application_message<Provider: OpenMlsProvider>(
+    group: &mut MlsGroup,
+    provider: &Provider,
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, MessageError> {
+    let message = MlsMessageIn::tls_deserialize_exact(ciphertext)
+        .map_err(|error| MessageError::Decode(error.to_string()))?;
+    let protocol_message = message
+        .try_into_protocol_message()
+        .map_err(|error| MessageError::Decode(error.to_string()))?;
+    let processed = group
+        .process_message(provider, protocol_message)
+        .map_err(|error| MessageError::Process(error.to_string()))?;
+
+    match processed.into_content() {
+        ProcessedMessageContent::ApplicationMessage(message) => Ok(message.into_bytes()),
+        _ => Err(MessageError::NotApplicationMessage),
+    }
 }
 
 #[derive(Default)]

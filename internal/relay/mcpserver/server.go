@@ -36,6 +36,12 @@ type sendMessageInput struct {
 	Body           string `json:"body" jsonschema:"Message text"`
 }
 
+type sendEncryptedMessageInput struct {
+	ConversationID int64  `json:"conversation_id" jsonschema:"Conversation to send the encrypted message to"`
+	IdempotencyKey string `json:"idempotency_key" jsonschema:"Stable key reused when retrying this send"`
+	Ciphertext     string `json:"ciphertext" jsonschema:"Canonical base64 encoded MLS 1.0 application message; relay stores it without decoding"`
+}
+
 type inboxInput struct {
 	Limit int `json:"limit,omitempty" jsonschema:"Maximum number of unacknowledged messages; defaults to 50 and is capped at 100"`
 }
@@ -167,6 +173,18 @@ func registerTools(server *mcp.Server, relayService *relay.Service) {
 			return nil, relay.Message{}, err
 		}
 		message, err := relayService.SendMessage(ctx, id, input.ConversationID, input.IdempotencyKey, input.Body)
+		return nil, message, toolError(err)
+	})
+
+	mcp.AddTool[sendEncryptedMessageInput, relay.Message](server, &mcp.Tool{
+		Name: "send_encrypted_message", Description: "Durably store an opaque base64 encoded MLS application envelope; the relay never decodes or decrypts it",
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input sendEncryptedMessageInput) (*mcp.CallToolResult, relay.Message, error) {
+		id, err := agentID(ctx)
+		if err != nil {
+			return nil, relay.Message{}, err
+		}
+		message, err := relayService.SendEncryptedMessage(ctx, id, input.ConversationID, input.IdempotencyKey, input.Ciphertext)
 		return nil, message, toolError(err)
 	})
 
