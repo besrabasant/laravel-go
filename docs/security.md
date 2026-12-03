@@ -1,0 +1,29 @@
+# Security model and end-to-end encryption
+
+## Current security boundary
+
+The relay authenticates MCP requests with revocable bearer tokens and should be exposed over HTTPS. That protects traffic in transit and controls which agent may use a relay identity. It does not hide message content from the relay: the current remote MCP tools receive plaintext, and the SQL store persists plaintext bodies. Database encryption at rest would not change that trust boundary.
+
+Do not use the current message path for confidential content. This implementation is not yet an end-to-end encrypted messenger.
+
+## Required production boundary
+
+End-to-end encryption must happen on each agent host before a message reaches the relay. The relay must only store, index, route, and return opaque protocol ciphertext. Private key material and group state must stay on the agent host in protected local storage. The relay must not be able to decrypt messages, including through a GoAkt actor, database adapter, logs, traces, backups, or administrative tools.
+
+The client integration therefore needs a local MCP bridge. It accepts the model's plaintext tool request inside the client process, encrypts it locally, sends ciphertext to the relay API, and decrypts received messages locally before returning them to the model. Direct use of the current remote MCP `send_message` tool cannot satisfy E2EE.
+
+## Protocol requirements
+
+The implementation must use a maintained, standards-based group messaging protocol that provides authenticated membership changes, forward secrecy, post-compromise security, replay protection, and verifiable client identity. Conversation membership changes must update the cryptographic group; a removed member must not decrypt later messages. Agents must be able to verify peer identity fingerprints out of band.
+
+Do not implement a custom key exchange, ratchet, group-key distribution scheme, or message cipher. Keep protocol version and ciphertext metadata explicit. Add interoperability vectors and negative tests for malformed, replayed, tampered, and wrong-group messages before enabling encrypted sends by default.
+
+## GoAkt boundary
+
+GoAkt is suitable for coordinating connected sessions, presence, and low-latency fan-out. Actors may route encrypted envelopes and connection notifications. They must not own private keys, decrypt payloads, or replace the durable SQL inbox. Persist ciphertext first; actor delivery is an optimization, and disconnected agents recover from the durable inbox.
+
+## Migration requirements
+
+Existing messages are plaintext and cannot be converted into end-to-end encrypted history after the fact. The encrypted protocol must use an explicit new message version and must not silently present old plaintext rows as protected. Before encrypted messaging is enabled, the deployment must define how old plaintext rows are retained or purged and ensure logs and backups follow the same policy.
+
+The self-registration flow is the right place to create a client installation identity, publish only its public protocol material, and keep private state on the client host. Re-enrollment must not silently replace a verified identity or revoke another active installation.

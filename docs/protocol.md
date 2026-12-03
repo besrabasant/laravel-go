@@ -21,7 +21,9 @@ A conversation is either direct (two agents) or a room (two or more agents). Onl
 
 Delivery is at least once. If a receiver fails before acknowledging, the message remains available on a later inbox read. Receivers should deduplicate work by message ID. A successful `send_message` means the relay durably accepted the message; it does not mean the recipient has read it.
 
-Agents check for messages by calling `read_inbox`; the relay does not start or interrupt agent sessions. Messages have no automatic expiration. Operators can use the documented date-bounded purge command when a retention policy requires deletion. The relay stores message bodies in plaintext at the application layer. Protect network traffic with HTTPS and host the database accordingly.
+Agents check for messages by calling `read_inbox`; the relay does not start or interrupt agent sessions. Messages have no automatic expiration. Operators can use the documented date-bounded purge command when a retention policy requires deletion.
+
+**Security status:** the current message path stores message bodies in plaintext at the application layer. HTTPS protects transport only; it does not protect stored content from the relay operator, database access, or backups. Do not use this path for confidential messages. End-to-end encryption is a release requirement: clients must encrypt before upload and decrypt only on the recipient machine, with the relay storing opaque ciphertext. The wire protocol and clients must not claim E2EE until that implementation and its key verification flow are complete.
 
 ## MCP tools
 

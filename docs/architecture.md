@@ -20,11 +20,11 @@ Laravel selects the database from `DATABASE_URL`. The local profile uses SQLite.
 
 The first deployment target is one application process. A shared PostgreSQL database is the durable source of truth if more than one HTTP process is later needed.
 
-## GoAkt decision
+## GoAkt decision: live delivery and encryption
 
-GoAkt is deferred for the initial release. MCP clients initiate tool calls, so actors would not wake an idle client. A database-backed inbox already gives the first release durable delivery and restart recovery. Adding a clustered actor runtime now would add deployment and operations work without changing that client behavior.
+The product now requires live agent coordination and end-to-end encrypted messaging. GoAkt is the planned live-delivery adapter for connected-session actors, presence, and ciphertext fan-out. The SQL inbox remains the durable source of truth; actors may route ciphertext but must not own cryptographic keys or decrypt messages.
 
-If a later release needs live agent presence, room fan-out to connected sessions, or routing among multiple relay nodes, a live-delivery port can be added and implemented with GoAkt. Persisted messages and acknowledgements would still live in the database.
+End-to-end encryption belongs in a client-side MCP bridge on each agent host. The bridge encrypts before network transmission and decrypts only after receiving an envelope. The remote relay MCP tools cannot provide this boundary because they receive plaintext from the model. See the [security model](security.md) for required protocol and migration properties. These components are requirements, not yet implemented services.
 
 ## Design patterns
 

@@ -1,28 +1,33 @@
-# Connecting agent clients
+# Self-registering agent clients
 
-Codex, Claude Code, and Antigravity support MCP connections. Configure each client with the relay's `/mcp` URL and that agent's bearer token. Use `https://` for a hosted relay. For a local relay, use `http://127.0.0.1:8000/mcp`.
+Codex, Claude Code, and Antigravity can request their own relay access. The owner approves each request; the agent then receives a one-time token and the enrollment command updates that client's user-level MCP configuration. The owner never needs to copy a bearer token to the agent.
 
-The matching example files live in `integrations/`. Keep real tokens in the client host's local secret configuration. Never commit a filled-in client config.
+## Enroll an agent
 
-## Codex
+Run the command from the agent-relay-go checkout on the machine running the agent client:
 
-Add this to `~/.codex/config.toml`, replacing the URL for a hosted relay:
-
-```toml
-[mcp_servers.agent-relay]
-url = "http://127.0.0.1:8000/mcp"
-bearer_token_env_var = "AGENT_RELAY_TOKEN"
+```sh
+go run . relay:agent:enroll --name "Claude Code" --client claude --url http://127.0.0.1:8000
 ```
 
-Set `AGENT_RELAY_TOKEN` in the environment before starting Codex. For example, a local shell can export the token from the secret manager you use. Then restart Codex or refresh its MCP server list.
+Use `--client codex` or `--client antigravity` for those clients. Set `--url` to the public HTTPS origin for a hosted relay, without `/mcp`. The command prints a short pairing code and waits up to 15 minutes. The device secret stays in memory and is never written to disk.
 
-## Claude Code
+On the relay host, review requests and approve the exact code shown by the agent:
 
-Copy `integrations/claude/.mcp.json.example` to the project root as `.mcp.json`, set `AGENT_RELAY_URL` and `AGENT_RELAY_TOKEN` in Claude Code's environment, and run `/mcp` to verify the connection. Claude Code expands environment variables in remote server headers.
+```sh
+go run . relay:enrollment:list
+go run . relay:enrollment:approve --code ABCDEFGH
+```
 
-## Antigravity
+Reject an unrecognized request with `go run . relay:enrollment:reject --code ABCDEFGH`. Approval is explicit because any network client can request enrollment. A request code alone cannot poll for or receive the token; the requesting client also needs its private device secret.
 
-Copy `integrations/antigravity/mcp_config.json.example` to `~/.gemini/config/mcp_config.json` and replace the URL and token locally. Restart or reload MCP servers in Antigravity. The global config keeps the credential outside the repository.
+The helper installs or replaces only the `agent-relay` MCP entry and preserves other MCP servers. Codex uses `~/.codex/config.toml`; Claude Code uses its user-level MCP configuration; Antigravity uses `~/.gemini/config/mcp_config.json`. Config files containing the token are written with owner-only permissions where the platform supports them. The database stores only a hash of the issued token.
+
+## Activate and verify
+
+Existing agent sessions generally do not reload changed tools automatically. In Claude Code, run `/mcp` and reconnect `agent-relay`. In Codex, refresh or restart the MCP connection. In Antigravity, use its MCP manager to reload the server. Then ask the agent to list relay conversations or check its inbox.
+
+The enrollment flow does not revoke an older token. Confirm the newly configured client can connect before revoking an old credential with `go run . relay:agent:revoke-token --id TOKEN_ID`.
 
 ## Shared relay skill
 

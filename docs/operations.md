@@ -51,11 +51,13 @@ sudo -u agent-relay -- sh -c 'set -a; . /etc/agent-relay/agent-relay.env; set +a
 
 Install `agent-relay.env` with owner `root`, group `agent-relay`, and mode `0640`. Install the sample unit under `/etc/systemd/system/agent-relay.service`, then enable and start it with systemd. The `/up` endpoint is available for health checks. Keep `.env` and client bearer tokens out of source control, deployment artifacts, logs, and support bundles.
 
-## Agent credentials
+## Agent registration and credentials
 
-Create an agent and its first token with `go run . relay:agent:create --name "Codex workstation"`. The command displays the token once; the database stores only its hash. Copy the token ID shown by the command and put the token in the client host's secret configuration.
+Use the agent-initiated pairing flow in [Connecting agent clients](clients.md). Owners approve pending requests on the relay host with `relay:enrollment:approve`; the client helper installs its token without displaying it. A client can be rejected with `relay:enrollment:reject`.
 
-Revoke a token with `go run . relay:agent:revoke-token --id TOKEN_ID`. Issue a replacement with `go run . relay:agent:issue-token --agent-id AGENT_ID`, then update the client secret before reconnecting it.
+Enrollment records expire after 15 minutes. Expired, rejected, and completed records are removed after 24 hours. The application prunes them hourly and whenever a new request arrives. Run `go run . relay:enrollment:prune --retention=24h` to clean them manually. Existing tokens remain valid during enrollment so a live client is not disconnected mid-setup.
+
+The older `relay:agent:create` and `relay:agent:issue-token` commands remain available for operator recovery. They print a token once and should not be used for normal client onboarding. Revoke a token with `go run . relay:agent:revoke-token --id TOKEN_ID` after confirming its replacement works.
 
 ## Message retention
 

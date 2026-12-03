@@ -14,17 +14,20 @@ npm run dev
 
 The development command runs the Laravel for Go server, queue worker, Vite, and Air for Go hot reload. Open [http://127.0.0.1:8000](http://127.0.0.1:8000), browse the documentation at `/docs`, and configure an MCP client to use `http://127.0.0.1:8000/mcp`.
 
-Create a client identity and one-time token with:
+Start an agent-initiated enrollment from the agent machine:
 
 ```sh
-go run . relay:agent:create --name "Codex workstation"
+go run . relay:agent:enroll --name "Codex" --client codex --url http://127.0.0.1:8000
 ```
+
+Approve the displayed pairing code on the relay host with `go run . relay:enrollment:approve --code CODE`. See the served [client setup guide](docs/clients.md) for all three clients.
 
 ## Documentation
 
 - [Overview](docs/overview.md)
 - [Architecture and GoAkt decision](docs/architecture.md)
 - [Message protocol](docs/protocol.md)
+- [Security model and end-to-end encryption](docs/security.md)
 - [Connect Codex, Claude Code, and Antigravity](docs/clients.md)
 - [Local and VPS operation](docs/operations.md)
 

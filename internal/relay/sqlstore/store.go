@@ -20,6 +20,134 @@ func New() *Store {
 	return &Store{}
 }
 
+func (*Store) CreateEnrollment(ctx context.Context, request relay.EnrollmentRequest, deviceHash string) error {
+	_, err := db.Table("relay_agent_enrollments").InsertGetID(ctx, db.Values{
+		"request_id": request.ID, "name": request.Name, "client": request.Client,
+		"user_code": request.UserCode, "device_code_hash": deviceHash, "state": request.State,
+		"expires_at": request.ExpiresAt, "created_at": request.CreatedAt, "updated_at": request.CreatedAt,
+	})
+	if err != nil {
+		return fmt.Errorf("create agent enrollment: %w", err)
+	}
+	return nil
+}
+
+func (*Store) Enrollment(ctx context.Context, requestID, deviceHash string) (relay.EnrollmentRequest, error) {
+	request, err := db.Table("relay_agent_enrollments").WhereEq("request_id", requestID).
+		WhereEq("device_code_hash", deviceHash).First[relay.EnrollmentRequest](ctx)
+	return request, mapNotFound(err)
+}
+
+func (*Store) PendingEnrollments(ctx context.Context, now time.Time) ([]relay.EnrollmentRequest, error) {
+	requests, err := db.Table("relay_agent_enrollments").WhereEq("state", relay.EnrollmentPending).
+		Where("expires_at", ">", now).OrderBy("created_at").Get[relay.EnrollmentRequest](ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list pending agent enrollments: %w", err)
+	}
+	return requests, nil
+}
+
+func (*Store) ApproveEnrollment(ctx context.Context, code string, now time.Time) (relay.EnrollmentRequest, error) {
+	return updateEnrollmentState(ctx, code, relay.EnrollmentApproved, now)
+}
+
+func (*Store) RejectEnrollment(ctx context.Context, code string, now time.Time) (relay.EnrollmentRequest, error) {
+	return updateEnrollmentState(ctx, code, relay.EnrollmentRejected, now)
+}
+
+func (*Store) ExpireEnrollment(ctx context.Context, requestID, deviceHash string, now time.Time) error {
+	request, err := db.Table("relay_agent_enrollments").WhereEq("request_id", requestID).
+		WhereEq("device_code_hash", deviceHash).First[relay.EnrollmentRequest](ctx)
+	if err != nil {
+		return mapNotFound(err)
+	}
+	updated, err := db.Table("relay_agent_enrollments").WhereEq("request_id", requestID).
+		WhereEq("device_code_hash", deviceHash).WhereEq("state", request.State).
+		Update(ctx, db.Values{"state": relay.EnrollmentExpired, "updated_at": now})
+	if err != nil {
+		return fmt.Errorf("expire agent enrollment: %w", err)
+	}
+	if updated == 0 {
+		return relay.ErrConflict
+	}
+	return nil
+}
+
+func (*Store) CompleteEnrollment(ctx context.Context, requestID, deviceHash, tokenHash string, now time.Time) (relay.Agent, int64, error) {
+	var agent relay.Agent
+	var tokenID int64
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		request, err := db.Table("relay_agent_enrollments").WhereEq("request_id", requestID).
+			WhereEq("device_code_hash", deviceHash).WhereEq("state", relay.EnrollmentApproved).
+			Where("expires_at", ">", now).First[relay.EnrollmentRequest](ctx)
+		if err != nil {
+			return mapNotFound(err)
+		}
+		agent, err = db.Table("relay_agents").WhereEq("name", request.Name).First[relay.Agent](ctx)
+		if err != nil && !errors.Is(mapNotFound(err), relay.ErrNotFound) {
+			return err
+		}
+		if agent.ID == 0 {
+			agentID, createErr := db.Table("relay_agents").InsertGetID(ctx, db.Values{
+				"name": request.Name, "created_at": now, "updated_at": now,
+			})
+			if createErr != nil {
+				return createErr
+			}
+			agent = relay.Agent{ID: agentID, Name: request.Name, CreatedAt: now}
+		}
+		tokenID, err = db.Table("relay_agent_tokens").InsertGetID(ctx, db.Values{
+			"agent_id": agent.ID, "token_hash": tokenHash, "created_at": now, "updated_at": now,
+		})
+		if err != nil {
+			return err
+		}
+		updated, err := db.Table("relay_agent_enrollments").WhereEq("request_id", requestID).
+			WhereEq("state", relay.EnrollmentApproved).Update(ctx, db.Values{
+			"state": relay.EnrollmentCompleted, "agent_id": agent.ID, "updated_at": now,
+		})
+		if err != nil {
+			return err
+		}
+		if updated == 0 {
+			return relay.ErrConflict
+		}
+		return nil
+	})
+	if err != nil {
+		return relay.Agent{}, 0, fmt.Errorf("complete agent enrollment: %w", err)
+	}
+	return agent, tokenID, nil
+}
+
+func (*Store) PruneEnrollments(ctx context.Context, now, retentionCutoff time.Time) (int64, error) {
+	deleted, err := db.Table("relay_agent_enrollments").Where("expires_at", "<", now).
+		Where("created_at", "<", retentionCutoff).Delete(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("prune agent enrollments: %w", err)
+	}
+	return int64(deleted), nil
+}
+
+func updateEnrollmentState(ctx context.Context, code string, state relay.EnrollmentState, now time.Time) (relay.EnrollmentRequest, error) {
+	request, err := db.Table("relay_agent_enrollments").WhereEq("user_code", code).
+		WhereEq("state", relay.EnrollmentPending).Where("expires_at", ">", now).
+		First[relay.EnrollmentRequest](ctx)
+	if err != nil {
+		return relay.EnrollmentRequest{}, mapNotFound(err)
+	}
+	updated, err := db.Table("relay_agent_enrollments").WhereEq("request_id", request.ID).
+		WhereEq("state", relay.EnrollmentPending).Update(ctx, db.Values{"state": state, "updated_at": now})
+	if err != nil {
+		return relay.EnrollmentRequest{}, err
+	}
+	if updated == 0 {
+		return relay.EnrollmentRequest{}, relay.ErrConflict
+	}
+	request.State = state
+	return request, nil
+}
+
 func (*Store) CreateAgent(ctx context.Context, name, tokenHash string) (relay.Agent, int64, error) {
 	var agent relay.Agent
 	var tokenID int64

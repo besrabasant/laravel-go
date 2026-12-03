@@ -13,16 +13,19 @@ import (
 )
 
 type Services struct {
-	Relay *relay.Service
-	MCP   http.Handler
+	Relay      *relay.Service
+	MCP        http.Handler
+	Enrollment *relay.EnrollmentService
 }
 
 func New(_ *config.Env, _ *laravel.App) Services {
 	store := sqlstore.New()
 	relayService := relay.New(store, store, store)
+	enrollmentService := relay.NewEnrollmentService(store)
 	return Services{
-		Relay: relayService,
-		MCP:   mcpserver.New(relayService),
+		Relay:      relayService,
+		MCP:        mcpserver.New(relayService),
+		Enrollment: enrollmentService,
 	}
 }
 
