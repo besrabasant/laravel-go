@@ -50,10 +50,11 @@ framing is not cryptographic and must not be confused with MLS authentication.
 
 The SQLCipher outbox now commits local group state and pending Welcome/Commit
 delivery in the same SQLite transaction, then retries with stable relay
-idempotency keys. Remaining security work includes recovery if a host crashes
-after remote one-time KeyPackage consumption but before local persistence,
-explicit peer fingerprint verification and pinning, authenticated membership
-policy and removal, key recovery/multi-device semantics, broader
+idempotency keys. The client persists a request ID before KeyPackage
+consumption and replays it after restart; offline recovery after package expiry
+still needs a defined protocol. Remaining security work includes explicit peer
+fingerprint verification and pinning, authenticated membership policy and
+removal, key recovery/multi-device semantics, broader
 negative/interoperability vectors, and live verification in all three agent
 products. Do not claim production readiness.
 

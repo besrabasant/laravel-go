@@ -1,5 +1,6 @@
 use openmls::prelude::*;
 use openmls_traits::OpenMlsProvider;
+use rusqlite::OptionalExtension;
 use tls_codec::{Deserialize, Serialize as TlsSerialize};
 
 use crate::{AgentIdentity, EncryptedMlsProvider, PQ_CIPHERSUITE, outbox, receipts};
@@ -26,14 +27,43 @@ pub enum GroupError {
     ReceiptConflict,
 }
 
-/// Atomically persist an MLS membership change and its relay delivery records.
-pub fn create_group_invitation(
+#[derive(Debug, serde::Serialize)]
+pub struct InvitationOperation {
+    pub request_id: String,
+    pub completed: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct PendingInvitation {
+    pub request_id: String,
+    pub conversation_id: u64,
+    pub target_agent_id: u64,
+}
+
+pub fn pending_group_invitations(
     provider: &EncryptedMlsProvider,
-    identity: &AgentIdentity,
+) -> Result<Vec<PendingInvitation>, GroupError> {
+    let mut statement = provider.connection.prepare(
+        "SELECT request_id, conversation_id, target_agent_id FROM agent_relay_invitation_operations WHERE completed = 0 ORDER BY rowid",
+    ).map_err(|error| GroupError::Outbox(error.to_string()))?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(PendingInvitation {
+                request_id: row.get(0)?,
+                conversation_id: row.get(1)?,
+                target_agent_id: row.get(2)?,
+            })
+        })
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| GroupError::Outbox(error.to_string()))
+}
+
+pub fn prepare_group_invitation(
+    provider: &EncryptedMlsProvider,
     conversation_id: u64,
     target_agent_id: u64,
-    key_package_bytes: &[u8],
-) -> Result<(), GroupError> {
+) -> Result<InvitationOperation, GroupError> {
     if conversation_id == 0 || target_agent_id == 0 {
         return Err(GroupError::Outbox(
             "conversation and target IDs must be positive".into(),
@@ -42,6 +72,86 @@ pub fn create_group_invitation(
     let transaction = provider
         .unchecked_transaction()
         .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    let existing = transaction.query_row(
+        "SELECT request_id, completed FROM agent_relay_invitation_operations WHERE conversation_id = ?1 AND target_agent_id = ?2",
+        rusqlite::params![conversation_id, target_agent_id],
+        |row| Ok(InvitationOperation { request_id: row.get(0)?, completed: row.get::<_, i64>(1)? != 0 }),
+    ).optional().map_err(|error| GroupError::Outbox(error.to_string()))?;
+    if let Some(operation) = existing {
+        transaction
+            .commit()
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
+        return Ok(operation);
+    }
+
+    let mut random = [0u8; 32];
+    getrandom::fill(&mut random).map_err(|error| GroupError::Outbox(error.to_string()))?;
+    let request_id = hex::encode(random);
+    transaction.execute(
+        "INSERT INTO agent_relay_invitation_operations (conversation_id, target_agent_id, request_id, completed) VALUES (?1, ?2, ?3, 0)",
+        rusqlite::params![conversation_id, target_agent_id, request_id],
+    ).map_err(|error| GroupError::Outbox(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    Ok(InvitationOperation {
+        request_id,
+        completed: false,
+    })
+}
+
+/// Atomically persist an MLS membership change and its relay delivery records.
+pub fn create_group_invitation(
+    provider: &EncryptedMlsProvider,
+    identity: &AgentIdentity,
+    conversation_id: u64,
+    target_agent_id: u64,
+    key_package_bytes: &[u8],
+) -> Result<(), GroupError> {
+    let operation = prepare_group_invitation(provider, conversation_id, target_agent_id)?;
+    create_group_invitation_once(
+        provider,
+        identity,
+        conversation_id,
+        target_agent_id,
+        &operation.request_id,
+        key_package_bytes,
+    )?;
+    Ok(())
+}
+
+pub fn create_group_invitation_once(
+    provider: &EncryptedMlsProvider,
+    identity: &AgentIdentity,
+    conversation_id: u64,
+    target_agent_id: u64,
+    request_id: &str,
+    key_package_bytes: &[u8],
+) -> Result<bool, GroupError> {
+    if conversation_id == 0 || target_agent_id == 0 {
+        return Err(GroupError::Outbox(
+            "conversation and target IDs must be positive".into(),
+        ));
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    let operation: (String, i64) = transaction.query_row(
+        "SELECT request_id, completed FROM agent_relay_invitation_operations WHERE conversation_id = ?1 AND target_agent_id = ?2",
+        rusqlite::params![conversation_id, target_agent_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).map_err(|error| GroupError::Outbox(error.to_string()))?;
+    if operation.0 != request_id {
+        return Err(GroupError::Outbox(
+            "invitation request ID does not match the durable local operation".into(),
+        ));
+    }
+    if operation.1 != 0 {
+        transaction
+            .commit()
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
+        return Ok(false);
+    }
     match load_conversation_group(provider, conversation_id) {
         Ok(mut group) => {
             let (commit, welcome) =
@@ -63,9 +173,14 @@ pub fn create_group_invitation(
         }
         Err(error) => return Err(error),
     }
+    transaction.execute(
+        "UPDATE agent_relay_invitation_operations SET completed = 1 WHERE conversation_id = ?1 AND target_agent_id = ?2 AND request_id = ?3",
+        rusqlite::params![conversation_id, target_agent_id, request_id],
+    ).map_err(|error| GroupError::Outbox(error.to_string()))?;
     transaction
         .commit()
-        .map_err(|error| GroupError::Outbox(error.to_string()))
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    Ok(true)
 }
 
 /// Create a post-quantum MLS group, add one member from their signed KeyPackage,

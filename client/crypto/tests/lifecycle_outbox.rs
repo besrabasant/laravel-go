@@ -1,8 +1,8 @@
 use agent_relay_crypto::{
-    EncryptedMlsProvider, SecretStore, create_group_invitation, create_key_package,
-    decrypt_application_message, encrypt_application_message,
+    EncryptedMlsProvider, SecretStore, create_group_invitation, create_group_invitation_once,
+    create_key_package, decrypt_application_message, encrypt_application_message,
     join_group_from_welcome_once, load_conversation_group, load_or_create_identity,
-    process_commit_message_once,
+    pending_group_invitations, prepare_group_invitation, process_commit_message_once,
 };
 use std::{collections::HashMap, sync::Mutex};
 
@@ -58,6 +58,11 @@ fn membership_changes_and_outbox_entries_commit_atomically_and_survive_reopen() 
 
     create_group_invitation(&alice_provider, &alice_identity, 77, 2, &bob_key_package)
         .expect("create group and persist Welcome");
+    assert!(
+        pending_group_invitations(&alice_provider)
+            .expect("read pending invitations")
+            .is_empty()
+    );
     let mut pending = alice_provider
         .pending_lifecycle_outbox()
         .expect("read local outbox");
@@ -95,15 +100,14 @@ fn membership_changes_and_outbox_entries_commit_atomically_and_survive_reopen() 
         .expect("Bob applies persisted Commit");
     process_commit_message_once(&bob_provider, 202, 77, &commit)
         .expect("redelivered Commit is idempotent");
-    let mut bob_group =
-        load_conversation_group(&bob_provider, 77).expect("load Bob updated group");
+    let mut bob_group = load_conversation_group(&bob_provider, 77).expect("load Bob updated group");
     let welcome = hex::decode(&pending[1].payload_hex).expect("decode persisted Welcome");
     join_group_from_welcome_once(&carol_provider, 303, 77, &welcome)
         .expect("Carol joins the updated group");
     join_group_from_welcome_once(&carol_provider, 303, 77, &welcome)
         .expect("redelivered Welcome is idempotent");
-    let mut carol_group = load_conversation_group(&carol_provider, 77)
-        .expect("load Carol group after Welcome");
+    let mut carol_group =
+        load_conversation_group(&carol_provider, 77).expect("load Carol group after Welcome");
 
     let ciphertext = encrypt_application_message(
         &mut load_conversation_group(&alice_provider, 77).expect("load Alice group"),
@@ -149,8 +153,8 @@ fn membership_changes_and_outbox_entries_commit_atomically_and_survive_reopen() 
 #[test]
 fn failed_membership_change_rolls_back_group_state_and_outbox() {
     let directory = tempfile::tempdir().expect("create storage directory");
-    let provider = EncryptedMlsProvider::open(directory.path().join("mls.sqlite3"), &[0x44; 32])
-        .expect("open encrypted state");
+    let path = directory.path().join("mls.sqlite3");
+    let provider = EncryptedMlsProvider::open(&path, &[0x44; 32]).expect("open encrypted state");
     let identity = load_or_create_identity(
         &provider,
         &MemorySecretStore::default(),
@@ -159,7 +163,23 @@ fn failed_membership_change_rolls_back_group_state_and_outbox() {
     )
     .expect("create owner identity");
 
-    assert!(create_group_invitation(&provider, &identity, 88, 9, b"invalid-key-package").is_err());
+    let operation = prepare_group_invitation(&provider, 88, 9).expect("persist invite intent");
+    assert!(
+        create_group_invitation_once(
+            &provider,
+            &identity,
+            88,
+            9,
+            &operation.request_id,
+            b"invalid-key-package",
+        )
+        .is_err()
+    );
+    let reopened =
+        EncryptedMlsProvider::open(&path, &[0x44; 32]).expect("reopen encrypted invitation state");
+    let pending = pending_group_invitations(&reopened).expect("read recovered invite intent");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].request_id, operation.request_id);
     assert!(
         provider
             .pending_lifecycle_outbox()

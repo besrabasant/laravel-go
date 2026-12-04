@@ -20,9 +20,10 @@ mod receipts;
 mod secrets;
 
 pub use groups::{
-    GroupError, add_member_to_group, conversation_group_id, create_group_invitation,
-    create_group_with_member, join_group_from_welcome, join_group_from_welcome_once,
-    load_conversation_group,
+    GroupError, InvitationOperation, PendingInvitation, add_member_to_group, conversation_group_id,
+    create_group_invitation, create_group_invitation_once, create_group_with_member,
+    join_group_from_welcome, join_group_from_welcome_once, load_conversation_group,
+    pending_group_invitations, prepare_group_invitation,
 };
 pub use outbox::LifecycleOutboxEntry;
 pub use secrets::{
@@ -402,6 +403,13 @@ impl EncryptedMlsProvider {
                 payload_hash BLOB NOT NULL,
                 plaintext BLOB,
                 acknowledged INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS agent_relay_invitation_operations (
+                conversation_id INTEGER NOT NULL,
+                target_agent_id INTEGER NOT NULL,
+                request_id TEXT NOT NULL UNIQUE,
+                completed INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (conversation_id, target_agent_id)
             );",
         )?;
         let connection = Rc::new(connection);

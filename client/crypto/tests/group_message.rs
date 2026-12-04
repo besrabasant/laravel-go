@@ -1,6 +1,6 @@
 use agent_relay_crypto::{
-    EncryptedMlsProvider, SecretStore, add_member_to_group, create_group_with_member,
-    conversation_group_id, create_key_package, decrypt_application_message,
+    EncryptedMlsProvider, SecretStore, add_member_to_group, conversation_group_id,
+    create_group_with_member, create_key_package, decrypt_application_message,
     decrypt_application_message_once, encrypt_application_message, join_group_from_welcome,
     load_or_create_identity, process_commit_message,
 };
@@ -95,12 +95,8 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
         &bob_key_package,
     )
     .expect("create group and invite Bob");
-    let mut bob_group = join_group_from_welcome(
-        &bob_provider,
-        &conversation_group_id(1),
-        &welcome,
-    )
-    .expect("join group from Welcome");
+    let mut bob_group = join_group_from_welcome(&bob_provider, &conversation_group_id(1), &welcome)
+        .expect("join group from Welcome");
 
     let carol_identity = load_or_create_identity(
         &carol_provider,
@@ -120,12 +116,9 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
     .expect("add Carol and create an MLS Commit");
     process_commit_message(&mut bob_group, &bob_provider, &commit)
         .expect("apply Carol membership Commit on Bob");
-    let mut carol_group = join_group_from_welcome(
-        &carol_provider,
-        &conversation_group_id(1),
-        &carol_welcome,
-    )
-    .expect("join Carol from Welcome after the Commit");
+    let mut carol_group =
+        join_group_from_welcome(&carol_provider, &conversation_group_id(1), &carol_welcome)
+            .expect("join Carol from Welcome after the Commit");
 
     let plaintext = b"Please review the secure enrollment flow.";
     let wire = encrypt_application_message(

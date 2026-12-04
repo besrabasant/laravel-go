@@ -37,7 +37,9 @@ func (kind lifecycleMessageKind) prefix() []byte {
 type MLSClient interface {
 	Encrypt(context.Context, int64, []byte) ([]byte, error)
 	Decrypt(context.Context, int64, int64, []byte) ([]byte, error)
-	Invite(context.Context, int64, int64, []byte) error
+	PrepareInvite(context.Context, int64, int64) (string, bool, error)
+	Invite(context.Context, int64, int64, string, []byte) error
+	PendingInvites(context.Context) ([]PendingInvitation, error)
 	JoinWelcome(context.Context, int64, int64, []byte) error
 	ProcessCommit(context.Context, int64, int64, []byte) error
 	PendingLifecycleMessages(context.Context) ([]LifecycleDelivery, error)
@@ -51,6 +53,12 @@ type LifecycleDelivery struct {
 	TargetAgentID  int64
 	Kind           string
 	Payload        []byte
+}
+
+type PendingInvitation struct {
+	RequestID      string
+	ConversationID int64
+	TargetAgentID  int64
 }
 
 type CryptoHelper struct {
@@ -68,22 +76,68 @@ func (helper CryptoHelper) Decrypt(ctx context.Context, conversationID, messageI
 	return helper.run(ctx, []string{"decrypt-message-stdin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(messageID, 10)}, ciphertext)
 }
 
-func (helper CryptoHelper) Invite(ctx context.Context, conversationID, targetAgentID int64, keyPackage []byte) error {
-	arguments := []string{"invite-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(targetAgentID, 10)}
+func (helper CryptoHelper) PrepareInvite(ctx context.Context, conversationID, targetAgentID int64) (string, bool, error) {
+	arguments := []string{"invite-prepare", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(targetAgentID, 10)}
+	output, err := helper.runRaw(ctx, arguments, nil)
+	if err != nil {
+		return "", false, err
+	}
+	var operation struct {
+		RequestID string `json:"request_id"`
+		Completed bool   `json:"completed"`
+	}
+	if err := json.Unmarshal(output, &operation); err != nil || len(operation.RequestID) != 64 {
+		return "", false, errors.New("local MLS helper returned an invalid invitation operation")
+	}
+	if _, err := hex.DecodeString(operation.RequestID); err != nil {
+		return "", false, errors.New("local MLS helper returned an invalid invitation request ID")
+	}
+	return operation.RequestID, operation.Completed, nil
+}
+
+func (helper CryptoHelper) Invite(ctx context.Context, conversationID, targetAgentID int64, requestID string, keyPackage []byte) error {
+	arguments := []string{"invite-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(targetAgentID, 10), requestID}
 	output, err := helper.runRaw(ctx, arguments, keyPackage)
 	if err != nil {
 		return err
 	}
 	var result struct {
-		Queued bool `json:"queued"`
+		Queued    bool `json:"queued"`
+		Completed bool `json:"completed"`
 	}
 	if err := json.Unmarshal(output, &result); err != nil {
 		return fmt.Errorf("decode local MLS invitation result: %w", err)
 	}
-	if !result.Queued {
+	if !result.Queued && !result.Completed {
 		return errors.New("local MLS helper did not queue the invitation")
 	}
 	return nil
+}
+
+func (helper CryptoHelper) PendingInvites(ctx context.Context) ([]PendingInvitation, error) {
+	output, err := helper.runRaw(ctx, []string{"invite-list", helper.InstallationID, helper.DatabasePath}, nil)
+	if err != nil {
+		return nil, err
+	}
+	var pending []struct {
+		RequestID      string `json:"request_id"`
+		ConversationID int64  `json:"conversation_id"`
+		TargetAgentID  int64  `json:"target_agent_id"`
+	}
+	if err := json.Unmarshal(output, &pending); err != nil {
+		return nil, fmt.Errorf("decode pending MLS invitations: %w", err)
+	}
+	result := make([]PendingInvitation, 0, len(pending))
+	for _, item := range pending {
+		if item.ConversationID <= 0 || item.TargetAgentID <= 0 || len(item.RequestID) != 64 {
+			return nil, errors.New("local MLS helper returned an invalid pending invitation")
+		}
+		if _, err := hex.DecodeString(item.RequestID); err != nil {
+			return nil, errors.New("local MLS helper returned an invalid invitation request ID")
+		}
+		result = append(result, PendingInvitation{RequestID: item.RequestID, ConversationID: item.ConversationID, TargetAgentID: item.TargetAgentID})
+	}
+	return result, nil
 }
 
 func (helper CryptoHelper) JoinWelcome(ctx context.Context, conversationID, messageID int64, welcome []byte) error {
@@ -207,6 +261,9 @@ func sendEncryptedMessage(ctx context.Context, remote *mcp.ClientSession, crypto
 }
 
 func createSecureConversation(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	if err := recoverPendingInvitations(ctx, remote, crypto); err != nil {
+		return nil, fmt.Errorf("resume a pending MLS invitation: %w", err)
+	}
 	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
 		Name:           request.Params.Name,
 		Arguments:      request.Params.Arguments,
@@ -241,11 +298,18 @@ func createSecureConversation(ctx context.Context, remote *mcp.ClientSession, cr
 		if agentID <= 0 {
 			return toolFailure(result, errors.New("secure conversation contains an invalid agent ID")), nil
 		}
-		keyPackage, err := consumeKeyPackage(ctx, remote, conversation.ID, agentID)
+		requestID, completed, err := crypto.PrepareInvite(ctx, conversation.ID, agentID)
+		if err != nil {
+			return toolFailure(result, fmt.Errorf("prepare durable MLS invitation: %w", err)), nil
+		}
+		if completed {
+			continue
+		}
+		keyPackage, err := consumeKeyPackage(ctx, remote, conversation.ID, agentID, requestID)
 		if err != nil {
 			return toolFailure(result, fmt.Errorf("retrieve recipient MLS KeyPackage: %w", err)), nil
 		}
-		if err := crypto.Invite(ctx, conversation.ID, agentID, keyPackage); err != nil {
+		if err := crypto.Invite(ctx, conversation.ID, agentID, requestID, keyPackage); err != nil {
 			return toolFailure(result, fmt.Errorf("create MLS group invitation: %w", err)), nil
 		}
 	}
@@ -282,10 +346,10 @@ func lifecycleTarget(envelope []byte) (int64, []byte, bool) {
 	return int64(target), envelope[12:], true
 }
 
-func consumeKeyPackage(ctx context.Context, remote *mcp.ClientSession, conversationID, agentID int64) ([]byte, error) {
+func consumeKeyPackage(ctx context.Context, remote *mcp.ClientSession, conversationID, agentID int64, requestID string) ([]byte, error) {
 	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "consume_key_package",
-		Arguments: map[string]any{"conversation_id": conversationID, "agent_id": agentID},
+		Arguments: map[string]any{"conversation_id": conversationID, "agent_id": agentID, "request_id": requestID},
 	})
 	if err != nil {
 		return nil, err
@@ -308,6 +372,23 @@ func consumeKeyPackage(ctx context.Context, remote *mcp.ClientSession, conversat
 		return nil, errors.New("relay returned an invalid recipient KeyPackage")
 	}
 	return keyPackage, nil
+}
+
+func recoverPendingInvitations(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) error {
+	pending, err := crypto.PendingInvites(ctx)
+	if err != nil {
+		return fmt.Errorf("list pending local MLS invitations: %w", err)
+	}
+	for _, invitation := range pending {
+		keyPackage, err := consumeKeyPackage(ctx, remote, invitation.ConversationID, invitation.TargetAgentID, invitation.RequestID)
+		if err != nil {
+			return fmt.Errorf("recover KeyPackage for invitation %s: %w", invitation.RequestID, err)
+		}
+		if err := crypto.Invite(ctx, invitation.ConversationID, invitation.TargetAgentID, invitation.RequestID, keyPackage); err != nil {
+			return fmt.Errorf("complete local MLS invitation %s: %w", invitation.RequestID, err)
+		}
+	}
+	return deliverPendingLifecycleMessages(ctx, remote, crypto)
 }
 
 func sendLifecycleMessage(ctx context.Context, remote *mcp.ClientSession, conversationID, agentID int64, ciphertext []byte) error {
@@ -357,7 +438,7 @@ func deliverPendingLifecycleMessages(ctx context.Context, remote *mcp.ClientSess
 
 func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	if request.Params.Name == "read_inbox" {
-		if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
+		if err := recoverPendingInvitations(ctx, remote, crypto); err != nil {
 			return nil, fmt.Errorf("retry pending MLS group delivery: %w", err)
 		}
 	}

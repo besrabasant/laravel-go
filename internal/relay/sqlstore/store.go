@@ -79,24 +79,31 @@ func (*Store) ReplaceKeyPackage(ctx context.Context, agentID int64, hash, encode
 	return result, nil
 }
 
-func (*Store) ConsumeKeyPackage(ctx context.Context, agentID int64, now time.Time) (relay.MLSKeyPackage, error) {
+func (*Store) ConsumeKeyPackageRequest(ctx context.Context, requesterID, conversationID, targetAgentID int64, requestID string, now time.Time) (relay.MLSKeyPackage, error) {
 	var result relay.MLSKeyPackage
 	err := db.TransactionWithAttempts(ctx, 3, func(ctx context.Context) error {
-		keyPackage, err := db.Table("relay_key_packages").
-			WhereEq("agent_id", agentID).
-			WhereNull("consumed_at").
-			Where("expires_at", ">", now).
-			OrderBy("id").
-			LockForUpdate().
+		stored, err := db.Table("relay_key_packages").WhereEq("consumption_request_id", requestID).First[relay.MLSKeyPackage](ctx)
+		if err == nil {
+			if stored.AgentID != targetAgentID || stored.ConsumedBy == nil || *stored.ConsumedBy != requesterID || stored.ConsumedConversation == nil || *stored.ConsumedConversation != conversationID || !stored.ExpiresAt.After(now) {
+				return relay.ErrConflict
+			}
+			result = stored
+			return nil
+		}
+		if !errors.Is(mapNotFound(err), relay.ErrNotFound) {
+			return err
+		}
+
+		keyPackage, err := db.Table("relay_key_packages").WhereEq("agent_id", targetAgentID).
+			WhereNull("consumed_at").Where("expires_at", ">", now).OrderBy("id").LockForUpdate().
 			First[relay.MLSKeyPackage](ctx)
 		if err != nil {
 			return mapNotFound(err)
 		}
-
-		updated, err := db.Table("relay_key_packages").
-			WhereEq("id", keyPackage.ID).
-			WhereNull("consumed_at").
-			Update(ctx, db.Values{"consumed_at": now, "updated_at": now})
+		updated, err := db.Table("relay_key_packages").WhereEq("id", keyPackage.ID).WhereNull("consumed_at").Update(ctx, db.Values{
+			"consumed_at": now, "consumed_by": requesterID, "consumed_conversation_id": conversationID,
+			"consumption_request_id": requestID, "updated_at": now,
+		})
 		if err != nil {
 			return err
 		}
@@ -104,6 +111,9 @@ func (*Store) ConsumeKeyPackage(ctx context.Context, agentID int64, now time.Tim
 			return relay.ErrConflict
 		}
 		keyPackage.ConsumedAt = &now
+		keyPackage.ConsumedBy = &requesterID
+		keyPackage.ConsumedConversation = &conversationID
+		keyPackage.ConsumptionRequestID = &requestID
 		result = keyPackage
 		return nil
 	})
@@ -111,7 +121,7 @@ func (*Store) ConsumeKeyPackage(ctx context.Context, agentID int64, now time.Tim
 		if errors.Is(err, relay.ErrNotFound) || errors.Is(err, relay.ErrConflict) {
 			return relay.MLSKeyPackage{}, err
 		}
-		return relay.MLSKeyPackage{}, fmt.Errorf("consume relay MLS key package: %w", err)
+		return relay.MLSKeyPackage{}, fmt.Errorf("consume relay MLS KeyPackage with request ID: %w", err)
 	}
 	return result, nil
 }

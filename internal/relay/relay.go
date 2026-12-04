@@ -61,12 +61,15 @@ type Message struct {
 }
 
 type MLSKeyPackage struct {
-	ID         int64      `json:"id"`
-	AgentID    int64      `json:"agent_id"`
-	KeyPackage string     `json:"key_package"`
-	ExpiresAt  time.Time  `json:"expires_at"`
-	CreatedAt  time.Time  `json:"created_at"`
-	ConsumedAt *time.Time `json:"-"`
+	ID                   int64      `json:"id"`
+	AgentID              int64      `json:"agent_id"`
+	KeyPackage           string     `json:"key_package"`
+	ExpiresAt            time.Time  `json:"expires_at"`
+	CreatedAt            time.Time  `json:"created_at"`
+	ConsumedAt           *time.Time `json:"-"`
+	ConsumedBy           *int64     `json:"-" db:"consumed_by"`
+	ConsumedConversation *int64     `json:"-" db:"consumed_conversation_id"`
+	ConsumptionRequestID *string    `json:"-" db:"consumption_request_id"`
 }
 
 const (
@@ -102,7 +105,7 @@ type MessageStore interface {
 type KeyPackageStore interface {
 	PublishKeyPackage(context.Context, int64, string, string, time.Time, time.Time) (MLSKeyPackage, error)
 	ReplaceKeyPackage(context.Context, int64, string, string, time.Time, time.Time) (MLSKeyPackage, error)
-	ConsumeKeyPackage(context.Context, int64, time.Time) (MLSKeyPackage, error)
+	ConsumeKeyPackageRequest(context.Context, int64, int64, int64, string, time.Time) (MLSKeyPackage, error)
 	PruneKeyPackages(context.Context, time.Time) (int64, error)
 }
 
@@ -282,8 +285,23 @@ func (s *Service) publishKeyPackage(ctx context.Context, agentID int64, encoded 
 }
 
 func (s *Service) ConsumeKeyPackage(ctx context.Context, requesterID, conversationID, targetAgentID int64) (MLSKeyPackage, error) {
+	_, requestHash, err := newToken()
+	if err != nil {
+		return MLSKeyPackage{}, fmt.Errorf("generate KeyPackage request ID: %w", err)
+	}
+	return s.ConsumeKeyPackageRequest(ctx, requesterID, conversationID, targetAgentID, requestHash)
+}
+
+func (s *Service) ConsumeKeyPackageRequest(ctx context.Context, requesterID, conversationID, targetAgentID int64, requestID string) (MLSKeyPackage, error) {
 	if requesterID <= 0 || targetAgentID <= 0 || conversationID <= 0 || requesterID == targetAgentID {
 		return MLSKeyPackage{}, fmt.Errorf("%w: valid conversation and distinct agent IDs are required", ErrInvalid)
+	}
+	requestID = strings.TrimSpace(requestID)
+	if len(requestID) != 64 {
+		return MLSKeyPackage{}, fmt.Errorf("%w: KeyPackage request ID must be 64 hexadecimal characters", ErrInvalid)
+	}
+	if _, err := hex.DecodeString(requestID); err != nil {
+		return MLSKeyPackage{}, fmt.Errorf("%w: KeyPackage request ID must be hexadecimal", ErrInvalid)
 	}
 	requesterIsMember, err := s.conversations.IsMember(ctx, conversationID, requesterID)
 	if err != nil {
@@ -296,7 +314,7 @@ func (s *Service) ConsumeKeyPackage(ctx context.Context, requesterID, conversati
 	if !requesterIsMember || !targetIsMember {
 		return MLSKeyPackage{}, ErrForbidden
 	}
-	return s.keyPackages.ConsumeKeyPackage(ctx, targetAgentID, date.Now(ctx))
+	return s.keyPackages.ConsumeKeyPackageRequest(ctx, requesterID, conversationID, targetAgentID, requestID, date.Now(ctx))
 }
 
 func (s *Service) PruneKeyPackages(ctx context.Context, retention time.Duration) (int64, error) {

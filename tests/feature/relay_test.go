@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,9 +173,17 @@ func TestMLSKeyPackagesAreConversationScopedAndConsumedOnce(t *testing.T) {
 		t.Fatalf("non-member package consume error = %v, want forbidden", err)
 	}
 
-	consumed, err := service.ConsumeKeyPackage(client.Context(), requester.ID, conversation.ID, target.ID)
+	requestID := strings.Repeat("a", 64)
+	consumed, err := service.ConsumeKeyPackageRequest(client.Context(), requester.ID, conversation.ID, target.ID, requestID)
 	if err != nil || consumed.ID != published.ID || consumed.KeyPackage != encoded || consumed.ConsumedAt == nil {
 		t.Fatalf("consumed package = (%+v, %v), want opaque package %d marked consumed", consumed, err, published.ID)
+	}
+	recovered, err := service.ConsumeKeyPackageRequest(client.Context(), requester.ID, conversation.ID, target.ID, requestID)
+	if err != nil || recovered.ID != consumed.ID || recovered.KeyPackage != consumed.KeyPackage {
+		t.Fatalf("retrying the same KeyPackage request = (%+v, %v), want original package %d", recovered, err, consumed.ID)
+	}
+	if _, err := service.ConsumeKeyPackageRequest(client.Context(), target.ID, conversation.ID, requester.ID, requestID); !errors.Is(err, relay.ErrConflict) {
+		t.Fatalf("reusing a KeyPackage request ID for another target = %v, want conflict", err)
 	}
 	jsonPackage, err := json.Marshal(consumed)
 	if err != nil || bytes.Contains(jsonPackage, []byte("consumed_at")) {

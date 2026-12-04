@@ -3,10 +3,11 @@ use std::{env, error::Error, fs, path::Path};
 
 use agent_relay_crypto::{
     EncryptedMlsProvider, LifecycleOutboxEntry, SystemSecretStore, conversation_group_id,
-    create_group_invitation, create_key_package, decrypt_application_message,
-    decrypt_application_message_once, encrypt_application_message, join_group_from_welcome,
-    join_group_from_welcome_once, load_conversation_group, load_identity, load_or_create_identity,
-    load_storage_key, process_commit_message_once, provision_storage_key,
+    create_group_invitation, create_group_invitation_once, create_key_package,
+    decrypt_application_message, decrypt_application_message_once, encrypt_application_message,
+    join_group_from_welcome, join_group_from_welcome_once, load_conversation_group, load_identity,
+    load_or_create_identity, load_storage_key, pending_group_invitations, prepare_group_invitation,
+    process_commit_message_once, provision_storage_key,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -25,6 +26,7 @@ struct HexOutput {
 #[derive(Serialize)]
 struct InviteOutput {
     queued: bool,
+    completed: bool,
 }
 
 fn main() {
@@ -40,7 +42,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("key-package") if arguments.len() == 5 => create_key_package_command(&arguments),
         Some("invite") if arguments.len() == 8 => invite_command(&arguments),
         Some("join-welcome") if arguments.len() == 6 => join_welcome_command(&arguments),
-        Some("invite-stdin") if arguments.len() == 7 => invite_stdin_command(&arguments),
+        Some("invite-prepare") if arguments.len() == 6 => invite_prepare_command(&arguments),
+        Some("invite-list") if arguments.len() == 4 => invite_list_command(&arguments),
+        Some("invite-stdin") if arguments.len() == 8 => invite_stdin_command(&arguments),
         Some("join-welcome-stdin") if arguments.len() == 6 => join_welcome_stdin_command(&arguments),
         Some("process-commit-stdin") if arguments.len() == 6 => process_commit_stdin_command(&arguments),
         Some("decrypt-message-stdin") if arguments.len() == 6 => decrypt_message_stdin_command(&arguments),
@@ -172,16 +176,54 @@ fn invite_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let database_path = Path::new(&arguments[4]);
     let conversation_id = parse_conversation_id(&arguments[5])?;
     let target_agent_id = parse_agent_id(&arguments[6])?;
+    let request_id = &arguments[7];
     let mut key_package = Vec::new();
     io::stdin().read_to_end(&mut key_package)?;
-    invite(
+    let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
+    let identity = load_identity(
+        &provider,
+        &secret_store,
         installation_id,
-        agent_identity,
-        database_path,
+        agent_identity.as_bytes(),
+    )?;
+    let queued = create_group_invitation_once(
+        &provider,
+        &identity,
         conversation_id,
         target_agent_id,
-        key_package,
-    )
+        request_id,
+        &key_package,
+    )?;
+    println!(
+        "{}",
+        serde_json::to_string(&InviteOutput {
+            queued,
+            completed: true
+        })?
+    );
+    Ok(())
+}
+
+fn invite_prepare_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let target_agent_id = parse_agent_id(&arguments[5])?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    let operation = prepare_group_invitation(&provider, conversation_id, target_agent_id)?;
+    println!("{}", serde_json::to_string(&operation)?);
+    Ok(())
+}
+
+fn invite_list_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    println!(
+        "{}",
+        serde_json::to_string(&pending_group_invitations(&provider)?)?
+    );
+    Ok(())
 }
 
 fn invite(
@@ -206,7 +248,13 @@ fn invite(
         target_agent_id,
         &key_package,
     )?;
-    println!("{}", serde_json::to_string(&InviteOutput { queued: true })?);
+    println!(
+        "{}",
+        serde_json::to_string(&InviteOutput {
+            queued: true,
+            completed: true
+        })?
+    );
     Ok(())
 }
 

@@ -59,9 +59,11 @@ plaintext is sent to the helper over stdin, never in process arguments.
 The local transport currently uses `ARW1` and `ARC1` framing prefixes around
 Welcome and Commit payloads so inbox polling can route those MLS messages to
 the right local operation. These prefixes are delivery metadata, not a custom
-cryptographic protocol. KeyPackage fingerprint verification, membership
-removal and recovery, idempotent recovery of a KeyPackage consumed immediately
-before a host crash, and multi-device behavior are still incomplete. Commit
-and Welcome records are persisted atomically with local group changes and
-retried with stable relay idempotency keys. The IETF PQ MLS suite is draft-only,
-so this implementation is not production-ready or post-quantum compliant.
+cryptographic protocol. The client persists a random KeyPackage request ID in
+SQLCipher before retrieving the package; interrupted invitations resume during
+the next inbox read or conversation creation. KeyPackage fingerprint
+verification, membership removal, recovery after remaining offline beyond
+KeyPackage expiry, and multi-device behavior are still incomplete. Commit and
+Welcome records are persisted atomically with local group changes and retried
+with stable relay idempotency keys. The IETF PQ MLS suite is draft-only, so
+this implementation is not production-ready or post-quantum compliant.

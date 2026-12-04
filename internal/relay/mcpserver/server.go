@@ -41,8 +41,9 @@ type publishKeyPackageInput struct {
 }
 
 type consumeKeyPackageInput struct {
-	ConversationID int64 `json:"conversation_id" jsonschema:"Conversation shared with the target agent"`
-	AgentID        int64 `json:"agent_id" jsonschema:"Member agent whose next one-time KeyPackage to retrieve"`
+	ConversationID int64  `json:"conversation_id" jsonschema:"Conversation shared with the target agent"`
+	AgentID        int64  `json:"agent_id" jsonschema:"Member agent whose next one-time KeyPackage to retrieve"`
+	RequestID      string `json:"request_id" jsonschema:"Stable 64-character request ID reused to recover the same consumed KeyPackage after a client crash"`
 }
 
 type inboxInput struct {
@@ -203,13 +204,13 @@ func registerTools(server *mcp.Server, relayService *relay.Service) {
 	})
 
 	mcp.AddTool[consumeKeyPackageInput, relay.MLSKeyPackage](server, &mcp.Tool{
-		Name: "consume_key_package", Description: "Retrieve and atomically consume the target agent's next unexpired MLS KeyPackage; both agents must belong to the conversation",
+		Name: "consume_key_package", Description: "Retrieve and atomically consume the target agent's next unexpired MLS KeyPackage; request_id makes retries return the same package after a client crash",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, input consumeKeyPackageInput) (*mcp.CallToolResult, relay.MLSKeyPackage, error) {
 		id, err := agentID(ctx)
 		if err != nil {
 			return nil, relay.MLSKeyPackage{}, err
 		}
-		keyPackage, err := relayService.ConsumeKeyPackage(ctx, id, input.ConversationID, input.AgentID)
+		keyPackage, err := relayService.ConsumeKeyPackageRequest(ctx, id, input.ConversationID, input.AgentID, input.RequestID)
 		return nil, keyPackage, toolError(err)
 	})
 

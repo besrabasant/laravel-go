@@ -11,4 +11,5 @@ var All = []db.Migration{
 	{Name: "0001_01_01_000005_create_agent_enrollments_table", Run: createAgentEnrollmentsTable},
 	{Name: "2026_12_03_155251_add_protocol_version_and_ciphertext_to_relay_messages", Run: addProtocolVersionAndCiphertextToRelayMessages},
 	{Name: "2026_12_04_000000_create_relay_key_packages_table", Run: createRelayKeyPackagesTable},
+	{Name: "2026_12_04_100000_add_idempotent_key_package_consumption", Run: addIdempotentKeyPackageConsumption},
 }

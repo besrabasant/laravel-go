@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -19,6 +20,23 @@ type lifecycleMLSClient struct {
 	joined  int
 	commits int
 	outbox  []LifecycleDelivery
+	pending []PendingInvitation
+	invited []PendingInvitation
+}
+
+type recoveryMLSClient struct {
+	fakeMLSClient
+	pending []PendingInvitation
+	invited []PendingInvitation
+}
+
+func (client *recoveryMLSClient) PendingInvites(context.Context) ([]PendingInvitation, error) {
+	return append([]PendingInvitation(nil), client.pending...), nil
+}
+
+func (client *recoveryMLSClient) Invite(_ context.Context, conversationID, targetAgentID int64, requestID string, _ []byte) error {
+	client.invited = append(client.invited, PendingInvitation{RequestID: requestID, ConversationID: conversationID, TargetAgentID: targetAgentID})
+	return nil
 }
 
 func (fakeMLSClient) Encrypt(_ context.Context, _ int64, plaintext []byte) ([]byte, error) {
@@ -29,7 +47,13 @@ func (fakeMLSClient) Decrypt(_ context.Context, _, _ int64, ciphertext []byte) (
 	return []byte("decrypted:" + string(ciphertext)), nil
 }
 
-func (fakeMLSClient) Invite(context.Context, int64, int64, []byte) error { return nil }
+func (fakeMLSClient) PrepareInvite(context.Context, int64, int64) (string, bool, error) {
+	return strings.Repeat("a", 64), false, nil
+}
+
+func (fakeMLSClient) Invite(context.Context, int64, int64, string, []byte) error { return nil }
+
+func (fakeMLSClient) PendingInvites(context.Context) ([]PendingInvitation, error) { return nil, nil }
 
 func (fakeMLSClient) JoinWelcome(context.Context, int64, int64, []byte) error { return nil }
 
@@ -50,12 +74,21 @@ func (client *lifecycleMLSClient) Decrypt(_ context.Context, _, _ int64, ciphert
 	return append([]byte("clear:"), ciphertext...), nil
 }
 
-func (client *lifecycleMLSClient) Invite(_ context.Context, conversationID, targetAgentID int64, _ []byte) error {
+func (client *lifecycleMLSClient) PrepareInvite(context.Context, int64, int64) (string, bool, error) {
+	return strings.Repeat("b", 64), false, nil
+}
+
+func (client *lifecycleMLSClient) Invite(_ context.Context, conversationID, targetAgentID int64, requestID string, _ []byte) error {
+	client.invited = append(client.invited, PendingInvitation{RequestID: requestID, ConversationID: conversationID, TargetAgentID: targetAgentID})
 	client.outbox = append(client.outbox, LifecycleDelivery{
 		ID: int64(len(client.outbox) + 1), ConversationID: conversationID,
 		TargetAgentID: targetAgentID, Kind: "welcome", Payload: []byte("welcome"),
 	})
 	return nil
+}
+
+func (client *lifecycleMLSClient) PendingInvites(context.Context) ([]PendingInvitation, error) {
+	return append([]PendingInvitation(nil), client.pending...), nil
 }
 
 func (client *lifecycleMLSClient) PendingLifecycleMessages(context.Context) ([]LifecycleDelivery, error) {
@@ -319,8 +352,9 @@ func TestSecureConversationCreationPublishesMLSWelcomeAutomatically(t *testing.T
 		AgentIDs []int64 `json:"agent_ids"`
 	}
 	type keyPackageInput struct {
-		ConversationID int64 `json:"conversation_id"`
-		AgentID        int64 `json:"agent_id"`
+		ConversationID int64  `json:"conversation_id"`
+		AgentID        int64  `json:"agent_id"`
+		RequestID      string `json:"request_id"`
 	}
 	type encryptedMessageInput struct {
 		ConversationID int64  `json:"conversation_id"`
@@ -336,7 +370,7 @@ func TestSecureConversationCreationPublishesMLSWelcomeAutomatically(t *testing.T
 		return nil, map[string]int64{"id": 9}, nil
 	})
 	mcp.AddTool[keyPackageInput, map[string]string](backend, &mcp.Tool{Name: "consume_key_package"}, func(_ context.Context, _ *mcp.CallToolRequest, input keyPackageInput) (*mcp.CallToolResult, map[string]string, error) {
-		if input.ConversationID != 9 || input.AgentID != 8 {
+		if input.ConversationID != 9 || input.AgentID != 8 || input.RequestID != strings.Repeat("b", 64) {
 			return nil, nil, errors.New("unexpected KeyPackage request")
 		}
 		return nil, map[string]string{"key_package": base64.StdEncoding.EncodeToString([]byte("signed-key-package"))}, nil
@@ -394,6 +428,41 @@ func TestSecureConversationCreationPublishesMLSWelcomeAutomatically(t *testing.T
 	target, payload, ok := lifecycleTarget(ciphertext)
 	if !ok || target != 8 || string(payload) != "welcome" || !bytes.HasPrefix(ciphertext, lifecycleWelcome.prefix()) {
 		t.Fatalf("sent ciphertext is not a targeted MLS Welcome: %x", ciphertext)
+	}
+}
+
+func TestPendingInvitationRecoveryReusesPersistedRequestID(t *testing.T) {
+	const requestID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	type consumeInput struct {
+		ConversationID int64  `json:"conversation_id"`
+		AgentID        int64  `json:"agent_id"`
+		RequestID      string `json:"request_id"`
+	}
+	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	mcp.AddTool[consumeInput, map[string]string](backend, &mcp.Tool{Name: "consume_key_package"}, func(_ context.Context, _ *mcp.CallToolRequest, input consumeInput) (*mcp.CallToolResult, map[string]string, error) {
+		if input.ConversationID != 21 || input.AgentID != 34 || input.RequestID != requestID {
+			return nil, nil, errors.New("recovery did not reuse the persisted request parameters")
+		}
+		return nil, map[string]string{"key_package": base64.StdEncoding.EncodeToString([]byte("reserved package"))}, nil
+	})
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	server, err := backend.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	remote, err := mcp.NewClient(&mcp.Implementation{Name: "bridge", Version: "test"}, nil).Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+
+	crypto := &recoveryMLSClient{pending: []PendingInvitation{{RequestID: requestID, ConversationID: 21, TargetAgentID: 34}}}
+	if err := recoverPendingInvitations(context.Background(), remote, crypto); err != nil {
+		t.Fatalf("recover pending invitation: %v", err)
+	}
+	if len(crypto.invited) != 1 || crypto.invited[0].RequestID != requestID || crypto.invited[0].ConversationID != 21 || crypto.invited[0].TargetAgentID != 34 {
+		t.Fatalf("completed invitation = %+v, want persisted request %s", crypto.invited, requestID)
 	}
 }
 
