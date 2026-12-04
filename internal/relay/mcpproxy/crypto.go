@@ -354,6 +354,21 @@ func removeSecureMember(ctx context.Context, remote *mcp.ClientSession, crypto M
 	if err != nil || json.Unmarshal(encoded, &input) != nil || input.ConversationID <= 0 || input.AgentID <= 0 {
 		return nil, errors.New("valid conversation_id and agent_id are required")
 	}
+	pending, err := crypto.PendingLifecycleMessages(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read pending MLS lifecycle changes: %w", err)
+	}
+	if containsPendingRemoval(pending, input.ConversationID, input.AgentID) {
+		if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
+			return nil, fmt.Errorf("retry durable MLS member removal: %w", err)
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Member removal was already committed locally and has now been durably accepted by the relay."}}}, nil
+	}
+	if len(pending) > 0 {
+		if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
+			return nil, fmt.Errorf("deliver earlier MLS group changes before removal: %w", err)
+		}
+	}
 	names, err := relayAgentNames(ctx, remote)
 	if err != nil {
 		return nil, fmt.Errorf("identify MLS removal target: %w", err)
@@ -369,6 +384,15 @@ func removeSecureMember(ctx context.Context, remote *mcp.ClientSession, crypto M
 		return nil, fmt.Errorf("deliver durable MLS membership change: %w", err)
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Member removed after the MLS Commit was durably accepted by the relay."}}}, nil
+}
+
+func containsPendingRemoval(deliveries []LifecycleDelivery, conversationID, targetAgentID int64) bool {
+	for _, delivery := range deliveries {
+		if delivery.Kind == "removal" && delivery.ConversationID == conversationID && delivery.TargetAgentID == targetAgentID {
+			return true
+		}
+	}
+	return false
 }
 
 func getPeerFingerprint(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {

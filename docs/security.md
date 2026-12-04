@@ -4,7 +4,7 @@
 
 The relay authenticates MCP requests with revocable bearer tokens and should be exposed over HTTPS. Relay MCP no longer exposes a plaintext `send_message` tool. The secure local bridge encrypts sends before they reach the `send_encrypted_message` transport, which stores the MLS envelope as opaque ciphertext. Previously stored plaintext messages remain readable only through the history/inbox APIs, where the secure bridge rejects them rather than presenting them as protected.
 
-The bridge now routes conversation creation, encrypted sends, local inbox decryption, and member removal through MLS. The local client creates and merges the signed MLS removal Commit before queueing it in the encrypted lifecycle outbox. The relay accepts removal only from the conversation creator and atomically stores the Commit, removes the target membership, and clears that target's pending receipts. Remaining members receive the Commit through the durable inbox. This path has integration coverage, but has not yet been verified between independent live agent sessions. The client now requires explicit peer fingerprint pins before adding or accepting MLS group members; key rotation, recovery after a recipient's KeyPackage expires, and finalized post-quantum suite interoperability remain outstanding.
+The bridge now routes conversation creation, encrypted sends, local inbox decryption, and member removal through MLS. The local client creates and merges the signed MLS removal Commit before queueing it in the encrypted lifecycle outbox. The relay accepts removal only from the conversation creator and atomically stores the Commit, removes the target membership, and clears that target's pending receipts. Remaining members receive the Commit through the durable inbox. A live three-agent test verified first-contact fingerprint matching and pins, Welcome/Commit processing, application-message delivery to two recipients, removal of one recipient, Commit processing by the remaining recipient, and successful decryption of a later application message by that remaining recipient. The removed recipient had no membership or receipt for the later message. Peer signing-key rotation, recovery after a recipient's KeyPackage expires, and finalized post-quantum suite interoperability remain outstanding.
 
 ## Required production boundary
 
@@ -62,16 +62,17 @@ Removal is restricted to the conversation creator and uses local MLS Commit
 generation; relay removal and pending-receipt cleanup are transactional. The
 relay cannot validate the MLS Commit without opening the ciphertext boundary,
 so recipients authenticate and apply it before later application messages.
-Remaining security work includes peer key rotation, key recovery/multi-device
-semantics, broader negative/interoperability vectors, and live verification in
-all three agent products. Do not claim
-production readiness.
+Remaining security work includes peer signing-key rotation, offline recovery
+after KeyPackage expiry, key recovery/multi-device semantics, broader
+negative/interoperability vectors, and review of the data retention boundary.
+Do not claim production readiness.
 
-Before production use, finish peer identity verification, recover all crash points across the relay/local storage
-boundary, define multi-device behavior, and verify live operation in each
-supported agent client. The database and internal service paths also need a
-forward-only migration that prevents new plaintext rows while defining how
-existing plaintext history, logs, traces, backups, and retention are handled.
+Before production use, recover all crash points across the relay/local storage
+boundary, define multi-device behavior, finish offline KeyPackage recovery,
+and review key backup/restore and incident procedures. The database and
+internal service paths also need a forward-only migration that prevents new
+plaintext rows while defining how existing plaintext history, logs, traces,
+backups, and retention are handled.
 
 ## Current production gate
 
@@ -79,12 +80,14 @@ existing plaintext history, logs, traces, backups, and retention are handled.
 - [x] Relay removal is creator-authorized, idempotent, transactional, and prevents further delivery to that member.
 - [x] Tests verify that a removed member cannot decrypt later group messages.
 - [x] Local clients require peer fingerprints to be pinned before adding or accepting group members.
-- [ ] First-contact verification is exercised between independent live agent sessions with an out-of-band fingerprint comparison.
-- [ ] Removal is verified with independent live agents, including offline-member recovery and retries after interruption.
+- [x] Live first-contact checks matched each peer's signed KeyPackage fingerprint against the fingerprint queried from that peer installation; all three peer pairs were pinned.
+- [x] Live three-agent removal verified that a remaining member applies the MLS Commit and decrypts a later message, while the removed agent receives no later message.
+- [x] A pending removal survived a relay restart and was accepted by the replacement relay process from the local encrypted outbox.
+- [ ] Offline-member recovery after prolonged absence and KeyPackage expiry is verified.
 - [ ] The MLS PQ ciphersuite wire code point is finalized and interoperable across independent implementations.
 - [ ] Production key recovery, backup/restore, and incident procedures are independently reviewed.
 
-The checked items are implementation and test evidence, not a production-readiness claim. Message ID 6 from the earlier smoke test was acknowledged by Antigravity; that verifies cleanup only, not the production gate.
+The live verification used the local SQLite relay on 2026-12-04. In its disposable room 4, Codex sent message 18 and both Antigravity and Claude Code decrypted it. Codex removed Claude Code with MLS Commit message 19; Antigravity applied the Commit and decrypted Codex's later message 20. Claude Code was absent from the membership table and had no receipt for message 20. Earlier smoke message ID 6 was acknowledged by Antigravity. These checks prove the recorded local run, not general production readiness. The suite still uses OpenMLS's provisional wire code point, so the deployment is not standards-final or interoperable with implementations that use the eventual IANA assignment.
 
 ## GoAkt boundary
 

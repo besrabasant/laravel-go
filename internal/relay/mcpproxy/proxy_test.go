@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -39,12 +40,79 @@ func TestRemoteToolErrorPreservesSafeDiagnostic(t *testing.T) {
 	}
 }
 
+func TestContainsPendingRemovalMatchesConversationAndTarget(t *testing.T) {
+	deliveries := []LifecycleDelivery{{
+		Kind: "removal", ConversationID: 12, TargetAgentID: 34,
+	}}
+	if !containsPendingRemoval(deliveries, 12, 34) {
+		t.Fatal("matching durable removal was not detected")
+	}
+	if containsPendingRemoval(deliveries, 12, 35) || containsPendingRemoval(deliveries, 13, 34) {
+		t.Fatal("removal for another conversation or target was treated as a retry")
+	}
+}
+
+func TestRemoveSecureMemberRetriesPendingCommitWithoutMutatingGroupAgain(t *testing.T) {
+	type emptyInput struct{}
+	type agentsOutput struct {
+		Agents []relay.Agent `json:"agents"`
+	}
+	type removalInput struct {
+		ConversationID int64  `json:"conversation_id"`
+		AgentID        int64  `json:"agent_id"`
+		IdempotencyKey string `json:"idempotency_key"`
+		Ciphertext     string `json:"ciphertext"`
+	}
+
+	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	listAgentCalls := 0
+	mcp.AddTool[emptyInput, agentsOutput](backend, &mcp.Tool{Name: "list_agents"}, func(context.Context, *mcp.CallToolRequest, emptyInput) (*mcp.CallToolResult, agentsOutput, error) {
+		listAgentCalls++
+		return nil, agentsOutput{}, nil
+	})
+	delivered := 0
+	validRemovalInput := true
+	mcp.AddTool[removalInput, map[string]bool](backend, &mcp.Tool{Name: "remove_member"}, func(_ context.Context, _ *mcp.CallToolRequest, input removalInput) (*mcp.CallToolResult, map[string]bool, error) {
+		if input.ConversationID != 12 || input.AgentID != 34 || input.IdempotencyKey == "" || input.Ciphertext == "" {
+			validRemovalInput = false
+		}
+		delivered++
+		return nil, map[string]bool{"removed": true}, nil
+	})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return backend }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	httpServer := httptest.NewServer(handler)
+	defer httpServer.Close()
+
+	remote, err := ConnectRemote(context.Background(), httpServer.URL, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	crypto := &lifecycleMLSClient{outbox: []LifecycleDelivery{{
+		ID: 7, ConversationID: 12, TargetAgentID: 34, Kind: "removal", Payload: []byte("committed-removal"),
+	}}}
+	arguments, err := json.Marshal(map[string]any{"conversation_id": int64(12), "agent_id": int64(34)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = removeSecureMember(context.Background(), remote, crypto, &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{
+		Name: "remove_member", Arguments: arguments,
+	}})
+	if err != nil {
+		t.Fatalf("retry pending removal: %v", err)
+	}
+	if !validRemovalInput || delivered != 1 || len(crypto.outbox) != 0 || len(crypto.removed) != 0 || listAgentCalls != 0 {
+		t.Fatalf("retry state: validInput=%t delivered=%d outbox=%d regenerated=%d agentLookups=%d", validRemovalInput, delivered, len(crypto.outbox), len(crypto.removed), listAgentCalls)
+	}
+}
+
 type lifecycleMLSClient struct {
 	joined  int
 	commits int
 	outbox  []LifecycleDelivery
 	pending []PendingInvitation
 	invited []PendingInvitation
+	removed []PendingInvitation
 }
 
 type recoveryMLSClient struct {
@@ -122,7 +190,8 @@ func (client *lifecycleMLSClient) Invite(_ context.Context, conversationID, targ
 	return nil
 }
 
-func (client *lifecycleMLSClient) RemoveMember(context.Context, int64, int64, string) error {
+func (client *lifecycleMLSClient) RemoveMember(_ context.Context, conversationID, targetAgentID int64, agentName string) error {
+	client.removed = append(client.removed, PendingInvitation{ConversationID: conversationID, TargetAgentID: targetAgentID, AgentName: agentName})
 	return nil
 }
 func (client *lifecycleMLSClient) PeerFingerprint(context.Context, string, []byte) (string, error) {
