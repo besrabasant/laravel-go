@@ -3,7 +3,7 @@
 //! MLS operations are intended to run on the agent host. The relay transports
 //! opaque MLS envelopes separately; its legacy message path remains plaintext.
 
-use std::path::Path;
+use std::{path::Path, rc::Rc};
 
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -15,12 +15,16 @@ use serde::{Serialize, de::DeserializeOwned};
 use tls_codec::{Deserialize, Serialize as TlsSerialize};
 
 mod groups;
+mod outbox;
+mod receipts;
 mod secrets;
 
 pub use groups::{
-    GroupError, add_member_to_group, conversation_group_id, create_group_with_member,
-    join_group_from_welcome, load_conversation_group,
+    GroupError, add_member_to_group, conversation_group_id, create_group_invitation,
+    create_group_with_member, join_group_from_welcome, join_group_from_welcome_once,
+    load_conversation_group,
 };
+pub use outbox::LifecycleOutboxEntry;
 pub use secrets::{
     SecretStore, StorageKeyError, SystemSecretStore, load_storage_key, provision_storage_key,
 };
@@ -48,6 +52,12 @@ pub enum MessageError {
     Process(String),
     #[error("the incoming MLS message is not an application message")]
     NotApplicationMessage,
+    #[error("relay message ID must be positive")]
+    InvalidMessageId,
+    #[error("relay message receipt conflicts with local MLS state")]
+    ReceiptConflict,
+    #[error("unable to persist local MLS message receipt: {0}")]
+    ReceiptStorage(String),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -209,6 +219,53 @@ pub fn decrypt_application_message<Provider: OpenMlsProvider>(
     }
 }
 
+/// Decrypt one relay message once and retain its local plaintext for safe redelivery and history.
+pub fn decrypt_application_message_once(
+    provider: &EncryptedMlsProvider,
+    message_id: i64,
+    conversation_id: u64,
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, MessageError> {
+    if message_id <= 0 {
+        return Err(MessageError::InvalidMessageId);
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+    if let Some(receipt) = receipts::find(&transaction, message_id)
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?
+    {
+        if receipt.conversation_id != conversation_id as i64
+            || receipt.kind != "application"
+            || receipt.payload_hash != receipts::payload_hash(ciphertext)
+        {
+            return Err(MessageError::ReceiptConflict);
+        }
+        let plaintext = receipt.plaintext.ok_or(MessageError::ReceiptConflict)?;
+        transaction
+            .commit()
+            .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+        return Ok(plaintext);
+    }
+
+    let mut group = load_conversation_group(provider, conversation_id)
+        .map_err(|error| MessageError::Process(error.to_string()))?;
+    let plaintext = decrypt_application_message(&mut group, provider, ciphertext)?;
+    receipts::store(
+        &transaction,
+        message_id,
+        conversation_id,
+        "application",
+        ciphertext,
+        Some(&plaintext),
+    )
+    .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+    Ok(plaintext)
+}
+
 /// Authenticate and apply one MLS group commit before processing later messages.
 pub fn process_commit_message<Provider: OpenMlsProvider>(
     group: &mut MlsGroup,
@@ -236,6 +293,51 @@ pub fn process_commit_message<Provider: OpenMlsProvider>(
     }
 }
 
+/// Apply a relay Commit once, atomically recording its delivery receipt.
+pub fn process_commit_message_once(
+    provider: &EncryptedMlsProvider,
+    message_id: i64,
+    conversation_id: u64,
+    ciphertext: &[u8],
+) -> Result<(), MessageError> {
+    if message_id <= 0 {
+        return Err(MessageError::InvalidMessageId);
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+    if let Some(receipt) = receipts::find(&transaction, message_id)
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?
+    {
+        if receipt.conversation_id != conversation_id as i64
+            || receipt.kind != "commit"
+            || receipt.payload_hash != receipts::payload_hash(ciphertext)
+        {
+            return Err(MessageError::ReceiptConflict);
+        }
+        transaction
+            .commit()
+            .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+        return Ok(());
+    }
+
+    let mut group = load_conversation_group(provider, conversation_id)
+        .map_err(|error| MessageError::Process(error.to_string()))?;
+    process_commit_message(&mut group, provider, ciphertext)?;
+    receipts::store(
+        &transaction,
+        message_id,
+        conversation_id,
+        "commit",
+        ciphertext,
+        None,
+    )
+    .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))
+}
+
 #[derive(Default)]
 pub struct JsonCodec;
 
@@ -257,12 +359,13 @@ impl Codec for JsonCodec {
 /// secret source. This type deliberately does not create or persist the key.
 pub struct EncryptedMlsProvider {
     crypto: RustCrypto,
-    storage: SqliteStorageProvider<JsonCodec, Connection>,
+    connection: Rc<Connection>,
+    storage: SqliteStorageProvider<JsonCodec, Rc<Connection>>,
 }
 
 impl EncryptedMlsProvider {
     pub fn open(path: impl AsRef<Path>, key: &[u8; 32]) -> Result<Self, ProviderError> {
-        let connection = Connection::open(path)?;
+        let mut connection = Connection::open(path)?;
         let cipher_version: String = connection
             .query_row("PRAGMA cipher_version", [], |row| row.get(0))
             .map_err(|_| ProviderError::SqlCipherUnavailable)?;
@@ -277,22 +380,61 @@ impl EncryptedMlsProvider {
             row.get::<_, i64>(0)
         })?;
 
-        let mut storage = SqliteStorageProvider::<JsonCodec, _>::new(connection);
-        storage
-            .run_migrations()
-            .map_err(|error| ProviderError::Migrations(error.to_string()))?;
+        {
+            let mut migrations = SqliteStorageProvider::<JsonCodec, _>::new(&mut connection);
+            migrations
+                .run_migrations()
+                .map_err(|error| ProviderError::Migrations(error.to_string()))?;
+        }
+
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS agent_relay_lifecycle_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id INTEGER NOT NULL,
+                target_agent_id INTEGER NOT NULL,
+                kind INTEGER NOT NULL CHECK (kind IN (1, 2)),
+                payload BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agent_relay_message_receipts (
+                message_id INTEGER PRIMARY KEY,
+                conversation_id INTEGER NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('application', 'welcome', 'commit')),
+                payload_hash BLOB NOT NULL,
+                plaintext BLOB,
+                acknowledged INTEGER NOT NULL DEFAULT 0
+            );",
+        )?;
+        let connection = Rc::new(connection);
+        let storage = SqliteStorageProvider::new(Rc::clone(&connection));
 
         Ok(Self {
             crypto: RustCrypto::default(),
+            connection,
             storage,
         })
+    }
+
+    pub fn unchecked_transaction(&self) -> Result<rusqlite::Transaction<'_>, rusqlite::Error> {
+        self.connection.unchecked_transaction()
+    }
+
+    pub fn pending_lifecycle_outbox(&self) -> Result<Vec<LifecycleOutboxEntry>, rusqlite::Error> {
+        outbox::pending(&self.connection)
+    }
+
+    pub fn acknowledge_lifecycle_outbox(&self, id: i64) -> Result<(), rusqlite::Error> {
+        outbox::acknowledge(&self.connection, id)
+    }
+
+    pub fn acknowledge_message(&self, message_id: i64) -> Result<(), rusqlite::Error> {
+        receipts::acknowledge(&self.connection, message_id)
     }
 }
 
 impl OpenMlsProvider for EncryptedMlsProvider {
     type CryptoProvider = RustCrypto;
     type RandProvider = RustCrypto;
-    type StorageProvider = SqliteStorageProvider<JsonCodec, Connection>;
+    type StorageProvider = SqliteStorageProvider<JsonCodec, Rc<Connection>>;
 
     fn storage(&self) -> &Self::StorageProvider {
         &self.storage

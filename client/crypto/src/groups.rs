@@ -2,7 +2,7 @@ use openmls::prelude::*;
 use openmls_traits::OpenMlsProvider;
 use tls_codec::{Deserialize, Serialize as TlsSerialize};
 
-use crate::{AgentIdentity, PQ_CIPHERSUITE};
+use crate::{AgentIdentity, EncryptedMlsProvider, PQ_CIPHERSUITE, outbox, receipts};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GroupError {
@@ -18,6 +18,54 @@ pub enum GroupError {
     Welcome(String),
     #[error("no MLS group exists for this relay conversation")]
     GroupNotFound,
+    #[error("unable to save MLS lifecycle delivery: {0}")]
+    Outbox(String),
+    #[error("relay message ID must be positive")]
+    InvalidMessageId,
+    #[error("relay lifecycle receipt conflicts with local MLS state")]
+    ReceiptConflict,
+}
+
+/// Atomically persist an MLS membership change and its relay delivery records.
+pub fn create_group_invitation(
+    provider: &EncryptedMlsProvider,
+    identity: &AgentIdentity,
+    conversation_id: u64,
+    target_agent_id: u64,
+    key_package_bytes: &[u8],
+) -> Result<(), GroupError> {
+    if conversation_id == 0 || target_agent_id == 0 {
+        return Err(GroupError::Outbox(
+            "conversation and target IDs must be positive".into(),
+        ));
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    match load_conversation_group(provider, conversation_id) {
+        Ok(mut group) => {
+            let (commit, welcome) =
+                add_member_to_group(provider, identity, &mut group, key_package_bytes)?;
+            outbox::enqueue(&transaction, conversation_id, target_agent_id, 2, &commit)
+                .map_err(|error| GroupError::Outbox(error.to_string()))?;
+            outbox::enqueue(&transaction, conversation_id, target_agent_id, 1, &welcome)
+                .map_err(|error| GroupError::Outbox(error.to_string()))?;
+        }
+        Err(GroupError::GroupNotFound) => {
+            let (_, welcome) = create_group_with_member(
+                provider,
+                identity,
+                conversation_group_id(conversation_id),
+                key_package_bytes,
+            )?;
+            outbox::enqueue(&transaction, conversation_id, target_agent_id, 1, &welcome)
+                .map_err(|error| GroupError::Outbox(error.to_string()))?;
+        }
+        Err(error) => return Err(error),
+    }
+    transaction
+        .commit()
+        .map_err(|error| GroupError::Outbox(error.to_string()))
 }
 
 /// Create a post-quantum MLS group, add one member from their signed KeyPackage,
@@ -57,7 +105,7 @@ pub fn create_group_with_member<Provider: OpenMlsProvider>(
     Ok((group, welcome))
 }
 
-/// Add one verified-by-protocol KeyPackage to an existing group and return its Welcome.
+/// Add one valid signed KeyPackage to an existing group and return its Commit and Welcome.
 pub fn add_member_to_group<Provider: OpenMlsProvider>(
     provider: &Provider,
     identity: &AgentIdentity,
@@ -110,6 +158,52 @@ pub fn join_group_from_welcome<Provider: OpenMlsProvider>(
     staged
         .into_group(provider)
         .map_err(|error| GroupError::Welcome(error.to_string()))
+}
+
+/// Join one relay Welcome once and atomically record its delivery receipt.
+pub fn join_group_from_welcome_once(
+    provider: &EncryptedMlsProvider,
+    message_id: i64,
+    conversation_id: u64,
+    welcome_bytes: &[u8],
+) -> Result<(), GroupError> {
+    if message_id <= 0 {
+        return Err(GroupError::InvalidMessageId);
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    if let Some(receipt) = receipts::find(&transaction, message_id)
+        .map_err(|error| GroupError::Outbox(error.to_string()))?
+    {
+        if receipt.conversation_id != conversation_id as i64
+            || receipt.kind != "welcome"
+            || receipt.payload_hash != receipts::payload_hash(welcome_bytes)
+        {
+            return Err(GroupError::ReceiptConflict);
+        }
+        transaction
+            .commit()
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
+        return Ok(());
+    }
+    join_group_from_welcome(
+        provider,
+        &conversation_group_id(conversation_id),
+        welcome_bytes,
+    )?;
+    receipts::store(
+        &transaction,
+        message_id,
+        conversation_id,
+        "welcome",
+        welcome_bytes,
+        None,
+    )
+    .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| GroupError::Outbox(error.to_string()))
 }
 
 pub fn conversation_group_id(conversation_id: u64) -> GroupId {

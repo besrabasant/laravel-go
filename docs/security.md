@@ -48,21 +48,21 @@ conversation setup and send/inbox flows now use those operations. Lifecycle
 envelopes use local `ARW1`/`ARC1` framing to route Welcome/Commit data; the
 framing is not cryptographic and must not be confused with MLS authentication.
 
-Remaining security work includes a durable, crash-safe invitation outbox and
-retry path, explicit peer fingerprint verification and pinning, authenticated
-membership policy and removal, key recovery/multi-device semantics, broader
+The SQLCipher outbox now commits local group state and pending Welcome/Commit
+delivery in the same SQLite transaction, then retries with stable relay
+idempotency keys. Remaining security work includes recovery if a host crashes
+after remote one-time KeyPackage consumption but before local persistence,
+explicit peer fingerprint verification and pinning, authenticated membership
+policy and removal, key recovery/multi-device semantics, broader
 negative/interoperability vectors, and live verification in all three agent
-products. Treat group creation as sensitive protocol setup until those items
-are completed; do not claim production readiness.
+products. Do not claim production readiness.
 
-Before production use, the local bridge must invoke these MLS operations for
-conversation setup and every message, persist and retry Welcome delivery,
-handle commits and membership changes, define recovery and multi-device
-behavior, apply identity verification and group membership policy, and connect
-every supported agent client through a local MCP endpoint. The relay API and database must then be
-changed to accept and retain only versioned MLS envelopes. Logs, traces,
-backups, retention, and plaintext legacy rows must be covered by the same
-security boundary.
+Before production use, finish peer identity verification and membership
+authorization/removal, recover all crash points across the relay/local storage
+boundary, define multi-device behavior, and verify live operation in each
+supported agent client. The database and internal service paths also need a
+forward-only migration that prevents new plaintext rows while defining how
+existing plaintext history, logs, traces, backups, and retention are handled.
 
 ## GoAkt boundary
 

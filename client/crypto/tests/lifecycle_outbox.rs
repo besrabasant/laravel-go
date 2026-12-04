@@ -1,0 +1,170 @@
+use agent_relay_crypto::{
+    EncryptedMlsProvider, SecretStore, create_group_invitation, create_key_package,
+    decrypt_application_message, encrypt_application_message,
+    join_group_from_welcome_once, load_conversation_group, load_or_create_identity,
+    process_commit_message_once,
+};
+use std::{collections::HashMap, sync::Mutex};
+
+#[derive(Default)]
+struct MemorySecretStore(Mutex<HashMap<String, Vec<u8>>>);
+
+impl SecretStore for MemorySecretStore {
+    fn get(&self, installation_id: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(self
+            .0
+            .lock()
+            .expect("lock test secret store")
+            .get(installation_id)
+            .cloned())
+    }
+
+    fn set(&self, installation_id: &str, secret: &[u8]) -> Result<(), String> {
+        self.0
+            .lock()
+            .expect("lock test secret store")
+            .insert(installation_id.to_owned(), secret.to_vec());
+        Ok(())
+    }
+}
+
+#[test]
+fn membership_changes_and_outbox_entries_commit_atomically_and_survive_reopen() {
+    let alice_directory = tempfile::tempdir().expect("create Alice storage directory");
+    let bob_directory = tempfile::tempdir().expect("create Bob storage directory");
+    let carol_directory = tempfile::tempdir().expect("create Carol storage directory");
+    let alice_path = alice_directory.path().join("mls.sqlite3");
+    let alice_secrets = MemorySecretStore::default();
+    let alice_provider =
+        EncryptedMlsProvider::open(&alice_path, &[0x11; 32]).expect("open Alice encrypted state");
+    let bob_provider =
+        EncryptedMlsProvider::open(bob_directory.path().join("mls.sqlite3"), &[0x22; 32])
+            .expect("open Bob encrypted state");
+    let carol_provider =
+        EncryptedMlsProvider::open(carol_directory.path().join("mls.sqlite3"), &[0x33; 32])
+            .expect("open Carol encrypted state");
+    let alice_identity =
+        load_or_create_identity(&alice_provider, &alice_secrets, "alice", b"codex:Alice")
+            .expect("create Alice identity");
+    let bob_identity = load_or_create_identity(
+        &bob_provider,
+        &MemorySecretStore::default(),
+        "bob",
+        b"claude:Bob",
+    )
+    .expect("create Bob identity");
+    let bob_key_package =
+        create_key_package(&bob_provider, &bob_identity).expect("create Bob KeyPackage");
+
+    create_group_invitation(&alice_provider, &alice_identity, 77, 2, &bob_key_package)
+        .expect("create group and persist Welcome");
+    let mut pending = alice_provider
+        .pending_lifecycle_outbox()
+        .expect("read local outbox");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].kind, "welcome");
+    let welcome = hex::decode(&pending[0].payload_hex).expect("decode persisted Welcome");
+    join_group_from_welcome_once(&bob_provider, 101, 77, &welcome)
+        .expect("Bob joins from persisted Welcome");
+    join_group_from_welcome_once(&bob_provider, 101, 77, &welcome)
+        .expect("redelivered Welcome is idempotent");
+    alice_provider
+        .acknowledge_lifecycle_outbox(pending[0].id)
+        .expect("ack delivered Welcome");
+
+    let carol_identity = load_or_create_identity(
+        &carol_provider,
+        &MemorySecretStore::default(),
+        "carol",
+        b"antigravity:Carol",
+    )
+    .expect("create Carol identity");
+    let carol_key_package =
+        create_key_package(&carol_provider, &carol_identity).expect("create Carol KeyPackage");
+    create_group_invitation(&alice_provider, &alice_identity, 77, 3, &carol_key_package)
+        .expect("add Carol and persist Commit and Welcome");
+    pending = alice_provider
+        .pending_lifecycle_outbox()
+        .expect("read membership outbox");
+    assert_eq!(pending.len(), 2);
+    assert_eq!(pending[0].kind, "commit");
+    assert_eq!(pending[1].kind, "welcome");
+
+    let commit = hex::decode(&pending[0].payload_hex).expect("decode persisted Commit");
+    process_commit_message_once(&bob_provider, 202, 77, &commit)
+        .expect("Bob applies persisted Commit");
+    process_commit_message_once(&bob_provider, 202, 77, &commit)
+        .expect("redelivered Commit is idempotent");
+    let mut bob_group =
+        load_conversation_group(&bob_provider, 77).expect("load Bob updated group");
+    let welcome = hex::decode(&pending[1].payload_hex).expect("decode persisted Welcome");
+    join_group_from_welcome_once(&carol_provider, 303, 77, &welcome)
+        .expect("Carol joins the updated group");
+    join_group_from_welcome_once(&carol_provider, 303, 77, &welcome)
+        .expect("redelivered Welcome is idempotent");
+    let mut carol_group = load_conversation_group(&carol_provider, 77)
+        .expect("load Carol group after Welcome");
+
+    let ciphertext = encrypt_application_message(
+        &mut load_conversation_group(&alice_provider, 77).expect("load Alice group"),
+        &alice_provider,
+        alice_identity.signer(),
+        b"outbox survived group update",
+    )
+    .expect("encrypt with updated group");
+    assert_eq!(
+        decrypt_application_message(&mut bob_group, &bob_provider, &ciphertext)
+            .expect("Bob decrypts after Commit"),
+        b"outbox survived group update"
+    );
+    assert_eq!(
+        decrypt_application_message(&mut carol_group, &carol_provider, &ciphertext)
+            .expect("Carol decrypts after Welcome"),
+        b"outbox survived group update"
+    );
+
+    let reopened =
+        EncryptedMlsProvider::open(&alice_path, &[0x11; 32]).expect("reopen Alice encrypted state");
+    assert_eq!(
+        reopened
+            .pending_lifecycle_outbox()
+            .expect("read reopened outbox")
+            .len(),
+        2,
+        "undelivered lifecycle entries must survive process restart"
+    );
+    for entry in pending {
+        reopened
+            .acknowledge_lifecycle_outbox(entry.id)
+            .expect("ack lifecycle entry");
+    }
+    assert!(
+        reopened
+            .pending_lifecycle_outbox()
+            .expect("verify cleared outbox")
+            .is_empty()
+    );
+}
+
+#[test]
+fn failed_membership_change_rolls_back_group_state_and_outbox() {
+    let directory = tempfile::tempdir().expect("create storage directory");
+    let provider = EncryptedMlsProvider::open(directory.path().join("mls.sqlite3"), &[0x44; 32])
+        .expect("open encrypted state");
+    let identity = load_or_create_identity(
+        &provider,
+        &MemorySecretStore::default(),
+        "owner",
+        b"codex:Owner",
+    )
+    .expect("create owner identity");
+
+    assert!(create_group_invitation(&provider, &identity, 88, 9, b"invalid-key-package").is_err());
+    assert!(
+        provider
+            .pending_lifecycle_outbox()
+            .expect("read outbox")
+            .is_empty()
+    );
+    assert!(load_conversation_group(&provider, 88).is_err());
+}

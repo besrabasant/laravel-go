@@ -36,10 +36,21 @@ func (kind lifecycleMessageKind) prefix() []byte {
 
 type MLSClient interface {
 	Encrypt(context.Context, int64, []byte) ([]byte, error)
-	Decrypt(context.Context, int64, []byte) ([]byte, error)
-	Invite(context.Context, int64, []byte) (welcome, commit []byte, groupCreated bool, err error)
-	JoinWelcome(context.Context, int64, []byte) error
-	ProcessCommit(context.Context, int64, []byte) error
+	Decrypt(context.Context, int64, int64, []byte) ([]byte, error)
+	Invite(context.Context, int64, int64, []byte) error
+	JoinWelcome(context.Context, int64, int64, []byte) error
+	ProcessCommit(context.Context, int64, int64, []byte) error
+	PendingLifecycleMessages(context.Context) ([]LifecycleDelivery, error)
+	AcknowledgeLifecycleMessage(context.Context, int64) error
+	AcknowledgeMessage(context.Context, int64) error
+}
+
+type LifecycleDelivery struct {
+	ID             int64
+	ConversationID int64
+	TargetAgentID  int64
+	Kind           string
+	Payload        []byte
 }
 
 type CryptoHelper struct {
@@ -53,46 +64,82 @@ func (helper CryptoHelper) Encrypt(ctx context.Context, conversationID int64, pl
 	return helper.run(ctx, []string{"encrypt-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10)}, plaintext)
 }
 
-func (helper CryptoHelper) Decrypt(ctx context.Context, conversationID int64, ciphertext []byte) ([]byte, error) {
-	return helper.run(ctx, []string{"decrypt-stdin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10)}, ciphertext)
+func (helper CryptoHelper) Decrypt(ctx context.Context, conversationID, messageID int64, ciphertext []byte) ([]byte, error) {
+	return helper.run(ctx, []string{"decrypt-message-stdin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(messageID, 10)}, ciphertext)
 }
 
-func (helper CryptoHelper) Invite(ctx context.Context, conversationID int64, keyPackage []byte) (welcome, commit []byte, groupCreated bool, err error) {
-	arguments := []string{"invite-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10)}
+func (helper CryptoHelper) Invite(ctx context.Context, conversationID, targetAgentID int64, keyPackage []byte) error {
+	arguments := []string{"invite-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(targetAgentID, 10)}
 	output, err := helper.runRaw(ctx, arguments, keyPackage)
 	if err != nil {
-		return nil, nil, false, err
+		return err
 	}
 	var result struct {
-		WelcomeHex   string `json:"welcome_hex"`
-		CommitHex    string `json:"commit_hex"`
-		GroupCreated bool   `json:"group_created"`
+		Queued bool `json:"queued"`
 	}
 	if err := json.Unmarshal(output, &result); err != nil {
-		return nil, nil, false, fmt.Errorf("decode local MLS invitation: %w", err)
+		return fmt.Errorf("decode local MLS invitation result: %w", err)
 	}
-	decodedWelcome, err := hex.DecodeString(result.WelcomeHex)
-	if err != nil || len(decodedWelcome) == 0 {
-		return nil, nil, false, errors.New("local MLS helper returned an invalid Welcome")
+	if !result.Queued {
+		return errors.New("local MLS helper did not queue the invitation")
 	}
-	if result.CommitHex != "" {
-		commit, err = hex.DecodeString(result.CommitHex)
-		if err != nil || len(commit) == 0 {
-			return nil, nil, false, errors.New("local MLS helper returned an invalid Commit")
-		}
-	}
-	return decodedWelcome, commit, result.GroupCreated, nil
+	return nil
 }
 
-func (helper CryptoHelper) JoinWelcome(ctx context.Context, conversationID int64, welcome []byte) error {
-	arguments := []string{"join-welcome-stdin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10)}
+func (helper CryptoHelper) JoinWelcome(ctx context.Context, conversationID, messageID int64, welcome []byte) error {
+	arguments := []string{"join-welcome-stdin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(messageID, 10)}
 	_, err := helper.runRaw(ctx, arguments, welcome)
 	return err
 }
 
-func (helper CryptoHelper) ProcessCommit(ctx context.Context, conversationID int64, commit []byte) error {
-	arguments := []string{"process-commit-stdin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10)}
+func (helper CryptoHelper) ProcessCommit(ctx context.Context, conversationID, messageID int64, commit []byte) error {
+	arguments := []string{"process-commit-stdin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(messageID, 10)}
 	_, err := helper.runRaw(ctx, arguments, commit)
+	return err
+}
+
+func (helper CryptoHelper) AcknowledgeMessage(ctx context.Context, messageID int64) error {
+	if messageID <= 0 {
+		return errors.New("message ID must be positive")
+	}
+	_, err := helper.runRaw(ctx, []string{"message-ack", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(messageID, 10)}, nil)
+	return err
+}
+
+func (helper CryptoHelper) PendingLifecycleMessages(ctx context.Context) ([]LifecycleDelivery, error) {
+	output, err := helper.runRaw(ctx, []string{"outbox-list", helper.InstallationID, helper.DatabasePath}, nil)
+	if err != nil {
+		return nil, err
+	}
+	var pending []struct {
+		ID             int64  `json:"id"`
+		ConversationID int64  `json:"conversation_id"`
+		TargetAgentID  int64  `json:"target_agent_id"`
+		Kind           string `json:"kind"`
+		PayloadHex     string `json:"payload_hex"`
+	}
+	if err := json.Unmarshal(output, &pending); err != nil {
+		return nil, fmt.Errorf("decode MLS lifecycle outbox: %w", err)
+	}
+	deliveries := make([]LifecycleDelivery, 0, len(pending))
+	for _, item := range pending {
+		payload, err := hex.DecodeString(item.PayloadHex)
+		if err != nil || item.ID <= 0 || item.ConversationID <= 0 || item.TargetAgentID <= 0 || len(payload) == 0 {
+			return nil, errors.New("local MLS helper returned an invalid lifecycle outbox entry")
+		}
+		deliveries = append(deliveries, LifecycleDelivery{
+			ID: item.ID, ConversationID: item.ConversationID, TargetAgentID: item.TargetAgentID,
+			Kind: item.Kind, Payload: payload,
+		})
+	}
+	return deliveries, nil
+}
+
+func (helper CryptoHelper) AcknowledgeLifecycleMessage(ctx context.Context, id int64) error {
+	if id <= 0 {
+		return errors.New("lifecycle outbox ID must be positive")
+	}
+	_, err := helper.runRaw(ctx, []string{"outbox-ack", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(id, 10)}, nil)
 	return err
 }
 
@@ -198,23 +245,12 @@ func createSecureConversation(ctx context.Context, remote *mcp.ClientSession, cr
 		if err != nil {
 			return toolFailure(result, fmt.Errorf("retrieve recipient MLS KeyPackage: %w", err)), nil
 		}
-		welcome, commit, groupCreated, err := crypto.Invite(ctx, conversation.ID, keyPackage)
-		if err != nil {
+		if err := crypto.Invite(ctx, conversation.ID, agentID, keyPackage); err != nil {
 			return toolFailure(result, fmt.Errorf("create MLS group invitation: %w", err)), nil
 		}
-		if !groupCreated {
-			if len(commit) == 0 {
-				return toolFailure(result, errors.New("local MLS helper omitted the group Commit")), nil
-			}
-			commitEnvelope := lifecycleEnvelope(lifecycleCommit, agentID, commit)
-			if err := sendWelcome(ctx, remote, conversation.ID, agentID, commitEnvelope); err != nil {
-				return toolFailure(result, fmt.Errorf("deliver MLS group Commit: %w", err)), nil
-			}
-		}
-		ciphertext := lifecycleEnvelope(lifecycleWelcome, agentID, welcome)
-		if err := sendWelcome(ctx, remote, conversation.ID, agentID, ciphertext); err != nil {
-			return toolFailure(result, fmt.Errorf("deliver MLS group invitation: %w", err)), nil
-		}
+	}
+	if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
+		return toolFailure(result, fmt.Errorf("deliver pending MLS group changes: %w", err)), nil
 	}
 	return result, nil
 }
@@ -274,26 +310,57 @@ func consumeKeyPackage(ctx context.Context, remote *mcp.ClientSession, conversat
 	return keyPackage, nil
 }
 
-func sendWelcome(ctx context.Context, remote *mcp.ClientSession, conversationID, agentID int64, welcome []byte) error {
-	digest := sha256.Sum256(welcome)
+func sendLifecycleMessage(ctx context.Context, remote *mcp.ClientSession, conversationID, agentID int64, ciphertext []byte) error {
+	digest := sha256.Sum256(ciphertext)
 	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
 		Name: "send_encrypted_message",
 		Arguments: map[string]any{
 			"conversation_id": conversationID,
-			"idempotency_key": fmt.Sprintf("welcome-%d-%x", agentID, digest[:16]),
-			"ciphertext":      base64.StdEncoding.EncodeToString(welcome),
+			"idempotency_key": fmt.Sprintf("lifecycle-%d-%x", agentID, digest[:16]),
+			"ciphertext":      base64.StdEncoding.EncodeToString(ciphertext),
 		},
 	})
 	if err != nil {
 		return err
 	}
 	if result.IsError {
-		return errors.New("relay rejected the MLS Welcome")
+		return errors.New("relay rejected the MLS lifecycle message")
+	}
+	return nil
+}
+
+func deliverPendingLifecycleMessages(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) error {
+	pending, err := crypto.PendingLifecycleMessages(ctx)
+	if err != nil {
+		return fmt.Errorf("read local MLS lifecycle outbox: %w", err)
+	}
+	for _, delivery := range pending {
+		var kind lifecycleMessageKind
+		switch delivery.Kind {
+		case "welcome":
+			kind = lifecycleWelcome
+		case "commit":
+			kind = lifecycleCommit
+		default:
+			return fmt.Errorf("unsupported MLS lifecycle message kind %q", delivery.Kind)
+		}
+		ciphertext := lifecycleEnvelope(kind, delivery.TargetAgentID, delivery.Payload)
+		if err := sendLifecycleMessage(ctx, remote, delivery.ConversationID, delivery.TargetAgentID, ciphertext); err != nil {
+			return fmt.Errorf("send pending MLS %s: %w", delivery.Kind, err)
+		}
+		if err := crypto.AcknowledgeLifecycleMessage(ctx, delivery.ID); err != nil {
+			return fmt.Errorf("acknowledge sent MLS %s: %w", delivery.Kind, err)
+		}
 	}
 	return nil
 }
 
 func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	if request.Params.Name == "read_inbox" {
+		if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
+			return nil, fmt.Errorf("retry pending MLS group delivery: %w", err)
+		}
+	}
 	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
 		Name:           request.Params.Name,
 		Arguments:      request.Params.Arguments,
@@ -352,11 +419,11 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 					return toolFailure(result, fmt.Errorf("identify this relay agent: %w", err)), nil
 				}
 				if isWelcome && ownAgentID == targetAgentID {
-					if err := crypto.JoinWelcome(ctx, conversationID, payload); err != nil {
+					if err := crypto.JoinWelcome(ctx, conversationID, messageID, payload); err != nil {
 						return toolFailure(result, fmt.Errorf("join MLS conversation locally: %w", err)), nil
 					}
 				} else if isCommit && ownAgentID != targetAgentID {
-					if err := crypto.ProcessCommit(ctx, conversationID, payload); err != nil {
+					if err := crypto.ProcessCommit(ctx, conversationID, messageID, payload); err != nil {
 						return toolFailure(result, fmt.Errorf("apply MLS group Commit locally: %w", err)), nil
 					}
 				}
@@ -368,7 +435,11 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 			}
 			continue
 		}
-		plaintext, err := crypto.Decrypt(ctx, conversationID, ciphertext)
+		messageID, valid := jsonInteger(message["id"])
+		if !valid || messageID <= 0 {
+			return toolFailure(result, errors.New("secure bridge refused a message with an invalid message ID")), nil
+		}
+		plaintext, err := crypto.Decrypt(ctx, conversationID, messageID, ciphertext)
 		if err != nil {
 			return toolFailure(result, fmt.Errorf("decrypt relay message locally: %w", err)), nil
 		}
@@ -399,6 +470,29 @@ func acknowledgeMessage(ctx context.Context, remote *mcp.ClientSession, messageI
 		return errors.New("relay refused to acknowledge processed message")
 	}
 	return nil
+}
+
+func acknowledgeDecryptedMessage(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	var arguments map[string]any
+	if err := json.Unmarshal(request.Params.Arguments, &arguments); err != nil {
+		return nil, errors.New("message ID must be positive")
+	}
+	messageID, ok := jsonInteger(arguments["message_id"])
+	if !ok || messageID <= 0 {
+		return nil, errors.New("message ID must be positive")
+	}
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
+		Name: request.Params.Name, Arguments: request.Params.Arguments,
+		Meta: request.Params.Meta, InputResponses: request.Params.InputResponses,
+		RequestState: request.Params.RequestState,
+	})
+	if err != nil || result.IsError {
+		return result, err
+	}
+	if err := crypto.AcknowledgeMessage(ctx, messageID); err != nil {
+		return toolFailure(result, fmt.Errorf("record acknowledged encrypted message locally: %w", err)), nil
+	}
+	return result, nil
 }
 
 func authenticatedAgentID(ctx context.Context, remote *mcp.ClientSession) (int64, error) {

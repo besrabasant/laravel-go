@@ -1,7 +1,8 @@
 use agent_relay_crypto::{
     EncryptedMlsProvider, SecretStore, add_member_to_group, create_group_with_member,
-    create_key_package, decrypt_application_message, encrypt_application_message,
-    join_group_from_welcome, load_or_create_identity, process_commit_message,
+    conversation_group_id, create_key_package, decrypt_application_message,
+    decrypt_application_message_once, encrypt_application_message, join_group_from_welcome,
+    load_or_create_identity, process_commit_message,
 };
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -90,13 +91,13 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
     let (mut alice_group, welcome) = create_group_with_member(
         &alice_provider,
         &alice_identity,
-        GroupId::from_slice(b"conversation-01"),
+        conversation_group_id(1),
         &bob_key_package,
     )
     .expect("create group and invite Bob");
     let mut bob_group = join_group_from_welcome(
         &bob_provider,
-        &GroupId::from_slice(b"conversation-01"),
+        &conversation_group_id(1),
         &welcome,
     )
     .expect("join group from Welcome");
@@ -121,7 +122,7 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
         .expect("apply Carol membership Commit on Bob");
     let mut carol_group = join_group_from_welcome(
         &carol_provider,
-        &GroupId::from_slice(b"conversation-01"),
+        &conversation_group_id(1),
         &carol_welcome,
     )
     .expect("join Carol from Welcome after the Commit");
@@ -140,10 +141,15 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
             .any(|window| window == plaintext)
     );
 
-    let decrypted = decrypt_application_message(&mut bob_group, &bob_provider, &wire)
+    let decrypted = decrypt_application_message_once(&bob_provider, 404, 1, &wire)
         .expect("decrypt for group member");
     assert_eq!(decrypted, plaintext);
-    assert!(decrypt_application_message(&mut bob_group, &bob_provider, &wire).is_err());
+    assert_eq!(
+        decrypt_application_message_once(&bob_provider, 404, 1, &wire)
+            .expect("redelivered application message returns cached plaintext"),
+        plaintext
+    );
+    assert!(decrypt_application_message_once(&bob_provider, 404, 1, b"different payload").is_err());
     let post_commit_wire = encrypt_application_message(
         &mut alice_group,
         &alice_provider,

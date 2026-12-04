@@ -18,37 +18,61 @@ type fakeMLSClient struct{}
 type lifecycleMLSClient struct {
 	joined  int
 	commits int
+	outbox  []LifecycleDelivery
 }
 
 func (fakeMLSClient) Encrypt(_ context.Context, _ int64, plaintext []byte) ([]byte, error) {
 	return append([]byte("encrypted:"), plaintext...), nil
 }
 
-func (fakeMLSClient) Decrypt(_ context.Context, _ int64, ciphertext []byte) ([]byte, error) {
+func (fakeMLSClient) Decrypt(_ context.Context, _, _ int64, ciphertext []byte) ([]byte, error) {
 	return []byte("decrypted:" + string(ciphertext)), nil
 }
 
-func (fakeMLSClient) Invite(_ context.Context, _ int64, _ []byte) ([]byte, []byte, bool, error) {
-	return []byte("welcome"), []byte("commit"), false, nil
+func (fakeMLSClient) Invite(context.Context, int64, int64, []byte) error { return nil }
+
+func (fakeMLSClient) JoinWelcome(context.Context, int64, int64, []byte) error { return nil }
+
+func (fakeMLSClient) ProcessCommit(context.Context, int64, int64, []byte) error { return nil }
+
+func (fakeMLSClient) PendingLifecycleMessages(context.Context) ([]LifecycleDelivery, error) {
+	return nil, nil
 }
 
-func (fakeMLSClient) JoinWelcome(context.Context, int64, []byte) error { return nil }
-
-func (fakeMLSClient) ProcessCommit(context.Context, int64, []byte) error { return nil }
+func (fakeMLSClient) AcknowledgeLifecycleMessage(context.Context, int64) error { return nil }
+func (fakeMLSClient) AcknowledgeMessage(context.Context, int64) error          { return nil }
 
 func (client *lifecycleMLSClient) Encrypt(_ context.Context, _ int64, plaintext []byte) ([]byte, error) {
 	return append([]byte("encrypted:"), plaintext...), nil
 }
 
-func (client *lifecycleMLSClient) Decrypt(_ context.Context, _ int64, ciphertext []byte) ([]byte, error) {
+func (client *lifecycleMLSClient) Decrypt(_ context.Context, _, _ int64, ciphertext []byte) ([]byte, error) {
 	return append([]byte("clear:"), ciphertext...), nil
 }
 
-func (*lifecycleMLSClient) Invite(_ context.Context, _ int64, _ []byte) ([]byte, []byte, bool, error) {
-	return []byte("welcome"), nil, true, nil
+func (client *lifecycleMLSClient) Invite(_ context.Context, conversationID, targetAgentID int64, _ []byte) error {
+	client.outbox = append(client.outbox, LifecycleDelivery{
+		ID: int64(len(client.outbox) + 1), ConversationID: conversationID,
+		TargetAgentID: targetAgentID, Kind: "welcome", Payload: []byte("welcome"),
+	})
+	return nil
 }
 
-func (client *lifecycleMLSClient) JoinWelcome(_ context.Context, _ int64, welcome []byte) error {
+func (client *lifecycleMLSClient) PendingLifecycleMessages(context.Context) ([]LifecycleDelivery, error) {
+	return append([]LifecycleDelivery(nil), client.outbox...), nil
+}
+
+func (client *lifecycleMLSClient) AcknowledgeLifecycleMessage(_ context.Context, id int64) error {
+	for index, delivery := range client.outbox {
+		if delivery.ID == id {
+			client.outbox = append(client.outbox[:index], client.outbox[index+1:]...)
+			return nil
+		}
+	}
+	return nil
+}
+
+func (client *lifecycleMLSClient) JoinWelcome(_ context.Context, _, _ int64, welcome []byte) error {
 	if string(welcome) != "welcome" {
 		return errors.New("unexpected welcome")
 	}
@@ -56,13 +80,15 @@ func (client *lifecycleMLSClient) JoinWelcome(_ context.Context, _ int64, welcom
 	return nil
 }
 
-func (client *lifecycleMLSClient) ProcessCommit(_ context.Context, _ int64, commit []byte) error {
+func (client *lifecycleMLSClient) ProcessCommit(_ context.Context, _, _ int64, commit []byte) error {
 	if string(commit) != "commit" {
 		return errors.New("unexpected commit")
 	}
 	client.commits++
 	return nil
 }
+
+func (client *lifecycleMLSClient) AcknowledgeMessage(context.Context, int64) error { return nil }
 
 type echoInput struct {
 	Value string `json:"value"`
@@ -330,7 +356,8 @@ func TestSecureConversationCreationPublishesMLSWelcomeAutomatically(t *testing.T
 		t.Fatal(err)
 	}
 	defer remote.Close()
-	bridge, err := NewSecureForwardingServer(context.Background(), remote, &lifecycleMLSClient{})
+	crypto := &lifecycleMLSClient{}
+	bridge, err := NewSecureForwardingServer(context.Background(), remote, crypto)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,6 +383,9 @@ func TestSecureConversationCreationPublishesMLSWelcomeAutomatically(t *testing.T
 	}
 	if sent.ConversationID != 9 || sent.IdempotencyKey == "" {
 		t.Fatalf("MLS Welcome was not sent with a stable idempotency key: %+v", sent)
+	}
+	if len(crypto.outbox) != 0 {
+		t.Fatalf("successfully delivered lifecycle outbox was not acknowledged: %+v", crypto.outbox)
 	}
 	ciphertext, err := base64.StdEncoding.DecodeString(sent.Ciphertext)
 	if err != nil {

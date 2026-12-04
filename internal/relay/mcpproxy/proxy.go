@@ -177,6 +177,8 @@ func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto 
 					return sendEncryptedMessage(ctx, remote, crypto, request)
 				case "read_inbox", "read_conversation":
 					return readDecryptedMessages(ctx, remote, crypto, request)
+				case "acknowledge_message":
+					return acknowledgeDecryptedMessage(ctx, remote, crypto, request)
 				}
 			}
 			return remote.CallTool(ctx, &mcp.CallToolParams{
