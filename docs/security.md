@@ -26,13 +26,14 @@ AES-256-GCM, and SHA-384. ML-KEM and ML-DSA are standardized by [NIST FIPS
 203](https://csrc.nist.gov/pubs/fips/203/final) and [FIPS
 204](https://csrc.nist.gov/pubs/fips/204/final). However, the MLS suite
 definition remains the [IETF MLS PQ ciphersuites Internet-Draft](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/),
-and OpenMLS exposes it behind its draft feature. Draft -08 completed IETF Last
-Call on December 3, 2026 and is submitted to the IESG for Proposed Standard
-publication; it is not an RFC yet. The draft requests code point `0x0022` for
-this suite, while OpenMLS 0.9.2 still emits provisional code point `0x0907`.
-The algorithm parameters now match the draft, but the wire code point does
-not. This implementation therefore has a PQ crypto path, but it is
-**not yet interoperable or standards-final enough to claim production
+and OpenMLS exposes it behind its draft feature. As of December 4, 2026, draft
+-08 has completed its Last Call period and is waiting for AD go-ahead before
+the IESG telechat; the IANA review is not yet approved, and it is not an RFC.
+The draft requests code point `0x0022` for this suite, while OpenMLS 0.9.2 still
+emits provisional code point `0x0907`. The IANA MLS registry has not registered
+the requested suite. The algorithm parameters now match the draft, but the
+wire code point does not. This implementation therefore has a PQ crypto path,
+but it is **not yet interoperable or standards-final enough to claim production
 post-quantum compliance**. All participating agents must use a compatible
 implementation and draft revision. Do not silently fall back to the classical
 suite. Adopt the finalized MLS suite registration and verify independent
