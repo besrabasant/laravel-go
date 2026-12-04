@@ -14,9 +14,11 @@ import (
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
-	route.Get("/", welcome.Show)
 	if cfg.App.Env == config.Local || cfg.App.Env == config.Testing {
+		route.Get("/", welcome.ShowWithDashboard)
 		route.Get("/relay", relaydashboard.Show).Middleware(web.MiddlewareFunc(relaydashboard.LoopbackOnly))
+	} else {
+		route.Get("/", welcome.Show)
 	}
 	route.Get("/docs", docsHandler.Index)
 	route.Get("/docs/{page}", docsHandler.Show)

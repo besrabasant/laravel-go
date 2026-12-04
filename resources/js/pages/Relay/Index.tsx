@@ -1,4 +1,12 @@
 import { Head, Link, usePoll } from '@inertiajs/react';
+import { GraphChart } from 'echarts/charts';
+import * as echarts from 'echarts/core';
+import { CanvasRenderer } from 'echarts/renderers';
+import type { EChartsCoreOption } from 'echarts/core';
+import ReactECharts from 'echarts-for-react/lib/core';
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+echarts.use([GraphChart, CanvasRenderer]);
 
 type Agent = {
     id: number;
@@ -31,8 +39,125 @@ type Props = {
     };
 };
 
+type TopologyNode = {
+    id: string;
+    name: string;
+    x: number;
+    y: number;
+    symbolSize: number;
+    itemStyle: { color: string; borderColor?: string; borderWidth?: number };
+    label: { show: boolean; color: string; fontSize?: number; fontWeight?: 'bold' | 'normal' | number };
+};
+
+type TopologyEdge = {
+    source: string;
+    target: string;
+    lineStyle?: { color: string; opacity?: number; width?: number };
+};
+
 function formatDate(value: string) {
     return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
+}
+
+function AgentTopology({ agents, conversations }: Pick<Props['dashboard'], 'agents' | 'conversations'>) {
+    const container = useRef<HTMLDivElement>(null);
+    const [size, setSize] = useState({ width: 800, height: 430 });
+
+    useEffect(() => {
+        if (!container.current) return;
+
+        const observer = new ResizeObserver(([entry]) => {
+            setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+        });
+        observer.observe(container.current);
+        return () => observer.disconnect();
+    }, []);
+
+    const option = useMemo<EChartsCoreOption>(() => {
+        const centerX = size.width / 2;
+        const centerY = size.height / 2;
+        const radius = Math.min(size.width, size.height) * 0.36;
+        const conversationRadius = radius * 0.55;
+        const nodes: TopologyNode[] = [];
+        const edges: TopologyEdge[] = [];
+
+        nodes.push({
+            id: 'relay',
+            name: 'Agent Relay',
+            x: centerX,
+            y: centerY,
+            symbolSize: 72,
+            itemStyle: { color: '#10b981', borderColor: '#a7f3d0', borderWidth: 2 },
+            label: { show: true, color: '#ecfdf5', fontWeight: 'bold' },
+        });
+
+        conversations.forEach((conversation, index) => {
+            const angle = (2 * Math.PI * index) / Math.max(conversations.length, 1) - Math.PI / 2;
+            const id = `conversation:${conversation.id}`;
+            nodes.push({
+                id,
+                name: conversation.name || `Conversation ${conversation.id}`,
+                x: centerX + Math.cos(angle) * conversationRadius,
+                y: centerY + Math.sin(angle) * conversationRadius,
+                symbolSize: 34,
+                itemStyle: { color: '#6366f1', borderColor: '#c7d2fe', borderWidth: 1 },
+                label: { show: true, color: '#c7d2fe', fontSize: 11 },
+            });
+            edges.push({ source: 'relay', target: id, lineStyle: { color: '#818cf8', opacity: 0.65, width: 2 } });
+        });
+
+        agents.forEach((agent, index) => {
+            const angle = (2 * Math.PI * index) / Math.max(agents.length, 1) - Math.PI / 2;
+            const id = `agent:${agent.id}`;
+            nodes.push({
+                id,
+                name: agent.pendingInboxCount ? `${agent.name} · ${agent.pendingInboxCount} pending` : agent.name,
+                x: centerX + Math.cos(angle) * radius,
+                y: centerY + Math.sin(angle) * radius,
+                symbolSize: 22,
+                itemStyle: { color: agent.pendingInboxCount ? '#f59e0b' : '#38bdf8' },
+                label: { show: true, color: '#dbeafe', fontSize: 11 },
+            });
+
+            conversations
+                .filter((conversation) => conversation.members.includes(agent.name))
+                .forEach((conversation) => {
+                    edges.push({
+                        source: `conversation:${conversation.id}`,
+                        target: id,
+                        lineStyle: { color: '#38bdf8', opacity: 0.5 },
+                    });
+                });
+        });
+
+        return {
+            animationDuration: 300,
+            tooltip: { show: false },
+            series: [
+                {
+                    type: 'graph',
+                    layout: 'none',
+                    roam: true,
+                    data: nodes,
+                    edges,
+                    lineStyle: { color: '#64748b', width: 1.5, curveness: 0.08 },
+                    label: { position: 'bottom', distance: 8 },
+                    emphasis: { focus: 'adjacency', lineStyle: { width: 3 } },
+                },
+            ],
+        };
+    }, [agents, conversations, size]);
+
+    return (
+        <div ref={container} className="h-[430px] w-full">
+            <ReactECharts
+                echarts={echarts}
+                option={option}
+                style={{ height: '100%', width: '100%' }}
+                opts={{ renderer: 'canvas' }}
+            />
+        </div>
+    );
 }
 
 export default function Index({ dashboard }: Props) {
@@ -57,6 +182,34 @@ export default function Index({ dashboard }: Props) {
                         Agent Relay home
                     </Link>
                 </header>
+
+                <section className="mb-6 rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+                    <div className="mb-2">
+                        <h2 className="text-lg font-semibold">Agent topology</h2>
+                        <p className="mt-1 text-sm text-zinc-500">
+                            Every conversation routes through the Agent Relay hub. Drag to explore; scroll to zoom.
+                        </p>
+                    </div>
+                    <AgentTopology agents={dashboard.agents} conversations={dashboard.conversations} />
+                    <div className="flex flex-wrap justify-center gap-5 text-xs text-zinc-500">
+                        <span>
+                            <i className="mr-2 inline-block h-2 w-2 rounded-full bg-emerald-400" />
+                            Relay hub
+                        </span>
+                        <span>
+                            <i className="mr-2 inline-block h-2 w-2 rounded-full bg-indigo-400" />
+                            Conversation
+                        </span>
+                        <span>
+                            <i className="mr-2 inline-block h-2 w-2 rounded-full bg-sky-400" />
+                            Agent
+                        </span>
+                        <span>
+                            <i className="mr-2 inline-block h-2 w-2 rounded-full bg-amber-400" />
+                            Agent with pending messages
+                        </span>
+                    </div>
+                </section>
 
                 <section className="grid gap-6 lg:grid-cols-[0.8fr_1.2fr]">
                     <div className="space-y-6">
