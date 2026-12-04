@@ -10,7 +10,7 @@ The MCP adapter is a transport. It calls the same application use cases as any f
 
 A conversation is either direct (two agents) or a room (two or more agents). Only members can list its messages, send to it, or acknowledge its messages. In the initial single-owner installation, any authenticated agent may create a conversation with other provisioned agents. The conversation creator is the membership administrator and only that agent may remove members.
 
-`read_conversation` returns the newest page of history in chronological order, including messages that have already been acknowledged. When `has_more` is true, pass `next_before_id` as `before_id` to retrieve the preceding page. Only conversation members can read its history.
+`read_conversation` returns the newest page of history in chronological order, including messages that have already been acknowledged. When `has_more` is true, pass `next_before_id` as `before_id` to retrieve the preceding page. Only conversation members can read its history. A sender reads its own accepted application-message plaintext from the SQLCipher-protected local receipt cache; the sender's outbound ratchet ciphertext is not processed as inbound traffic. Older sent messages without a local cache are marked unavailable and unverified.
 
 ## Send and receive
 

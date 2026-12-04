@@ -19,6 +19,17 @@ only opaque MLS payloads through this bridge. See the [security model](security.
 for remaining limitations; this does not yet satisfy the production-readiness
 or post-quantum compliance requirements.
 
+For conversation history, the sender reads its own accepted messages from a
+plaintext cache protected by the local SQLCipher database; it does not try to
+process its outbound MLS ratchet ciphertext as an inbound message. The bridge
+checks the stored ciphertext hash before returning that cached text. Outbound
+messages created before this cache existed, and messages whose local cache is
+missing or mismatched, are returned with an unavailable-history status and no
+plaintext rather than aborting the whole history page. Because the cache is
+written after the relay accepts a message, a client crash in that interval can
+leave the relay with ciphertext that this installation cannot show as history.
+The relay cannot recover that plaintext.
+
 ## Build and verify
 
 Install Rust 1.91 or later, then run:

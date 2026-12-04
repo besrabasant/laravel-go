@@ -1,10 +1,10 @@
 use agent_relay_crypto::{
-    EncryptedMlsProvider, SecretStore, add_member_to_group, conversation_group_id,
-    create_group_member_removal, create_group_with_member, create_key_package,
-    decrypt_application_message, decrypt_application_message_once, encrypt_application_message,
-    join_group_from_welcome, load_conversation_group, load_or_create_identity, peer_fingerprint,
-    pin_peer_identity, process_commit_message, process_commit_message_once,
-    rotate_peer_identity_pin,
+    EncryptedMlsProvider, SecretStore, add_member_to_group, cache_sent_application_message,
+    conversation_group_id, create_group_member_removal, create_group_with_member,
+    create_key_package, decrypt_application_message, decrypt_application_message_once,
+    encrypt_application_message, join_group_from_welcome, load_conversation_group,
+    load_or_create_identity, peer_fingerprint, pin_peer_identity, process_commit_message,
+    process_commit_message_once, rotate_peer_identity_pin,
 };
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -132,6 +132,13 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
         plaintext,
     )
     .expect("encrypt message");
+    cache_sent_application_message(&alice_provider, 405, 1, &wire, plaintext)
+        .expect("cache accepted sender history locally");
+    assert_eq!(
+        decrypt_application_message_once(&alice_provider, 405, 1, &wire)
+            .expect("sender history is read from the local receipt cache"),
+        plaintext
+    );
     assert!(
         !wire
             .windows(plaintext.len())

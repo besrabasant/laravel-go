@@ -48,6 +48,7 @@ func (kind lifecycleMessageKind) prefix() []byte {
 type MLSClient interface {
 	CreateKeyPackage(context.Context) ([]byte, error)
 	Encrypt(context.Context, int64, []byte) ([]byte, error)
+	CacheSentMessage(context.Context, int64, int64, []byte, []byte) error
 	Decrypt(context.Context, int64, int64, []byte) ([]byte, error)
 	PrepareInvite(context.Context, int64, int64) (string, bool, error)
 	Invite(context.Context, int64, int64, string, string, []byte) error
@@ -125,6 +126,18 @@ func (helper CryptoHelper) CreateKeyPackage(ctx context.Context) ([]byte, error)
 
 func (helper CryptoHelper) Encrypt(ctx context.Context, conversationID int64, plaintext []byte) ([]byte, error) {
 	return helper.run(ctx, []string{"encrypt-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10)}, plaintext)
+}
+
+func (helper CryptoHelper) CacheSentMessage(ctx context.Context, conversationID, messageID int64, ciphertext, plaintext []byte) error {
+	input, err := json.Marshal(map[string]string{
+		"ciphertext_hex": hex.EncodeToString(ciphertext),
+		"plaintext_hex":  hex.EncodeToString(plaintext),
+	})
+	if err != nil {
+		return fmt.Errorf("encode local sent-message history: %w", err)
+	}
+	_, err = helper.runRaw(ctx, []string{"message-sent-cache", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(messageID, 10)}, input)
+	return err
 }
 
 func (helper CryptoHelper) Decrypt(ctx context.Context, conversationID, messageID int64, ciphertext []byte) ([]byte, error) {
@@ -433,7 +446,7 @@ func sendEncryptedMessage(ctx context.Context, remote *mcp.ClientSession, crypto
 	if err != nil {
 		return nil, fmt.Errorf("encrypt message locally: %w", err)
 	}
-	return remote.CallTool(ctx, &mcp.CallToolParams{
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
 		Name: "send_encrypted_message",
 		Arguments: map[string]any{
 			"conversation_id": input.ConversationID,
@@ -441,6 +454,40 @@ func sendEncryptedMessage(ctx context.Context, remote *mcp.ClientSession, crypto
 			"ciphertext":      base64.StdEncoding.EncodeToString(ciphertext),
 		},
 	})
+	if err != nil || result == nil || result.IsError {
+		return result, err
+	}
+	messageID, ok := relayMessageID(result)
+	if !ok {
+		return addHistoryCacheWarning(result), nil
+	}
+	if err := crypto.CacheSentMessage(ctx, input.ConversationID, messageID, ciphertext, []byte(input.Body)); err != nil {
+		return addHistoryCacheWarning(result), nil
+	}
+	return result, nil
+}
+
+func relayMessageID(result *mcp.CallToolResult) (int64, bool) {
+	if result == nil || result.StructuredContent == nil {
+		return 0, false
+	}
+	encoded, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		return 0, false
+	}
+	var output map[string]any
+	if err := json.Unmarshal(encoded, &output); err != nil {
+		return 0, false
+	}
+	messageID, ok := jsonInteger(output["id"])
+	return messageID, ok && messageID > 0
+}
+
+func addHistoryCacheWarning(result *mcp.CallToolResult) *mcp.CallToolResult {
+	result.Content = append(result.Content, &mcp.TextContent{
+		Text: "The relay accepted this message, but this installation could not cache its sent history. Do not resend it; older sent history may be unavailable here.",
+	})
+	return result
 }
 
 func removeSecureMember(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -922,6 +969,13 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 	if err != nil || result.IsError || result.StructuredContent == nil {
 		return result, err
 	}
+	var ownAgentID int64
+	if request.Params.Name == "read_conversation" {
+		ownAgentID, err = authenticatedAgentID(ctx, remote)
+		if err != nil {
+			return toolFailure(result, fmt.Errorf("identify this relay agent before reading sent history: %w", err)), nil
+		}
+	}
 	encoded, err := json.Marshal(result.StructuredContent)
 	if err != nil {
 		return nil, fmt.Errorf("encode relay message response: %w", err)
@@ -993,6 +1047,15 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 		}
 		plaintext, err := crypto.Decrypt(ctx, conversationID, messageID, ciphertext)
 		if err != nil {
+			senderID, validSenderID := jsonInteger(message["sender_id"])
+			if request.Params.Name == "read_conversation" && validSenderID && senderID == ownAgentID {
+				message["body"] = ""
+				message["history_status"] = "sent_message_unavailable_or_unverified_locally"
+				message["protocol_version"] = "mls-v1-history-unavailable"
+				delete(message, "ciphertext")
+				visibleMessages = append(visibleMessages, message)
+				continue
+			}
 			return toolFailure(result, fmt.Errorf("decrypt relay message locally: %w", err)), nil
 		}
 		message["body"] = string(plaintext)

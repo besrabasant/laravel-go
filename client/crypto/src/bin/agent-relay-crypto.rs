@@ -2,7 +2,7 @@ use std::io::{self, Read};
 use std::{env, error::Error, fs, path::Path};
 
 use agent_relay_crypto::{
-    EncryptedMlsProvider, LifecycleOutboxEntry, SystemSecretStore,
+    EncryptedMlsProvider, LifecycleOutboxEntry, SystemSecretStore, cache_sent_application_message,
     complete_agent_identity_rotation, complete_peer_inspection, conversation_group_id,
     create_group_invitation, create_group_invitation_once, create_group_member_removal,
     create_key_package, decrypt_application_message, decrypt_application_message_once,
@@ -25,6 +25,12 @@ struct KeyPackageOutput {
 #[derive(Serialize)]
 struct HexOutput {
     value_hex: String,
+}
+
+#[derive(serde::Deserialize)]
+struct SentMessageCacheInput {
+    ciphertext_hex: String,
+    plaintext_hex: String,
 }
 
 #[derive(Serialize)]
@@ -63,6 +69,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("join-welcome-stdin") if arguments.len() == 7 => join_welcome_stdin_command(&arguments),
         Some("process-commit-stdin") if arguments.len() == 7 => process_commit_stdin_command(&arguments),
         Some("decrypt-message-stdin") if arguments.len() == 6 => decrypt_message_stdin_command(&arguments),
+        Some("message-sent-cache") if arguments.len() == 6 => sent_message_cache_command(&arguments),
         Some("message-ack") if arguments.len() == 5 => acknowledge_message_command(&arguments),
         Some("outbox-list") if arguments.len() == 4 => outbox_list_command(&arguments),
         Some("outbox-ack") if arguments.len() == 5 => outbox_ack_command(&arguments),
@@ -71,7 +78,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("encrypt-stdin") if arguments.len() == 6 => encrypt_stdin_command(&arguments),
         Some("decrypt-stdin") if arguments.len() == 5 => decrypt_stdin_command(&arguments),
         _ => Err(
-            "invalid command arguments; use key-package, key-package-existing, peer-pin-get, identity-rotate, identity-rotation-complete, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
+            "invalid command arguments; use key-package, key-package-existing, peer-pin-get, identity-rotate, identity-rotation-complete, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, message-sent-cache, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
                 .into(),
         ),
     }
@@ -281,6 +288,28 @@ fn decrypt_message_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Err
             value_hex: hex::encode(plaintext)
         })?
     );
+    Ok(())
+}
+
+fn sent_message_cache_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let message_id = parse_message_id(&arguments[5])?;
+    let mut encoded = Vec::new();
+    io::stdin().read_to_end(&mut encoded)?;
+    let input: SentMessageCacheInput = serde_json::from_slice(&encoded)?;
+    let ciphertext = hex::decode(input.ciphertext_hex)?;
+    let plaintext = hex::decode(input.plaintext_hex)?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    cache_sent_application_message(
+        &provider,
+        message_id,
+        conversation_id,
+        &ciphertext,
+        &plaintext,
+    )?;
+    println!("{{\"cached\":true}}");
     Ok(())
 }
 

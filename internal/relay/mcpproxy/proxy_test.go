@@ -19,6 +19,22 @@ import (
 
 type fakeMLSClient struct{}
 
+type sentMessageCacheMLSClient struct {
+	fakeMLSClient
+	conversationID int64
+	messageID      int64
+	ciphertext     []byte
+	plaintext      []byte
+}
+
+func (client *sentMessageCacheMLSClient) CacheSentMessage(_ context.Context, conversationID, messageID int64, ciphertext, plaintext []byte) error {
+	client.conversationID = conversationID
+	client.messageID = messageID
+	client.ciphertext = append([]byte(nil), ciphertext...)
+	client.plaintext = append([]byte(nil), plaintext...)
+	return nil
+}
+
 type pinRotationMLSClient struct {
 	fakeMLSClient
 	agentID        int64
@@ -275,6 +291,10 @@ func (fakeMLSClient) Encrypt(_ context.Context, _ int64, plaintext []byte) ([]by
 	return append([]byte("encrypted:"), plaintext...), nil
 }
 
+func (fakeMLSClient) CacheSentMessage(context.Context, int64, int64, []byte, []byte) error {
+	return nil
+}
+
 func (fakeMLSClient) CreateKeyPackage(context.Context) ([]byte, error) {
 	return []byte("key-package"), nil
 }
@@ -326,6 +346,10 @@ func (fakeMLSClient) AcknowledgeMessage(context.Context, int64) error          {
 
 func (client *lifecycleMLSClient) Encrypt(_ context.Context, _ int64, plaintext []byte) ([]byte, error) {
 	return append([]byte("encrypted:"), plaintext...), nil
+}
+
+func (*lifecycleMLSClient) CacheSentMessage(context.Context, int64, int64, []byte, []byte) error {
+	return nil
 }
 
 func (client *lifecycleMLSClient) CreateKeyPackage(context.Context) ([]byte, error) {
@@ -566,9 +590,9 @@ func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
 	}
 	var received sendInput
 	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
-	mcp.AddTool[encryptedSendInput, map[string]bool](backend, &mcp.Tool{Name: "send_encrypted_message"}, func(_ context.Context, _ *mcp.CallToolRequest, input encryptedSendInput) (*mcp.CallToolResult, map[string]bool, error) {
+	mcp.AddTool[encryptedSendInput, map[string]any](backend, &mcp.Tool{Name: "send_encrypted_message"}, func(_ context.Context, _ *mcp.CallToolRequest, input encryptedSendInput) (*mcp.CallToolResult, map[string]any, error) {
 		received = sendInput{ConversationID: input.ConversationID, IdempotencyKey: input.IdempotencyKey, Ciphertext: input.Ciphertext}
-		return nil, map[string]bool{"sent": true}, nil
+		return nil, map[string]any{"id": int64(12), "sent": true}, nil
 	})
 	mcp.AddTool[sendInput, map[string]bool](backend, &mcp.Tool{Name: "send_message"}, func(_ context.Context, _ *mcp.CallToolRequest, input sendInput) (*mcp.CallToolResult, map[string]bool, error) {
 		received = input
@@ -586,7 +610,8 @@ func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer remote.Close()
-	bridge, err := NewSecureForwardingServer(context.Background(), remote, fakeMLSClient{})
+	cache := &sentMessageCacheMLSClient{}
+	bridge, err := NewSecureForwardingServer(context.Background(), remote, cache)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -660,6 +685,9 @@ func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
 	}
 	if decoded, err := base64.StdEncoding.DecodeString(received.Ciphertext); err != nil || string(decoded) != "encrypted:secret body" {
 		t.Fatalf("relay ciphertext = %q, decode error = %v", received.Ciphertext, err)
+	}
+	if cache.conversationID != 9 || cache.messageID != 12 || string(cache.ciphertext) != "encrypted:secret body" || string(cache.plaintext) != "secret body" {
+		t.Fatalf("local sent-history cache = %+v", cache)
 	}
 }
 
@@ -841,6 +869,64 @@ func TestSecureBridgeRefusesLegacyPlaintextInboxMessages(t *testing.T) {
 	}
 	if !result.IsError || len(result.Content) == 0 {
 		t.Fatalf("secure bridge did not report the plaintext rejection: %+v", result)
+	}
+}
+
+type replayErrorMLSClient struct{ fakeMLSClient }
+
+func (replayErrorMLSClient) Decrypt(context.Context, int64, int64, []byte) ([]byte, error) {
+	return nil, errors.New("MLS generation is too old")
+}
+
+func TestSecureBridgeKeepsHistoryReadableWhenLegacySentCiphertextCannotBeReplayed(t *testing.T) {
+	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	mcp.AddTool[map[string]any, map[string]any](backend, &mcp.Tool{Name: "read_conversation"}, func(_ context.Context, _ *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, map[string]any, error) {
+		return nil, map[string]any{"messages": []map[string]any{{
+			"id": int64(18), "conversation_id": int64(4), "sender_id": int64(7),
+			"protocol_version": "mls-v1", "ciphertext": base64.StdEncoding.EncodeToString([]byte("ciphertext")),
+		}}}, nil
+	})
+	mcp.AddTool[map[string]any, map[string]any](backend, &mcp.Tool{Name: "who_am_i"}, func(_ context.Context, _ *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, map[string]any, error) {
+		return nil, map[string]any{"id": int64(7), "name": "Codex"}, nil
+	})
+	remoteTransport, remoteServerTransport := mcp.NewInMemoryTransports()
+	remoteServer, err := backend.Connect(context.Background(), remoteServerTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remoteServer.Close()
+	remote, err := mcp.NewClient(&mcp.Implementation{Name: "bridge", Version: "test"}, nil).Connect(context.Background(), remoteTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	bridge, err := NewSecureForwardingServer(context.Background(), remote, replayErrorMLSClient{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	server, err := bridge.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "agent", Version: "test"}, nil).Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "read_conversation", Arguments: map[string]any{"conversation_id": int64(4)}})
+	if err != nil || result.IsError {
+		t.Fatalf("history call failed: result=%+v error=%v", result, err)
+	}
+	output, ok := result.StructuredContent.(map[string]any)
+	if !ok {
+		t.Fatalf("history result has unexpected type %T", result.StructuredContent)
+	}
+	messages := output["messages"].([]any)
+	message := messages[0].(map[string]any)
+	if message["history_status"] != "sent_message_unavailable_or_unverified_locally" || message["body"] != "" || message["ciphertext"] != nil {
+		t.Fatalf("unreplayable sent history was not marked unavailable: %#v", message)
 	}
 }
 

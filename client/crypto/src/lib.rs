@@ -492,6 +492,47 @@ pub fn decrypt_application_message_once(
     Ok(plaintext)
 }
 
+/// Cache a locally sent MLS application message after the relay assigns its message ID.
+pub fn cache_sent_application_message(
+    provider: &EncryptedMlsProvider,
+    message_id: i64,
+    conversation_id: u64,
+    ciphertext: &[u8],
+    plaintext: &[u8],
+) -> Result<(), MessageError> {
+    if message_id <= 0 || conversation_id == 0 || ciphertext.is_empty() {
+        return Err(MessageError::InvalidMessageId);
+    }
+
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+    if let Some(receipt) = receipts::find(&transaction, message_id)
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?
+    {
+        if receipt.conversation_id != conversation_id as i64
+            || receipt.kind != "application"
+            || receipt.payload_hash != receipts::payload_hash(ciphertext)
+            || receipt.plaintext.as_deref() != Some(plaintext)
+        {
+            return Err(MessageError::ReceiptConflict);
+        }
+    } else {
+        receipts::store(
+            &transaction,
+            message_id,
+            conversation_id,
+            "application",
+            ciphertext,
+            Some(plaintext),
+        )
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+    }
+    transaction
+        .commit()
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))
+}
+
 /// Authenticate and apply one MLS group commit before processing later messages.
 pub fn process_commit_message<Provider: OpenMlsProvider>(
     group: &mut MlsGroup,
