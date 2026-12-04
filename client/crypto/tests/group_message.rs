@@ -1,10 +1,11 @@
 use agent_relay_crypto::{
     EncryptedMlsProvider, SecretStore, add_member_to_group, cache_sent_application_message,
-    conversation_group_id, create_group_member_removal, create_group_with_member,
-    create_key_package, decrypt_application_message, decrypt_application_message_once,
-    encrypt_application_message, join_group_from_welcome, load_conversation_group,
-    load_or_create_identity, peer_fingerprint, pin_peer_identity, process_commit_message,
-    process_commit_message_once, rotate_peer_identity_pin,
+    complete_application_message, conversation_group_id, create_group_member_removal,
+    create_group_with_member, create_key_package, decrypt_application_message,
+    decrypt_application_message_once, encrypt_application_message,
+    encrypt_application_message_once, join_group_from_welcome, load_conversation_group,
+    load_or_create_identity, peer_fingerprint, pending_application_outbox, pin_peer_identity,
+    process_commit_message, process_commit_message_once, rotate_peer_identity_pin,
 };
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -125,13 +126,57 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
             .expect("join Carol from Welcome after the Commit");
 
     let plaintext = b"Please review the secure enrollment flow.";
-    let wire = encrypt_application_message(
-        &mut alice_group,
+    let queued = encrypt_application_message_once(
         &alice_provider,
-        alice_identity.signer(),
+        &alice_identity,
+        "retry-405",
+        1,
         plaintext,
     )
-    .expect("encrypt message");
+    .expect("encrypt and persist message before relay delivery");
+    let wire = queued.ciphertext;
+    assert_eq!(queued.existing_message_id, None);
+    let pending = pending_application_outbox(&alice_provider).expect("read pending app outbox");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].idempotency_key, "retry-405");
+    assert_eq!(pending[0].conversation_id, 1);
+    let retried = encrypt_application_message_once(
+        &alice_provider,
+        &alice_identity,
+        "retry-405",
+        1,
+        plaintext,
+    )
+    .expect("retry uses the exact persisted MLS ciphertext");
+    assert_eq!(retried.ciphertext, wire);
+    assert_eq!(retried.existing_message_id, None);
+    assert!(
+        encrypt_application_message_once(
+            &alice_provider,
+            &alice_identity,
+            "retry-405",
+            1,
+            b"different plaintext",
+        )
+        .is_err()
+    );
+    complete_application_message(&alice_provider, "retry-405", 405)
+        .expect("atomically record relay acceptance and sender history");
+    assert!(
+        pending_application_outbox(&alice_provider)
+            .expect("read completed app outbox")
+            .is_empty()
+    );
+    let delivered_retry = encrypt_application_message_once(
+        &alice_provider,
+        &alice_identity,
+        "retry-405",
+        1,
+        plaintext,
+    )
+    .expect("delivered idempotency key resolves to its relay message ID");
+    assert_eq!(delivered_retry.existing_message_id, Some(405));
+    assert!(delivered_retry.ciphertext.is_empty());
     cache_sent_application_message(&alice_provider, 405, 1, &wire, plaintext)
         .expect("cache accepted sender history locally");
     assert_eq!(

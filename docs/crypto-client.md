@@ -85,7 +85,12 @@ key, updates each locally indexed active group, and writes each Commit to the
 encrypted outbox. Its SQLCipher journal recovers a crash between the group
 updates and the OS credential-store identity pointer update. The bridge
 publishes a replacement KeyPackage, delivers the queued Commits, then retires
-the previous signing key. A Rust two-agent MLS test covers group update,
+the previous signing key. Application messages use a separate SQLCipher outbox:
+the MLS ratchet update and exact ciphertext are committed locally before relay
+submission, retries send the same ciphertext and idempotency key, and relay
+acceptance is recorded with sender history before pending payloads are cleared.
+A failed earlier send blocks later sends until it can be resumed, preserving
+MLS application-message ordering. A Rust two-agent MLS test covers group update,
 outbox persistence, peer pin rollover, and rotation resume; a Go bridge test
 covers publication before key retirement. On 2026-12-04, Codex's live rotation
 updated three indexed groups and its returned fingerprint matched a subsequent

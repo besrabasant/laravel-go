@@ -47,8 +47,9 @@ func (kind lifecycleMessageKind) prefix() []byte {
 
 type MLSClient interface {
 	CreateKeyPackage(context.Context) ([]byte, error)
-	Encrypt(context.Context, int64, []byte) ([]byte, error)
-	CacheSentMessage(context.Context, int64, int64, []byte, []byte) error
+	EncryptApplicationMessage(context.Context, int64, string, []byte) (EncryptedApplicationMessage, error)
+	PendingApplicationMessages(context.Context) ([]ApplicationMessageDelivery, error)
+	CompleteApplicationMessage(context.Context, string, int64) error
 	Decrypt(context.Context, int64, int64, []byte) ([]byte, error)
 	PrepareInvite(context.Context, int64, int64) (string, bool, error)
 	Invite(context.Context, int64, int64, string, string, []byte) error
@@ -76,6 +77,17 @@ type LifecycleDelivery struct {
 	TargetAgentID  int64
 	Kind           string
 	Payload        []byte
+}
+
+type EncryptedApplicationMessage struct {
+	Ciphertext        []byte
+	ExistingMessageID int64
+}
+
+type ApplicationMessageDelivery struct {
+	ConversationID int64
+	IdempotencyKey string
+	Ciphertext     []byte
 }
 
 type IdentityRotation struct {
@@ -126,6 +138,54 @@ func (helper CryptoHelper) CreateKeyPackage(ctx context.Context) ([]byte, error)
 
 func (helper CryptoHelper) Encrypt(ctx context.Context, conversationID int64, plaintext []byte) ([]byte, error) {
 	return helper.run(ctx, []string{"encrypt-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10)}, plaintext)
+}
+
+func (helper CryptoHelper) EncryptApplicationMessage(ctx context.Context, conversationID int64, idempotencyKey string, plaintext []byte) (EncryptedApplicationMessage, error) {
+	output, err := helper.runRaw(ctx, []string{"encrypt-application-message-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10), idempotencyKey}, plaintext)
+	if err != nil {
+		return EncryptedApplicationMessage{}, err
+	}
+	var result struct {
+		CiphertextHex     string `json:"ciphertext_hex"`
+		ExistingMessageID int64  `json:"existing_message_id"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		return EncryptedApplicationMessage{}, errors.New("local MLS helper returned an invalid application message")
+	}
+	ciphertext, err := hex.DecodeString(result.CiphertextHex)
+	if err != nil || (result.ExistingMessageID <= 0 && len(ciphertext) == 0) || (result.ExistingMessageID > 0 && len(ciphertext) != 0) {
+		return EncryptedApplicationMessage{}, errors.New("local MLS helper returned an invalid application outbox result")
+	}
+	return EncryptedApplicationMessage{Ciphertext: ciphertext, ExistingMessageID: result.ExistingMessageID}, nil
+}
+
+func (helper CryptoHelper) PendingApplicationMessages(ctx context.Context) ([]ApplicationMessageDelivery, error) {
+	output, err := helper.runRaw(ctx, []string{"application-outbox-list", helper.InstallationID, helper.DatabasePath}, nil)
+	if err != nil {
+		return nil, err
+	}
+	var pending []struct {
+		ConversationID int64  `json:"conversation_id"`
+		IdempotencyKey string `json:"idempotency_key"`
+		CiphertextHex  string `json:"ciphertext_hex"`
+	}
+	if err := json.Unmarshal(output, &pending); err != nil {
+		return nil, errors.New("local MLS helper returned an invalid application outbox")
+	}
+	deliveries := make([]ApplicationMessageDelivery, 0, len(pending))
+	for _, item := range pending {
+		ciphertext, err := hex.DecodeString(item.CiphertextHex)
+		if err != nil || item.ConversationID <= 0 || strings.TrimSpace(item.IdempotencyKey) == "" || len(ciphertext) == 0 {
+			return nil, errors.New("local MLS helper returned an invalid pending application message")
+		}
+		deliveries = append(deliveries, ApplicationMessageDelivery{ConversationID: item.ConversationID, IdempotencyKey: item.IdempotencyKey, Ciphertext: ciphertext})
+	}
+	return deliveries, nil
+}
+
+func (helper CryptoHelper) CompleteApplicationMessage(ctx context.Context, idempotencyKey string, messageID int64) error {
+	_, err := helper.runRaw(ctx, []string{"application-outbox-complete", helper.InstallationID, helper.DatabasePath, idempotencyKey, strconv.FormatInt(messageID, 10)}, nil)
+	return err
 }
 
 func (helper CryptoHelper) CacheSentMessage(ctx context.Context, conversationID, messageID int64, ciphertext, plaintext []byte) error {
@@ -442,27 +502,61 @@ func sendEncryptedMessage(ctx context.Context, remote *mcp.ClientSession, crypto
 	if input.ConversationID <= 0 || strings.TrimSpace(input.IdempotencyKey) == "" || input.Body == "" {
 		return nil, errors.New("conversation_id, idempotency_key, and body are required")
 	}
-	ciphertext, err := crypto.Encrypt(ctx, input.ConversationID, []byte(input.Body))
+	if err := flushApplicationOutbox(ctx, remote, crypto); err != nil {
+		return nil, fmt.Errorf("deliver pending encrypted messages before sending: %w", err)
+	}
+	message, err := crypto.EncryptApplicationMessage(ctx, input.ConversationID, input.IdempotencyKey, []byte(input.Body))
 	if err != nil {
 		return nil, fmt.Errorf("encrypt message locally: %w", err)
 	}
+	if message.ExistingMessageID > 0 {
+		return &mcp.CallToolResult{StructuredContent: map[string]any{"id": message.ExistingMessageID, "sent": true, "replayed": true}}, nil
+	}
+	result, err := deliverApplicationMessage(ctx, remote, crypto, ApplicationMessageDelivery{
+		ConversationID: input.ConversationID,
+		IdempotencyKey: input.IdempotencyKey,
+		Ciphertext:     message.Ciphertext,
+	})
+	return result, err
+}
+
+func flushApplicationOutbox(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) error {
+	pending, err := crypto.PendingApplicationMessages(ctx)
+	if err != nil {
+		return fmt.Errorf("read encrypted message outbox: %w", err)
+	}
+	for _, message := range pending {
+		if _, err := deliverApplicationMessage(ctx, remote, crypto, message); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func deliverApplicationMessage(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, message ApplicationMessageDelivery) (*mcp.CallToolResult, error) {
 	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
 		Name: "send_encrypted_message",
 		Arguments: map[string]any{
-			"conversation_id": input.ConversationID,
-			"idempotency_key": input.IdempotencyKey,
-			"ciphertext":      base64.StdEncoding.EncodeToString(ciphertext),
+			"conversation_id": message.ConversationID,
+			"idempotency_key": message.IdempotencyKey,
+			"ciphertext":      base64.StdEncoding.EncodeToString(message.Ciphertext),
 		},
 	})
-	if err != nil || result == nil || result.IsError {
+	if err != nil {
 		return result, err
+	}
+	if result == nil {
+		return nil, errors.New("relay returned an empty encrypted-message response")
+	}
+	if result.IsError {
+		return result, errors.New("relay rejected encrypted-message delivery; it remains in the local outbox")
 	}
 	messageID, ok := relayMessageID(result)
 	if !ok {
-		return addHistoryCacheWarning(result), nil
+		return addHistoryCacheWarning(result), errors.New("relay accepted message without a valid message ID; it remains in the local outbox")
 	}
-	if err := crypto.CacheSentMessage(ctx, input.ConversationID, messageID, ciphertext, []byte(input.Body)); err != nil {
-		return addHistoryCacheWarning(result), nil
+	if err := crypto.CompleteApplicationMessage(ctx, message.IdempotencyKey, messageID); err != nil {
+		return addHistoryCacheWarning(result), fmt.Errorf("record accepted encrypted message locally: %w", err)
 	}
 	return result, nil
 }
@@ -955,6 +1049,9 @@ func deliverPendingLifecycleMessages(ctx context.Context, remote *mcp.ClientSess
 
 func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	if request.Params.Name == "read_inbox" {
+		if err := flushApplicationOutbox(ctx, remote, crypto); err != nil {
+			return nil, fmt.Errorf("retry pending encrypted message delivery: %w", err)
+		}
 		if err := recoverPendingInvitations(ctx, remote, crypto); err != nil {
 			return nil, fmt.Errorf("retry pending MLS group delivery: %w", err)
 		}

@@ -35,6 +35,18 @@ func (client *sentMessageCacheMLSClient) CacheSentMessage(_ context.Context, con
 	return nil
 }
 
+func (client *sentMessageCacheMLSClient) EncryptApplicationMessage(_ context.Context, conversationID int64, _ string, plaintext []byte) (EncryptedApplicationMessage, error) {
+	client.conversationID = conversationID
+	client.plaintext = append([]byte(nil), plaintext...)
+	client.ciphertext = append([]byte("encrypted:"), plaintext...)
+	return EncryptedApplicationMessage{Ciphertext: append([]byte(nil), client.ciphertext...)}, nil
+}
+
+func (client *sentMessageCacheMLSClient) CompleteApplicationMessage(_ context.Context, _ string, messageID int64) error {
+	client.messageID = messageID
+	return nil
+}
+
 type pinRotationMLSClient struct {
 	fakeMLSClient
 	agentID        int64
@@ -295,6 +307,14 @@ func (fakeMLSClient) CacheSentMessage(context.Context, int64, int64, []byte, []b
 	return nil
 }
 
+func (fakeMLSClient) EncryptApplicationMessage(_ context.Context, conversationID int64, _ string, plaintext []byte) (EncryptedApplicationMessage, error) {
+	return EncryptedApplicationMessage{Ciphertext: append([]byte("encrypted:"), plaintext...)}, nil
+}
+func (fakeMLSClient) PendingApplicationMessages(context.Context) ([]ApplicationMessageDelivery, error) {
+	return nil, nil
+}
+func (fakeMLSClient) CompleteApplicationMessage(context.Context, string, int64) error { return nil }
+
 func (fakeMLSClient) CreateKeyPackage(context.Context) ([]byte, error) {
 	return []byte("key-package"), nil
 }
@@ -349,6 +369,18 @@ func (client *lifecycleMLSClient) Encrypt(_ context.Context, _ int64, plaintext 
 }
 
 func (*lifecycleMLSClient) CacheSentMessage(context.Context, int64, int64, []byte, []byte) error {
+	return nil
+}
+
+func (*lifecycleMLSClient) EncryptApplicationMessage(_ context.Context, conversationID int64, _ string, plaintext []byte) (EncryptedApplicationMessage, error) {
+	return EncryptedApplicationMessage{Ciphertext: append([]byte("encrypted:"), plaintext...)}, nil
+}
+
+func (*lifecycleMLSClient) PendingApplicationMessages(context.Context) ([]ApplicationMessageDelivery, error) {
+	return nil, nil
+}
+
+func (*lifecycleMLSClient) CompleteApplicationMessage(context.Context, string, int64) error {
 	return nil
 }
 
@@ -641,6 +673,7 @@ func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
 	hasPeerFingerprintTool := false
 	hasPeerPinTool := false
 	hasPeerRotationTool := false
+	hasPinnedPeerIdentityTool := false
 	hasSelfFingerprintTool := false
 	for _, tool := range listed.Tools {
 		if tool.Name == "remove_member" {
@@ -655,6 +688,9 @@ func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
 		if tool.Name == "rotate_peer_identity_pin" {
 			hasPeerRotationTool = true
 		}
+		if tool.Name == "get_pinned_peer_identity" {
+			hasPinnedPeerIdentityTool = true
+		}
 		if tool.Name == "my_identity_fingerprint" {
 			hasSelfFingerprintTool = true
 		}
@@ -662,7 +698,7 @@ func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
 	if !hasRemoveTool {
 		t.Fatal("secure bridge did not expose the protected remove_member tool")
 	}
-	if !hasPeerFingerprintTool || !hasPeerPinTool || !hasPeerRotationTool || !hasSelfFingerprintTool {
+	if !hasPeerFingerprintTool || !hasPeerPinTool || !hasPeerRotationTool || !hasPinnedPeerIdentityTool || !hasSelfFingerprintTool {
 		t.Fatal("secure bridge did not expose peer identity verification tools")
 	}
 	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "send_message", Arguments: map[string]any{

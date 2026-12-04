@@ -15,11 +15,13 @@ use serde::{Serialize, de::DeserializeOwned};
 use sha2::Digest;
 use tls_codec::{Deserialize, Serialize as TlsSerialize};
 
+mod application_outbox;
 mod groups;
 mod outbox;
 mod receipts;
 mod secrets;
 
+pub use application_outbox::ApplicationOutboxEntry;
 pub use groups::{
     GroupError, InvitationOperation, PeerInspectionOperation, PendingInvitation,
     PinnedPeerIdentity, add_member_to_group, complete_peer_inspection, conversation_group_id,
@@ -63,6 +65,17 @@ pub enum MessageError {
     ReceiptConflict,
     #[error("unable to persist local MLS message receipt: {0}")]
     ReceiptStorage(String),
+    #[error("application message idempotency key must contain 1 to 256 bytes")]
+    InvalidIdempotencyKey,
+    #[error("application message idempotency key conflicts with its local send record")]
+    ApplicationOutboxConflict,
+    #[error("unable to persist local application message outbox: {0}")]
+    ApplicationOutboxStorage(String),
+}
+
+pub struct EncryptedApplicationMessage {
+    pub ciphertext: Vec<u8>,
+    pub existing_message_id: Option<i64>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -493,6 +506,7 @@ pub fn decrypt_application_message_once(
 }
 
 /// Cache a locally sent MLS application message after the relay assigns its message ID.
+/// Retained for clients upgraded from a bridge that did not persist an application outbox.
 pub fn cache_sent_application_message(
     provider: &EncryptedMlsProvider,
     message_id: i64,
@@ -500,10 +514,9 @@ pub fn cache_sent_application_message(
     ciphertext: &[u8],
     plaintext: &[u8],
 ) -> Result<(), MessageError> {
-    if message_id <= 0 || conversation_id == 0 || ciphertext.is_empty() {
+    if message_id <= 0 || conversation_id == 0 {
         return Err(MessageError::InvalidMessageId);
     }
-
     let transaction = provider
         .unchecked_transaction()
         .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
@@ -531,6 +544,144 @@ pub fn cache_sent_application_message(
     transaction
         .commit()
         .map_err(|error| MessageError::ReceiptStorage(error.to_string()))
+}
+
+/// Encrypt an MLS application message once and persist it until relay delivery is recorded.
+pub fn encrypt_application_message_once(
+    provider: &EncryptedMlsProvider,
+    identity: &AgentIdentity,
+    idempotency_key: &str,
+    conversation_id: u64,
+    plaintext: &[u8],
+) -> Result<EncryptedApplicationMessage, MessageError> {
+    if idempotency_key.trim().is_empty() || idempotency_key.len() > 256 {
+        return Err(MessageError::InvalidIdempotencyKey);
+    }
+    if conversation_id == 0 {
+        return Err(MessageError::InvalidMessageId);
+    }
+
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?;
+    let payload_hash = sha2::Sha256::digest(plaintext).to_vec();
+    if let Some(existing) = application_outbox::find(&transaction, idempotency_key)
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?
+    {
+        if existing.conversation_id != conversation_id as i64
+            || existing.payload_hash != payload_hash
+        {
+            return Err(MessageError::ApplicationOutboxConflict);
+        }
+        transaction
+            .commit()
+            .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?;
+        if let Some(message_id) = existing.relay_message_id {
+            return Ok(EncryptedApplicationMessage {
+                ciphertext: Vec::new(),
+                existing_message_id: Some(message_id),
+            });
+        }
+        let ciphertext = existing
+            .ciphertext
+            .ok_or(MessageError::ApplicationOutboxConflict)?;
+        return Ok(EncryptedApplicationMessage {
+            ciphertext,
+            existing_message_id: None,
+        });
+    }
+
+    let mut group = load_conversation_group(provider, conversation_id)
+        .map_err(|error| MessageError::Process(error.to_string()))?;
+    let ciphertext =
+        encrypt_application_message(&mut group, provider, identity.signer(), plaintext)?;
+    application_outbox::enqueue(
+        &transaction,
+        idempotency_key,
+        conversation_id,
+        &payload_hash,
+        &ciphertext,
+        plaintext,
+    )
+    .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?;
+    Ok(EncryptedApplicationMessage {
+        ciphertext,
+        existing_message_id: None,
+    })
+}
+
+pub fn pending_application_outbox(
+    provider: &EncryptedMlsProvider,
+) -> Result<Vec<ApplicationOutboxEntry>, MessageError> {
+    application_outbox::pending(&provider.connection)
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))
+}
+
+pub fn complete_application_message(
+    provider: &EncryptedMlsProvider,
+    idempotency_key: &str,
+    message_id: i64,
+) -> Result<(), MessageError> {
+    if idempotency_key.trim().is_empty() || message_id <= 0 {
+        return Err(MessageError::InvalidMessageId);
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?;
+    let Some(existing) = application_outbox::find(&transaction, idempotency_key)
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?
+    else {
+        return Err(MessageError::ApplicationOutboxConflict);
+    };
+    if let Some(existing_message_id) = existing.relay_message_id {
+        if existing_message_id != message_id {
+            return Err(MessageError::ApplicationOutboxConflict);
+        }
+        transaction
+            .commit()
+            .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?;
+        return Ok(());
+    }
+    let ciphertext = existing
+        .ciphertext
+        .as_deref()
+        .ok_or(MessageError::ApplicationOutboxConflict)?;
+    let plaintext = existing
+        .plaintext
+        .as_deref()
+        .ok_or(MessageError::ApplicationOutboxConflict)?;
+    if let Some(receipt) = receipts::find(&transaction, message_id)
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?
+    {
+        if receipt.conversation_id != existing.conversation_id
+            || receipt.kind != "application"
+            || receipt.payload_hash != receipts::payload_hash(ciphertext)
+            || receipt.plaintext.as_deref() != Some(plaintext)
+        {
+            return Err(MessageError::ReceiptConflict);
+        }
+    } else {
+        receipts::store(
+            &transaction,
+            message_id,
+            existing.conversation_id as u64,
+            "application",
+            ciphertext,
+            Some(plaintext),
+        )
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+    }
+    let changed = application_outbox::mark_delivered(&transaction, idempotency_key, message_id)
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?;
+    if changed != 1 {
+        return Err(MessageError::ApplicationOutboxConflict);
+    }
+    transaction
+        .commit()
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))
 }
 
 /// Authenticate and apply one MLS group commit before processing later messages.
@@ -664,6 +815,18 @@ impl EncryptedMlsProvider {
                 target_agent_id INTEGER NOT NULL,
                 kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)),
                 payload BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agent_relay_application_outbox (
+                idempotency_key TEXT PRIMARY KEY CHECK (length(idempotency_key) BETWEEN 1 AND 256),
+                conversation_id INTEGER NOT NULL CHECK (conversation_id > 0),
+                payload_hash BLOB NOT NULL CHECK (length(payload_hash) = 32),
+                ciphertext BLOB,
+                plaintext BLOB,
+                relay_message_id INTEGER CHECK (relay_message_id IS NULL OR relay_message_id > 0),
+                CHECK (
+                    (relay_message_id IS NULL AND ciphertext IS NOT NULL AND plaintext IS NOT NULL)
+                    OR (relay_message_id IS NOT NULL AND ciphertext IS NULL AND plaintext IS NULL)
+                )
             );
             CREATE TABLE IF NOT EXISTS agent_relay_message_receipts (
                 message_id INTEGER PRIMARY KEY,

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -172,6 +173,7 @@ type rotatePeerIdentityInput struct {
 type emptyToolInput struct{}
 
 func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) (*mcp.Server, error) {
+	var applicationSendMu sync.Mutex
 	remoteInfo := remote.InitializeResult()
 	version := "unknown"
 	if remoteInfo.ServerInfo != nil && remoteInfo.ServerInfo.Version != "" {
@@ -217,10 +219,16 @@ func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto 
 				case "create_conversation":
 					return createSecureConversation(ctx, remote, crypto, request)
 				case "send_message":
+					applicationSendMu.Lock()
+					defer applicationSendMu.Unlock()
 					return sendEncryptedMessage(ctx, remote, crypto, request)
 				case "remove_member":
 					return removeSecureMember(ctx, remote, crypto, request)
 				case "read_inbox", "read_conversation":
+					if request.Params.Name == "read_inbox" {
+						applicationSendMu.Lock()
+						defer applicationSendMu.Unlock()
+					}
 					return readDecryptedMessages(ctx, remote, crypto, request)
 				case "acknowledge_message":
 					return acknowledgeDecryptedMessage(ctx, remote, crypto, request)
@@ -241,6 +249,8 @@ func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto 
 			Description: "Encrypt the message on this agent host with MLS before sending it to the relay",
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
 		}, func(ctx context.Context, request *mcp.CallToolRequest, _ encryptedSendInput) (*mcp.CallToolResult, any, error) {
+			applicationSendMu.Lock()
+			defer applicationSendMu.Unlock()
 			result, err := sendEncryptedMessage(ctx, remote, crypto, request)
 			return result, nil, err
 		})
