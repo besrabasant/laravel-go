@@ -100,7 +100,7 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 			if err != nil {
 				return fmt.Errorf("relay access is configured, but MLS identity setup failed: %w", err)
 			}
-			if err := mcpproxy.PublishKeyPackage(ctx, baseURL, result.Token.Secret, fingerprint.keyPackage); err != nil {
+			if err := mcpproxy.ReplaceKeyPackage(ctx, baseURL, result.Token.Secret, fingerprint.keyPackage); err != nil {
 				return fmt.Errorf("relay access is configured, but MLS KeyPackage publication failed: %w", err)
 			}
 			c.Successf("Configured %s for %s, installed the automatic inbox skill, and published its one-time MLS KeyPackage. Relay credentials are in the OS credential store; MCP config contains no bearer token.", command.client, command.name)
