@@ -284,20 +284,6 @@ func (s *Service) Conversations(ctx context.Context, agentID int64) ([]Conversat
 	return s.conversations.ListForAgent(ctx, agentID)
 }
 
-func (s *Service) SendMessage(ctx context.Context, senderID, conversationID int64, key, body string) (Message, error) {
-	if strings.TrimSpace(body) == "" || len(body) > 32*1024 {
-		return Message{}, fmt.Errorf("%w: message body must be 1 to 32768 bytes", ErrInvalid)
-	}
-	key, err := validateIdempotencyKey(key)
-	if err != nil {
-		return Message{}, err
-	}
-	return s.send(ctx, senderID, conversationID, key, Message{
-		ProtocolVersion: PlaintextProtocol,
-		Body:            body,
-	})
-}
-
 func (s *Service) SendEncryptedMessage(ctx context.Context, senderID, conversationID int64, key, ciphertext string) (Message, error) {
 	key, err := validateIdempotencyKey(key)
 	if err != nil {
@@ -388,6 +374,9 @@ func (s *Service) PruneKeyPackages(ctx context.Context, retention time.Duration)
 }
 
 func (s *Service) send(ctx context.Context, senderID, conversationID int64, key string, message Message) (Message, error) {
+	if message.ProtocolVersion != MLSProtocolV1 || message.Body != "" || message.Ciphertext == "" {
+		return Message{}, fmt.Errorf("%w: relay writes require an opaque MLS envelope", ErrInvalid)
+	}
 
 	member, err := s.conversations.IsMember(ctx, conversationID, senderID)
 	if err != nil {

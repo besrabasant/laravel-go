@@ -23,11 +23,11 @@ func TestRelayDashboardShowsMetadataWithoutMessageContents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "dashboard-test-1", "private-body-must-not-render"); err != nil {
+	if _, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, "dashboard-test-1", "cHJpdmF0ZS1ib2R5LW11c3Qtbm90LXJlbmRlcg=="); err != nil {
 		t.Fatal(err)
 	}
 
-	client.WithIP("127.0.0.1").Get("/relay").AssertOK().AssertInertia("Relay/Index").AssertSee("Codex").AssertSee("Antigravity").AssertSee("plaintext").AssertDontSee("private-body-must-not-render")
+	client.WithIP("127.0.0.1").Get("/relay").AssertOK().AssertInertia("Relay/Index").AssertSee("Codex").AssertSee("Antigravity").AssertSee("mls-v1").AssertDontSee("private-body-must-not-render")
 }
 
 func TestRelayDashboardRejectsNonLoopbackClients(t *testing.T) {

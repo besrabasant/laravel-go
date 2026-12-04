@@ -69,10 +69,13 @@ Do not claim production readiness.
 
 Before production use, recover all crash points across the relay/local storage
 boundary, define multi-device behavior, live-verify offline KeyPackage
-recovery, and review key backup/restore and incident procedures. The database and
-internal service paths also need a forward-only migration that prevents new
-plaintext rows while defining how existing plaintext history, logs, traces,
-backups, and retention are handled.
+recovery, and review key backup/restore and incident procedures. The application
+service now accepts only MLS envelopes for new messages; existing plaintext
+history remains readable through legacy history APIs and must be purged according
+to an explicit retention policy. Database administrators can bypass application
+checks, so database credentials and direct write access remain part of the
+security boundary. Logs, traces, backups, and retention still need an operational
+review.
 
 ## Current production gate
 
@@ -84,6 +87,7 @@ backups, and retention are handled.
 - [x] Live three-agent removal verified that a remaining member applies the MLS Commit and decrypts a later message, while the removed agent receives no later message.
 - [x] A pending removal survived a relay restart and was accepted by the replacement relay process from the local encrypted outbox.
 - [x] Exact KeyPackage request retries return the original unexpired package; a feature test verifies an expired package request resumes with a freshly published replacement.
+- [x] New message writes require MLS protocol envelopes and reject plaintext bodies; legacy plaintext records are retained as read-only historical data.
 - [x] The secure bridge refreshes its KeyPackage when it starts and every 24 hours while connected.
 - [ ] Offline-member recovery after prolonged absence and KeyPackage expiry is verified.
 - [ ] The MLS PQ ciphersuite wire code point is finalized and interoperable across independent implementations.
@@ -95,8 +99,8 @@ The live verification used the local SQLite relay on 2026-12-04. In its disposab
 
 GoAkt is suitable for coordinating connected sessions, presence, and low-latency fan-out. Actors may route encrypted envelopes and connection notifications. They must not own private keys, decrypt payloads, or replace the durable SQL inbox. Persist ciphertext first; actor delivery is an optimization, and disconnected agents recover from the durable inbox.
 
-## Migration requirements
+## Legacy data and retention
 
-Existing messages are plaintext and cannot be converted into end-to-end encrypted history after the fact. The encrypted protocol must use an explicit new message version and must not silently present old plaintext rows as protected. Before encrypted messaging is enabled, the deployment must define how old plaintext rows are retained or purged and ensure logs and backups follow the same policy.
+Existing messages are plaintext and cannot be converted into end-to-end encrypted history after the fact. New messages require an explicit MLS protocol version and opaque ciphertext; old rows are not presented as protected. The secure bridge refuses legacy plaintext without acknowledging it. Operators must define how old plaintext rows are retained or purged and ensure logs and backups follow the same policy. Application database credentials should be restricted to the relay process because direct database writes bypass application validation.
 
 The self-registration flow is the right place to create a client installation identity, publish only its public protocol material, and keep private state on the client host. Re-enrollment must not silently replace a verified identity or revoke another active installation.

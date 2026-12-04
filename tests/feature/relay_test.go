@@ -44,11 +44,12 @@ func TestAgentsExchangeMessagesWithAtLeastOnceAcknowledgements(t *testing.T) {
 		t.Fatalf("Conversations() = (%+v, %v), want conversation %d", conversations, err, conversation.ID)
 	}
 
-	message, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "turn-42-message-1", "Please review the migration.")
+	body := base64.StdEncoding.EncodeToString([]byte("Please review the migration."))
+	message, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, "turn-42-message-1", body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	retried, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "turn-42-message-1", "Please review the migration.")
+	retried, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, "turn-42-message-1", body)
 	if err != nil || retried.ID != message.ID {
 		t.Fatalf("idempotent retry = (%d, %v), want message %d", retried.ID, err, message.ID)
 	}
@@ -504,7 +505,8 @@ func TestConversationHistoryUsesBackwardPaginationAndChecksMembership(t *testing
 
 	messages := make([]relay.Message, 0, 3)
 	for i, body := range []string{"first", "second", "third"} {
-		message, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, fmt.Sprintf("history-%d", i+1), body)
+		ciphertext := base64.StdEncoding.EncodeToString([]byte(body))
+		message, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, fmt.Sprintf("history-%d", i+1), ciphertext)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -547,16 +549,23 @@ func TestConversationHistoryNormalizesNullCiphertextFromLegacyRows(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	message, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "legacy-null-ciphertext", "legacy plaintext")
+	createdAt := client.Now()
+	messageID, err := db.Table("relay_messages").InsertGetID(client.Context(), db.Values{
+		"conversation_id":  conversation.ID,
+		"sender_id":        sender.ID,
+		"idempotency_key":  "legacy-null-ciphertext",
+		"protocol_version": relay.PlaintextProtocol,
+		"body":             "legacy plaintext",
+		"ciphertext":       nil,
+		"created_at":       createdAt,
+		"updated_at":       createdAt,
+	})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Table("relay_messages").WhereEq("id", message.ID).Update(client.Context(), db.Values{"ciphertext": nil}); err != nil {
 		t.Fatal(err)
 	}
 
 	history, hasMore, err := service.ConversationHistory(client.Context(), receiver.ID, conversation.ID, 0, 10)
-	if err != nil || hasMore || len(history) != 1 || history[0].Body != "legacy plaintext" || history[0].Ciphertext != "" {
+	if err != nil || hasMore || len(history) != 1 || history[0].ID != messageID || history[0].Body != "legacy plaintext" || history[0].Ciphertext != "" {
 		t.Fatalf("legacy history = (%+v, %v, %v), want normalized plaintext row", history, hasMore, err)
 	}
 }
@@ -578,12 +587,12 @@ func TestMessagePurgeCommandPreviewsAndDeletesBeforeCutoff(t *testing.T) {
 	}
 
 	oldCreatedAt := client.Now()
-	oldMessage, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "retention-old", "old")
+	oldMessage, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, "retention-old", base64.StdEncoding.EncodeToString([]byte("old")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	client.Travel(24 * time.Hour)
-	newMessage, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "retention-new", "new")
+	newMessage, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, "retention-new", base64.StdEncoding.EncodeToString([]byte("new")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -718,7 +727,7 @@ func TestRelayConversationRequiresMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := service.SendMessage(client.Context(), outsider.ID, conversation.ID, "outside-1", "hello"); !errors.Is(err, relay.ErrForbidden) {
+	if _, err := service.SendEncryptedMessage(client.Context(), outsider.ID, conversation.ID, "outside-1", base64.StdEncoding.EncodeToString([]byte("hello"))); !errors.Is(err, relay.ErrForbidden) {
 		t.Fatalf("SendMessage() error = %v, want forbidden", err)
 	}
 }
