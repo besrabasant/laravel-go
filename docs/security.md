@@ -39,9 +39,12 @@ the independent Go implementation `github.com/tmc/mls`
 OpenMLS 0.9.2 PQ KeyPackage and produced a Welcome, but rejected that Welcome
 with `malformed update path`. OpenMLS 0.10 updates PQ KEM derivation and
 documents that PQ groups, KeyPackages, and group state from 0.9.x cannot be used
-with that version. Crates.io currently publishes `openmls` 0.10.0-rc.1 and
-matching 0.7/0.4 companion release candidates, but no stable 0.10.0 crate. An
-isolated dependency-upgrade check found the new SQLite storage crate requires
+with that version. The upstream GitHub changelog has a `0.10.0` heading dated
+November 23, but the OpenMLS workspace manifest still depends on `0.10.0-rc.1`
+and the crates.io index does not resolve `openmls@0.10.0` (`cargo info
+openmls@0.10.0` reports that the version is unavailable). The published crate
+and compatible SQLite provider remain release candidates, not stable crates.
+An isolated dependency-upgrade check found the new SQLite storage crate requires
 rusqlite 0.41, which conflicts with this project's rusqlite 0.37 because Cargo
 permits only one `libsqlite3-sys` provider. Moving the experiment to rusqlite
 0.41 removed that resolver conflict but exposed 12 compile errors where this
@@ -84,9 +87,11 @@ current protocol definition. The Go package remains a candidate independent
 test peer once its draft revision matches.
 
 The library choice was rechecked on 2026-12-04 against the latest published
-MLS PQ draft and current package indexes. OpenMLS remains at `0.10.0-rc.1` for
-the release containing the changed PQ derivation; it is a release candidate,
-not suitable for this project's stable-release policy. The available Go MLS
+MLS PQ draft and current package indexes. Although the upstream changelog is
+headed `0.10.0`, its workspace manifest still names `0.10.0-rc.1` and the
+crates.io lookup for `openmls@0.10.0` fails. The release containing the changed
+PQ derivation is therefore still only available as a release candidate, which
+does not meet this project's stable-release policy. The available Go MLS
 implementation still implements draft-06 and its observed Welcome failure
 confirms that combining it with OpenMLS 0.9.2 has high integration cost without
 interoperability. No maintained stable MLS implementation supporting the
