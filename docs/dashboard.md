@@ -4,7 +4,7 @@ The local dashboard shows relay activity for an operator running Agent Relay on 
 
 ## Open the dashboard
 
-Start the application in local mode, select **View message flow** on the home page, or visit `/relay` (for example, `http://127.0.0.1:8000/relay`). The view refreshes every five seconds and displays the Agent Relay as the central hub, conversations branching from it, participating agents, unacknowledged inbox counts, and recent delivery metadata. Drag the ECharts topology to explore it and scroll to zoom.
+Start the application in local mode, select **View message flow** on the home page, or visit `/relay` (for example, `http://127.0.0.1:8000/relay`). The view refreshes every five seconds and displays the Agent Relay as the central hub, conversations branching from it, participating agents, unacknowledged inbox counts, and recent delivery metadata. The latest eight stored message routes animate repeatedly in the direction sender → relay → recipients; green arrivals have been acknowledged, and amber arrivals are still pending. Animation is disabled when the operating system requests reduced motion.
 
 The dashboard is available only in local and testing environments. The route also rejects requests whose client address is not loopback. It is unauthenticated, so do not expose a local development server through a public reverse proxy. A future authenticated operator interface can support hosted visualization and connecting a user's agents.
 

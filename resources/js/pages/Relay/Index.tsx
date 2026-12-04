@@ -33,10 +33,12 @@ type Conversation = {
 type Message = {
     id: number;
     conversationId: number;
+    senderId: number;
     sender: string;
     protocol: string;
     createdAt: string;
     pendingCount: number;
+    recipients: { id: number; name: string; acknowledged: boolean }[];
 };
 
 type Props = {
@@ -63,13 +65,20 @@ type TopologyEdge = {
     lineStyle?: { color: string; opacity?: number; width?: number };
 };
 
+type AnimatedFlow = {
+    id: string;
+    path: string;
+    color: string;
+};
+
 function formatDate(value: string) {
     return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 }
 
-function AgentTopology({ agents, conversations }: Pick<Props['dashboard'], 'agents' | 'conversations'>) {
+function AgentTopology({ agents, conversations, messages }: Props['dashboard']) {
     const container = useRef<HTMLDivElement>(null);
     const [size, setSize] = useState({ width: 800, height: 430 });
+    const [reducedMotion, setReducedMotion] = useState(false);
 
     useEffect(() => {
         if (!container.current) return;
@@ -79,6 +88,14 @@ function AgentTopology({ agents, conversations }: Pick<Props['dashboard'], 'agen
         });
         observer.observe(container.current);
         return () => observer.disconnect();
+    }, []);
+
+    useEffect(() => {
+        const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+        const updatePreference = () => setReducedMotion(preference.matches);
+        updatePreference();
+        preference.addEventListener('change', updatePreference);
+        return () => preference.removeEventListener('change', updatePreference);
     }, []);
 
     const option = useMemo<EChartsCoreOption>(() => {
@@ -117,11 +134,14 @@ function AgentTopology({ agents, conversations }: Pick<Props['dashboard'], 'agen
         agents.forEach((agent, index) => {
             const angle = (2 * Math.PI * index) / Math.max(agents.length, 1) - Math.PI / 2;
             const id = `agent:${agent.id}`;
+            const position = {
+                x: centerX + Math.cos(angle) * radius,
+                y: centerY + Math.sin(angle) * radius,
+            };
             nodes.push({
                 id,
                 name: agent.pendingInboxCount ? `${agent.name} · ${agent.pendingInboxCount} pending` : agent.name,
-                x: centerX + Math.cos(angle) * radius,
-                y: centerY + Math.sin(angle) * radius,
+                ...position,
                 symbolSize: 22,
                 itemStyle: { color: agent.pendingInboxCount ? '#f59e0b' : '#38bdf8' },
                 label: { show: true, color: '#dbeafe', fontSize: 11 },
@@ -145,7 +165,7 @@ function AgentTopology({ agents, conversations }: Pick<Props['dashboard'], 'agen
                 {
                     type: 'graph',
                     layout: 'none',
-                    roam: true,
+                    roam: false,
                     data: nodes,
                     edges,
                     lineStyle: { color: '#64748b', width: 1.5, curveness: 0.08 },
@@ -156,12 +176,71 @@ function AgentTopology({ agents, conversations }: Pick<Props['dashboard'], 'agen
         };
     }, [agents, conversations, size]);
 
+    const animatedFlows = useMemo<AnimatedFlow[]>(() => {
+        const centerX = size.width / 2;
+        const centerY = size.height / 2;
+        const radius = Math.min(size.width, size.height) * 0.36;
+        const agentPositions = new Map(
+            agents.map((agent, index) => {
+                const angle = (2 * Math.PI * index) / Math.max(agents.length, 1) - Math.PI / 2;
+                return [
+                    agent.id,
+                    {
+                        x: centerX + Math.cos(angle) * radius,
+                        y: centerY + Math.sin(angle) * radius,
+                    },
+                ];
+            }),
+        );
+
+        return messages.slice(0, 8).flatMap((message) => {
+            const sender = agentPositions.get(message.senderId);
+            if (!sender) return [];
+
+            return message.recipients.flatMap((recipient) => {
+                const target = agentPositions.get(recipient.id);
+                if (!target || recipient.id === message.senderId) return [];
+
+                return [
+                    {
+                        id: `${message.id}:${recipient.id}`,
+                        path: `M ${sender.x} ${sender.y} L ${centerX} ${centerY} L ${target.x} ${target.y}`,
+                        color: recipient.acknowledged ? '#34d399' : '#fbbf24',
+                    },
+                ];
+            });
+        });
+    }, [agents, messages, size]);
+
     return (
-        <div ref={container} className="h-[430px] w-full">
+        <div ref={container} className="relative h-[430px] w-full">
+            {!reducedMotion && (
+                <svg
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 z-0 h-full w-full"
+                    viewBox={`0 0 ${size.width} ${size.height}`}
+                    preserveAspectRatio="none"
+                >
+                    {animatedFlows.map((flow) => (
+                        <g key={flow.id}>
+                            <path
+                                d={flow.path}
+                                fill="none"
+                                stroke={flow.color}
+                                strokeDasharray="4 7"
+                                strokeOpacity="0.24"
+                            />
+                            <polygon points="-7,-4 7,0 -7,4" fill={flow.color}>
+                                <animateMotion dur="4s" path={flow.path} repeatCount="indefinite" rotate="auto" />
+                            </polygon>
+                        </g>
+                    ))}
+                </svg>
+            )}
             <ReactECharts
                 echarts={echarts}
                 option={option}
-                style={{ height: '100%', width: '100%' }}
+                style={{ height: '100%', position: 'relative', width: '100%', zIndex: 1 }}
                 opts={{ renderer: 'canvas' }}
             />
         </div>
@@ -195,10 +274,15 @@ export default function Index({ dashboard }: Props) {
                     <div className="mb-2">
                         <h2 className="text-lg font-semibold">Agent topology</h2>
                         <p className="mt-1 text-sm text-zinc-500">
-                            Every conversation routes through the Agent Relay hub. Drag to explore; scroll to zoom.
+                            Recent messages animate from sender → Agent Relay → recipients. Green arrivals are
+                            acknowledged; amber arrivals are still pending.
                         </p>
                     </div>
-                    <AgentTopology agents={dashboard.agents} conversations={dashboard.conversations} />
+                    <AgentTopology
+                        agents={dashboard.agents}
+                        conversations={dashboard.conversations}
+                        messages={dashboard.messages}
+                    />
                     <div className="flex flex-wrap justify-center gap-5 text-xs text-zinc-500">
                         <span>
                             <i className="mr-2 inline-block h-2 w-2 rounded-full bg-emerald-400" />
@@ -215,6 +299,10 @@ export default function Index({ dashboard }: Props) {
                         <span>
                             <i className="mr-2 inline-block h-2 w-2 rounded-full bg-amber-400" />
                             Agent with pending messages
+                        </span>
+                        <span>
+                            <i className="mr-2 inline-block h-2 w-2 rounded-full bg-amber-300" />
+                            Animated message direction
                         </span>
                     </div>
                 </section>

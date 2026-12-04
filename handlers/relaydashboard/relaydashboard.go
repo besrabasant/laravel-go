@@ -32,12 +32,20 @@ type Conversation struct {
 }
 
 type Message struct {
-	ID             int64     `json:"id"`
-	ConversationID int64     `json:"conversationId"`
-	Sender         string    `json:"sender"`
-	Protocol       string    `json:"protocol"`
-	CreatedAt      time.Time `json:"createdAt"`
-	PendingCount   int64     `json:"pendingCount"`
+	ID             int64              `json:"id"`
+	ConversationID int64              `json:"conversationId"`
+	SenderID       int64              `json:"senderId"`
+	Sender         string             `json:"sender"`
+	Protocol       string             `json:"protocol"`
+	CreatedAt      time.Time          `json:"createdAt"`
+	PendingCount   int64              `json:"pendingCount"`
+	Recipients     []MessageRecipient `json:"recipients"`
+}
+
+type MessageRecipient struct {
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	Acknowledged bool   `json:"acknowledged"`
 }
 
 type dashboardData struct {
@@ -71,6 +79,7 @@ type memberRow struct {
 type messageRow struct {
 	ID             int64     `db:"id"`
 	ConversationID int64     `db:"conversation_id"`
+	SenderID       int64     `db:"sender_id"`
 	Sender         string    `db:"sender"`
 	Protocol       string    `db:"protocol"`
 	CreatedAt      time.Time `db:"created_at"`
@@ -79,6 +88,13 @@ type messageRow struct {
 type receiptRow struct {
 	MessageID int64 `db:"message_id"`
 	Pending   int64 `db:"pending"`
+}
+
+type messageRecipientRow struct {
+	MessageID      int64      `db:"message_id"`
+	ID             int64      `db:"id"`
+	Name           string     `db:"name"`
+	AcknowledgedAt *time.Time `db:"acknowledged_at"`
 }
 
 type inboxRow struct {
@@ -144,7 +160,7 @@ func Show(r *web.Request) *web.Response {
 		data.Conversations = append(data.Conversations, Conversation{ID: conversation.ID, Name: conversation.Name, Kind: conversation.Kind, Members: membersByConversation[conversation.ID]})
 	}
 
-	messages, err := db.Table("relay_messages").Join("relay_agents", "relay_agents.id", "=", "relay_messages.sender_id").Select("relay_messages.id", "relay_messages.conversation_id", "relay_agents.name as sender", "relay_messages.protocol_version as protocol", "relay_messages.created_at").OrderByDesc("relay_messages.id").Limit(50).Get[messageRow](ctx)
+	messages, err := db.Table("relay_messages").Join("relay_agents", "relay_agents.id", "=", "relay_messages.sender_id").Select("relay_messages.id", "relay_messages.conversation_id", "relay_messages.sender_id", "relay_agents.name as sender", "relay_messages.protocol_version as protocol", "relay_messages.created_at").OrderByDesc("relay_messages.id").Limit(50).Get[messageRow](ctx)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -161,8 +177,26 @@ func Show(r *web.Request) *web.Response {
 		for _, receipt := range receipts {
 			pendingByMessage[receipt.MessageID] = receipt.Pending
 		}
+		recipients, err := db.Table("relay_message_receipts").
+			Join("relay_agents", "relay_agents.id", "=", "relay_message_receipts.recipient_id").
+			Select("relay_message_receipts.message_id", "relay_agents.id", "relay_agents.name", "relay_message_receipts.acknowledged_at").
+			WhereIn("relay_message_receipts.message_id", ids).
+			Get[messageRecipientRow](ctx)
+		if err != nil {
+			return web.Fail(err)
+		}
+		recipientsByMessage := make(map[int64][]MessageRecipient)
+		for _, recipient := range recipients {
+			recipientsByMessage[recipient.MessageID] = append(recipientsByMessage[recipient.MessageID], MessageRecipient{
+				ID:           recipient.ID,
+				Name:         recipient.Name,
+				Acknowledged: recipient.AcknowledgedAt != nil,
+			})
+		}
 		for _, message := range messages {
-			data.Messages = append(data.Messages, Message{ID: message.ID, ConversationID: message.ConversationID, Sender: message.Sender, Protocol: message.Protocol, CreatedAt: message.CreatedAt, PendingCount: pendingByMessage[message.ID]})
+			messageRecipients := make([]MessageRecipient, 0, len(recipientsByMessage[message.ID]))
+			messageRecipients = append(messageRecipients, recipientsByMessage[message.ID]...)
+			data.Messages = append(data.Messages, Message{ID: message.ID, ConversationID: message.ConversationID, SenderID: message.SenderID, Sender: message.Sender, Protocol: message.Protocol, CreatedAt: message.CreatedAt, PendingCount: pendingByMessage[message.ID], Recipients: messageRecipients})
 		}
 	}
 
