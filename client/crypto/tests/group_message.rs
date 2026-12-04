@@ -162,6 +162,8 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
         b"The group membership was updated."
     );
 
+    let epoch_before_removal = alice_group.epoch().as_u64();
+    let authenticator_before_removal = alice_group.epoch_authenticator().as_slice().to_vec();
     create_group_member_removal(&alice_provider, &alice_identity, 1, 2, "agent-claude")
         .expect("remove Bob from the group and durably queue the Commit");
     let pending = alice_provider
@@ -175,6 +177,20 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
     process_commit_message(&mut carol_group, &carol_provider, &removal_commit)
         .expect("Carol authenticates the removal Commit");
     let mut alice_group = load_conversation_group(&alice_provider, 1).expect("reload Alice group");
+    assert_eq!(alice_group.epoch().as_u64(), epoch_before_removal + 1);
+    assert_ne!(
+        alice_group.epoch_authenticator().as_slice(),
+        authenticator_before_removal
+    );
+    assert_eq!(carol_group.epoch(), alice_group.epoch());
+    assert_eq!(
+        carol_group.epoch_authenticator().as_slice(),
+        alice_group.epoch_authenticator().as_slice()
+    );
+    assert_ne!(
+        bob_group.epoch_authenticator().as_slice(),
+        alice_group.epoch_authenticator().as_slice()
+    );
     let after_removal = encrypt_application_message(
         &mut alice_group,
         &alice_provider,

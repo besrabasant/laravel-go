@@ -82,7 +82,7 @@ review.
 
 - [x] MLS removal Commit is generated and applied on the initiating client, and its delivery is durable.
 - [x] Relay removal is creator-authorized, idempotent, transactional, and prevents further delivery to that member.
-- [x] Tests verify that a removed member cannot decrypt later group messages.
+- [x] The MLS removal test verifies that the group advances one epoch, the remaining members share a new epoch authenticator, and the removed member cannot decrypt later group messages.
 - [x] Local clients require peer fingerprints to be pinned before adding or accepting group members.
 - [x] Live first-contact checks matched each peer's signed KeyPackage fingerprint against the fingerprint queried from that peer installation; all three peer pairs were pinned.
 - [x] Live three-agent removal verified that a remaining member applies the MLS Commit and decrypts a later message, while the removed agent receives no later message.
