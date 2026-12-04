@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"go.laravel.com/db"
+
 	"app/internal/relay"
 	"app/services"
 	"app/tests"
@@ -433,6 +435,35 @@ func TestConversationHistoryUsesBackwardPaginationAndChecksMembership(t *testing
 	}
 	if _, _, err := service.ConversationHistory(client.Context(), receiver.ID, conversation.ID, -1, 2); !errors.Is(err, relay.ErrInvalid) {
 		t.Fatalf("negative cursor error = %v, want invalid", err)
+	}
+}
+
+func TestConversationHistoryNormalizesNullCiphertextFromLegacyRows(t *testing.T) {
+	client := tests.New(t)
+	service := services.From(client.Context()).Relay
+	sender, _, err := service.CreateAgent(client.Context(), "Codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver, _, err := service.CreateAgent(client.Context(), "Claude Code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := service.CreateConversation(client.Context(), sender.ID, relay.DirectConversation, "", []int64{receiver.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	message, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "legacy-null-ciphertext", "legacy plaintext")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Table("relay_messages").WhereEq("id", message.ID).Update(client.Context(), db.Values{"ciphertext": nil}); err != nil {
+		t.Fatal(err)
+	}
+
+	history, hasMore, err := service.ConversationHistory(client.Context(), receiver.ID, conversation.ID, 0, 10)
+	if err != nil || hasMore || len(history) != 1 || history[0].Body != "legacy plaintext" || history[0].Ciphertext != "" {
+		t.Fatalf("legacy history = (%+v, %v, %v), want normalized plaintext row", history, hasMore, err)
 	}
 }
 

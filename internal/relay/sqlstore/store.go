@@ -542,10 +542,9 @@ func (*Store) Inbox(ctx context.Context, agentID int64, limit int) ([]relay.Mess
 			"relay_messages.sender_id as sender_id",
 			"relay_messages.idempotency_key as idempotency_key",
 			"relay_messages.protocol_version as protocol_version",
-			"relay_messages.body as body",
-			"relay_messages.ciphertext as ciphertext",
 			"relay_messages.created_at as created_at",
 		).
+		SelectRaw("COALESCE(relay_messages.body, '') as body, COALESCE(relay_messages.ciphertext, '') as ciphertext").
 		OrderBy("relay_messages.id").
 		Limit(limit).
 		Get[relay.Message](ctx)
@@ -558,7 +557,8 @@ func (*Store) Inbox(ctx context.Context, agentID int64, limit int) ([]relay.Mess
 func (*Store) History(ctx context.Context, conversationID, beforeID int64, limit int) ([]relay.Message, error) {
 	query := db.Table("relay_messages").
 		WhereEq("conversation_id", conversationID).
-		Select("id", "conversation_id", "sender_id", "idempotency_key", "protocol_version", "body", "ciphertext", "created_at").
+		Select("id", "conversation_id", "sender_id", "idempotency_key", "protocol_version", "created_at").
+		SelectRaw("COALESCE(body, '') as body, COALESCE(ciphertext, '') as ciphertext").
 		OrderByDesc("id")
 	if beforeID > 0 {
 		query = query.Where("id", "<", beforeID)
@@ -625,6 +625,8 @@ func findIdempotentMessage(ctx context.Context, senderID int64, key string) (rel
 	message, err := db.Table("relay_messages").
 		WhereEq("sender_id", senderID).
 		WhereEq("idempotency_key", key).
+		Select("id", "conversation_id", "sender_id", "idempotency_key", "protocol_version", "created_at").
+		SelectRaw("COALESCE(body, '') as body, COALESCE(ciphertext, '') as ciphertext").
 		First[relay.Message](ctx)
 	return message, mapNotFound(err)
 }
