@@ -2,13 +2,14 @@ use std::io::{self, Read};
 use std::{env, error::Error, fs, path::Path};
 
 use agent_relay_crypto::{
-    EncryptedMlsProvider, LifecycleOutboxEntry, SystemSecretStore, conversation_group_id,
-    create_group_invitation, create_group_invitation_once, create_group_member_removal,
-    create_key_package, decrypt_application_message, decrypt_application_message_once,
-    encrypt_application_message, join_group_from_welcome, join_group_from_welcome_once,
-    load_conversation_group, load_identity, load_or_create_identity, load_storage_key,
-    pending_group_invitations, prepare_group_invitation, process_commit_message_once,
-    provision_storage_key,
+    EncryptedMlsProvider, LifecycleOutboxEntry, SystemSecretStore, complete_peer_inspection,
+    conversation_group_id, create_group_invitation, create_group_invitation_once,
+    create_group_member_removal, create_key_package, decrypt_application_message,
+    decrypt_application_message_once, encrypt_application_message, identity_fingerprint,
+    join_group_from_welcome, join_group_from_welcome_once, load_conversation_group, load_identity,
+    load_or_create_identity, load_storage_key, peer_fingerprint, pending_group_invitations,
+    pin_peer_identity, prepare_group_invitation, prepare_peer_inspection,
+    process_commit_message_once, provision_storage_key,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -47,8 +48,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("invite-list") if arguments.len() == 4 => invite_list_command(&arguments),
         Some("invite-stdin") if arguments.len() == 9 => invite_stdin_command(&arguments),
         Some("remove-member-prepare") if arguments.len() == 8 => remove_member_prepare_command(&arguments),
-        Some("join-welcome-stdin") if arguments.len() == 6 => join_welcome_stdin_command(&arguments),
-        Some("process-commit-stdin") if arguments.len() == 6 => process_commit_stdin_command(&arguments),
+        Some("peer-fingerprint") if arguments.len() == 5 => peer_fingerprint_command(&arguments),
+        Some("peer-pin") if arguments.len() == 7 => peer_pin_command(&arguments),
+        Some("self-fingerprint") if arguments.len() == 5 => self_fingerprint_command(&arguments),
+        Some("peer-inspect-prepare") if arguments.len() == 6 => peer_inspect_prepare_command(&arguments),
+        Some("peer-inspect-complete") if arguments.len() == 6 => peer_inspect_complete_command(&arguments),
+        Some("join-welcome-stdin") if arguments.len() == 7 => join_welcome_stdin_command(&arguments),
+        Some("process-commit-stdin") if arguments.len() == 7 => process_commit_stdin_command(&arguments),
         Some("decrypt-message-stdin") if arguments.len() == 6 => decrypt_message_stdin_command(&arguments),
         Some("message-ack") if arguments.len() == 5 => acknowledge_message_command(&arguments),
         Some("outbox-list") if arguments.len() == 4 => outbox_list_command(&arguments),
@@ -62,6 +68,74 @@ fn run() -> Result<(), Box<dyn Error>> {
                 .into(),
         ),
     }
+}
+
+fn peer_fingerprint_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let expected_name = &arguments[4];
+    let mut key_package = Vec::new();
+    io::stdin().read_to_end(&mut key_package)?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    let fingerprint = peer_fingerprint(&provider, expected_name, &key_package)?;
+    println!("{}", serde_json::json!({"fingerprint": fingerprint}));
+    Ok(())
+}
+
+fn peer_pin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let agent_id = parse_agent_id(&arguments[4])?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    pin_peer_identity(&provider, agent_id, &arguments[5], &arguments[6])?;
+    println!("{{\"pinned\":true}}");
+    Ok(())
+}
+
+fn self_fingerprint_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
+    let identity = load_identity(
+        &provider,
+        &secret_store,
+        installation_id,
+        agent_identity.as_bytes(),
+    )?;
+    println!(
+        "{}",
+        serde_json::json!({"fingerprint": identity_fingerprint(&identity)})
+    );
+    Ok(())
+}
+
+fn peer_inspect_prepare_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let target_agent_id = parse_agent_id(&arguments[5])?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    println!(
+        "{}",
+        serde_json::to_string(&prepare_peer_inspection(
+            &provider,
+            conversation_id,
+            target_agent_id
+        )?)?
+    );
+    Ok(())
+}
+
+fn peer_inspect_complete_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let target_agent_id = parse_agent_id(&arguments[5])?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    complete_peer_inspection(&provider, conversation_id, target_agent_id)?;
+    println!("{{\"completed\":true}}");
+    Ok(())
 }
 
 fn remove_member_prepare_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
@@ -319,13 +393,20 @@ fn parse_agent_id(value: &str) -> Result<u64, Box<dyn Error>> {
 
 fn process_commit_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let installation_id = &arguments[2];
-    let database_path = Path::new(&arguments[3]);
-    let conversation_id = parse_conversation_id(&arguments[4])?;
-    let message_id = parse_message_id(&arguments[5])?;
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let conversation_id = parse_conversation_id(&arguments[5])?;
+    let message_id = parse_message_id(&arguments[6])?;
     let mut commit = Vec::new();
     io::stdin().read_to_end(&mut commit)?;
     let (provider, _) = open_existing_provider(installation_id, database_path)?;
-    process_commit_message_once(&provider, message_id, conversation_id, &commit)?;
+    process_commit_message_once(
+        &provider,
+        message_id,
+        conversation_id,
+        agent_identity,
+        &commit,
+    )?;
     println!(
         "{}",
         serde_json::to_string(&HexOutput {
@@ -349,13 +430,20 @@ fn join_welcome_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
 
 fn join_welcome_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let installation_id = &arguments[2];
-    let database_path = Path::new(&arguments[3]);
-    let conversation_id = parse_conversation_id(&arguments[4])?;
-    let message_id = parse_message_id(&arguments[5])?;
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let conversation_id = parse_conversation_id(&arguments[5])?;
+    let message_id = parse_message_id(&arguments[6])?;
     let mut welcome = Vec::new();
     io::stdin().read_to_end(&mut welcome)?;
     let (provider, _) = open_existing_provider(installation_id, database_path)?;
-    join_group_from_welcome_once(&provider, message_id, conversation_id, &welcome)?;
+    join_group_from_welcome_once(
+        &provider,
+        message_id,
+        conversation_id,
+        agent_identity,
+        &welcome,
+    )?;
     println!("{{\"joined\":true}}");
     Ok(())
 }

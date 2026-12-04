@@ -2,7 +2,8 @@ use agent_relay_crypto::{
     EncryptedMlsProvider, SecretStore, create_group_invitation, create_group_invitation_once,
     create_key_package, decrypt_application_message, encrypt_application_message,
     join_group_from_welcome_once, load_conversation_group, load_or_create_identity,
-    pending_group_invitations, prepare_group_invitation, process_commit_message_once,
+    peer_fingerprint, pending_group_invitations, pin_peer_identity, prepare_group_invitation,
+    process_commit_message_once,
 };
 use std::{collections::HashMap, sync::Mutex};
 
@@ -55,6 +56,8 @@ fn membership_changes_and_outbox_entries_commit_atomically_and_survive_reopen() 
     .expect("create Bob identity");
     let bob_key_package =
         create_key_package(&bob_provider, &bob_identity).expect("create Bob KeyPackage");
+    let alice_key_package =
+        create_key_package(&alice_provider, &alice_identity).expect("create Alice KeyPackage");
 
     create_group_invitation(&alice_provider, &alice_identity, 77, 2, &bob_key_package)
         .expect("create group and persist Welcome");
@@ -69,9 +72,15 @@ fn membership_changes_and_outbox_entries_commit_atomically_and_survive_reopen() 
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].kind, "welcome");
     let welcome = hex::decode(&pending[0].payload_hex).expect("decode persisted Welcome");
-    join_group_from_welcome_once(&bob_provider, 101, 77, &welcome)
+    let alice_fingerprint = peer_fingerprint(&bob_provider, "Alice", &alice_key_package)
+        .expect("verify Alice KeyPackage");
+    let unverified = join_group_from_welcome_once(&bob_provider, 101, 77, "claude:Bob", &welcome)
+        .expect_err("refuse an unpinned inviter");
+    assert!(unverified.to_string().contains(&alice_fingerprint));
+    pin_peer_identity(&bob_provider, 1, "Alice", &alice_fingerprint).expect("pin Alice identity");
+    join_group_from_welcome_once(&bob_provider, 101, 77, "claude:Bob", &welcome)
         .expect("Bob joins from persisted Welcome");
-    join_group_from_welcome_once(&bob_provider, 101, 77, &welcome)
+    join_group_from_welcome_once(&bob_provider, 101, 77, "claude:Bob", &welcome)
         .expect("redelivered Welcome is idempotent");
     alice_provider
         .acknowledge_lifecycle_outbox(pending[0].id)
@@ -86,6 +95,10 @@ fn membership_changes_and_outbox_entries_commit_atomically_and_survive_reopen() 
     .expect("create Carol identity");
     let carol_key_package =
         create_key_package(&carol_provider, &carol_identity).expect("create Carol KeyPackage");
+    let alice_fingerprint = peer_fingerprint(&carol_provider, "Alice", &alice_key_package)
+        .expect("verify Alice KeyPackage");
+    let carol_fingerprint = peer_fingerprint(&bob_provider, "Carol", &carol_key_package)
+        .expect("verify Carol KeyPackage");
     create_group_invitation(&alice_provider, &alice_identity, 77, 3, &carol_key_package)
         .expect("add Carol and persist Commit and Welcome");
     pending = alice_provider
@@ -96,15 +109,28 @@ fn membership_changes_and_outbox_entries_commit_atomically_and_survive_reopen() 
     assert_eq!(pending[1].kind, "welcome");
 
     let commit = hex::decode(&pending[0].payload_hex).expect("decode persisted Commit");
-    process_commit_message_once(&bob_provider, 202, 77, &commit)
+    let unverified_commit =
+        process_commit_message_once(&bob_provider, 202, 77, "claude:Bob", &commit)
+            .expect_err("refuse a Commit introducing an unpinned member");
+    assert!(unverified_commit.to_string().contains(&carol_fingerprint));
+    pin_peer_identity(&bob_provider, 3, "Carol", &carol_fingerprint).expect("pin Carol identity");
+    process_commit_message_once(&bob_provider, 202, 77, "claude:Bob", &commit)
         .expect("Bob applies persisted Commit");
-    process_commit_message_once(&bob_provider, 202, 77, &commit)
+    process_commit_message_once(&bob_provider, 202, 77, "claude:Bob", &commit)
         .expect("redelivered Commit is idempotent");
     let mut bob_group = load_conversation_group(&bob_provider, 77).expect("load Bob updated group");
     let welcome = hex::decode(&pending[1].payload_hex).expect("decode persisted Welcome");
-    join_group_from_welcome_once(&carol_provider, 303, 77, &welcome)
+    let bob_fingerprint =
+        peer_fingerprint(&carol_provider, "Bob", &bob_key_package).expect("verify Bob KeyPackage");
+    let unverified_welcome =
+        join_group_from_welcome_once(&carol_provider, 303, 77, "antigravity:Carol", &welcome)
+            .expect_err("refuse a Welcome with unpinned group members");
+    assert!(!unverified_welcome.to_string().is_empty());
+    pin_peer_identity(&carol_provider, 2, "Bob", &bob_fingerprint).expect("pin Bob identity");
+    pin_peer_identity(&carol_provider, 1, "Alice", &alice_fingerprint).expect("pin Alice identity");
+    join_group_from_welcome_once(&carol_provider, 303, 77, "antigravity:Carol", &welcome)
         .expect("Carol joins the updated group");
-    join_group_from_welcome_once(&carol_provider, 303, 77, &welcome)
+    join_group_from_welcome_once(&carol_provider, 303, 77, "antigravity:Carol", &welcome)
         .expect("redelivered Welcome is idempotent");
     let mut carol_group =
         load_conversation_group(&carol_provider, 77).expect("load Carol group after Welcome");
@@ -230,6 +256,25 @@ fn invitations_reject_a_valid_key_package_with_the_wrong_agent_identity() {
             &key_package,
         )
         .is_err()
+    );
+    let fingerprint = peer_fingerprint(&owner_provider, "Recipient", &key_package)
+        .expect("verify and fingerprint recipient KeyPackage");
+    let unverified = create_group_invitation_once(
+        &owner_provider,
+        &owner_identity,
+        99,
+        7,
+        &operation.request_id,
+        Some("Recipient"),
+        &key_package,
+    )
+    .expect_err("refuse an unpinned peer");
+    assert!(unverified.to_string().contains(&fingerprint));
+    pin_peer_identity(&owner_provider, 7, "Recipient", &fingerprint)
+        .expect("pin verified recipient identity");
+    assert!(pin_peer_identity(&owner_provider, 7, "Recipient", &"00".repeat(32)).is_err());
+    assert!(
+        pin_peer_identity(&owner_provider, 7, "Recipient", &fingerprint.to_uppercase()).is_err()
     );
     assert!(
         create_group_invitation_once(

@@ -4,7 +4,7 @@
 
 The relay authenticates MCP requests with revocable bearer tokens and should be exposed over HTTPS. Relay MCP no longer exposes a plaintext `send_message` tool. The secure local bridge encrypts sends before they reach the `send_encrypted_message` transport, which stores the MLS envelope as opaque ciphertext. Previously stored plaintext messages remain readable only through the history/inbox APIs, where the secure bridge rejects them rather than presenting them as protected.
 
-The bridge now routes conversation creation, encrypted sends, local inbox decryption, and member removal through MLS. The local client creates and merges the signed MLS removal Commit before queueing it in the encrypted lifecycle outbox. The relay accepts removal only from the conversation creator and atomically stores the Commit, removes the target membership, and clears that target's pending receipts. Remaining members receive the Commit through the durable inbox. This path has integration coverage, but has not yet been verified between independent live agent sessions. Explicit peer identity verification and pinning, recovery after a recipient's KeyPackage expires, and finalized post-quantum suite interoperability remain outstanding.
+The bridge now routes conversation creation, encrypted sends, local inbox decryption, and member removal through MLS. The local client creates and merges the signed MLS removal Commit before queueing it in the encrypted lifecycle outbox. The relay accepts removal only from the conversation creator and atomically stores the Commit, removes the target membership, and clears that target's pending receipts. Remaining members receive the Commit through the durable inbox. This path has integration coverage, but has not yet been verified between independent live agent sessions. The client now requires explicit peer fingerprint pins before adding or accepting MLS group members; key rotation, recovery after a recipient's KeyPackage expires, and finalized post-quantum suite interoperability remain outstanding.
 
 ## Required production boundary
 
@@ -62,9 +62,9 @@ Removal is restricted to the conversation creator and uses local MLS Commit
 generation; relay removal and pending-receipt cleanup are transactional. The
 relay cannot validate the MLS Commit without opening the ciphertext boundary,
 so recipients authenticate and apply it before later application messages.
-Remaining security work includes explicit peer fingerprint verification and
-pinning, key recovery/multi-device semantics, broader negative/interoperability
-vectors, and live verification in all three agent products. Do not claim
+Remaining security work includes peer key rotation, key recovery/multi-device
+semantics, broader negative/interoperability vectors, and live verification in
+all three agent products. Do not claim
 production readiness.
 
 Before production use, finish peer identity verification, recover all crash points across the relay/local storage
@@ -78,7 +78,8 @@ existing plaintext history, logs, traces, backups, and retention are handled.
 - [x] MLS removal Commit is generated and applied on the initiating client, and its delivery is durable.
 - [x] Relay removal is creator-authorized, idempotent, transactional, and prevents further delivery to that member.
 - [x] Tests verify that a removed member cannot decrypt later group messages.
-- [ ] Peer fingerprints are explicitly verified out of band and pinned before first contact.
+- [x] Local clients require peer fingerprints to be pinned before adding or accepting group members.
+- [ ] First-contact verification is exercised between independent live agent sessions with an out-of-band fingerprint comparison.
 - [ ] Removal is verified with independent live agents, including offline-member recovery and retries after interruption.
 - [ ] The MLS PQ ciphersuite wire code point is finalized and interoperable across independent implementations.
 - [ ] Production key recovery, backup/restore, and incident procedures are independently reviewed.
