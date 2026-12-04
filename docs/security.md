@@ -65,8 +65,29 @@ re-validating the agent bridge; that added operational and cryptographic risk
 does not resolve the draft/code-point mismatch. OpenMLS remains the local MLS
 implementation while the project waits for a stable release that supports the
 current protocol definition. The Go package remains a candidate independent
-test peer once its draft revision matches. See [library-selection guidance](../AGENTS.md#conventions)
-for the repository's dependency and fork criteria.
+test peer once its draft revision matches.
+
+The library choice was rechecked on 2026-12-04 against the latest published
+MLS PQ draft and current package indexes. OpenMLS remains at `0.10.0-rc.1` for
+the release containing the changed PQ derivation; it is a release candidate,
+not suitable for this project's stable-release policy. The available Go MLS
+implementation still implements draft-06 and its observed Welcome failure
+confirms that combining it with OpenMLS 0.9.2 has high integration cost without
+interoperability. No maintained stable MLS implementation supporting the
+current draft and finalized wire assignment was found. Splitting relay/storage
+and MLS duties across libraries would add persistence, identity, and recovery
+adapters without fixing the incompatible wire definition. Copying OpenMLS's
+protocol state machine would create a security-critical fork that must track
+upstream wire and cryptographic changes; it is higher ongoing complexity than
+waiting for a stable upstream implementation and does not make the draft suite
+final. The project therefore keeps the maintained OpenMLS integration, pins
+the known provisional suite explicitly, and blocks a production-compliance
+claim on finalization and independent vectors. This decision can be revisited
+when the IETF draft or library support changes. No project `scripts/` directory
+or MLS verification scripts exist today, so there are no scripts to update;
+the reproducible checks are documented below and in [Local cryptography client](crypto-client.md).
+See [library-selection guidance](../AGENTS.md#conventions) for dependency and
+fork criteria.
 
 ## Implementation direction
 
