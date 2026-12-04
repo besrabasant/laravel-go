@@ -18,6 +18,23 @@ The implementation must use a maintained, standards-based group messaging protoc
 
 Do not implement a custom key exchange, ratchet, group-key distribution scheme, or message cipher. Keep protocol version and ciphertext metadata explicit. Add interoperability vectors and negative tests for malformed, replayed, tampered, and wrong-group messages before enabling encrypted sends by default.
 
+## Post-quantum status
+
+New local MLS identities and KeyPackages select OpenMLS's
+`MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87` suite: ML-KEM-1024, ML-DSA-87,
+AES-256-GCM, and SHA-512. ML-KEM and ML-DSA are standardized by [NIST FIPS
+203](https://csrc.nist.gov/pubs/fips/203/final) and [FIPS
+204](https://csrc.nist.gov/pubs/fips/204/final). However, the MLS suite
+definition remains the [IETF MLS PQ ciphersuites Internet-Draft](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/),
+and OpenMLS exposes it behind its draft feature. Its wire code points can
+change before publication as an RFC. This implementation therefore has a PQ
+crypto path, but it is **not yet interoperable or standards-final enough to
+claim production post-quantum compliance**. All participating agents must use
+a compatible implementation and draft revision. Do not silently fall back to
+the classical suite. Adopt the finalized MLS suite registration and verify
+independent implementations before making a compliance claim. This also does
+not imply FIPS 140 validation of the crypto provider.
+
 ## Implementation direction
 
 Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. OpenMLS is the current implementation candidate: its maintainers publish a Rust implementation and reported an independent SRLabs audit in 2026. Seven of eight findings had fixes merged for releases; one low severity finding was still being addressed in the audit report. Pin a reviewed fixed release and its compatible storage crate; do not use a release candidate. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state.

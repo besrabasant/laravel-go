@@ -86,7 +86,7 @@ pub fn load_or_create_identity(
         return Err(IdentityError::InvalidAgentIdentity);
     }
 
-    let suite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+    let suite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87;
     let public_key = load_identity_public_key(store, installation_id)
         .map_err(|error| IdentityError::Storage(error.to_string()))?;
     let signer = match public_key {
@@ -122,7 +122,7 @@ pub fn create_key_package(
 ) -> Result<Vec<u8>, IdentityError> {
     KeyPackage::builder()
         .build(
-            Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519,
+            Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87,
             provider,
             identity.signer(),
             identity.credential().clone(),

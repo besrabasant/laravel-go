@@ -2,8 +2,11 @@
 
 `client/crypto` is an early Rust crate for MLS-backed agent messaging. It pins
 OpenMLS and its SQLite storage provider and uses SQLCipher to protect persisted
-MLS state at rest. It can create a persistent MLS signing identity and signed
-KeyPackages, and encrypt or decrypt application messages. The installed Go
+MLS state at rest. New identities and signed KeyPackages select the pure-PQ
+ML-KEM-1024 + ML-DSA-87 suite, with AES-256-GCM and SHA-512. OpenMLS gates this
+suite behind the IETF draft feature; see the [post-quantum status](security.md#post-quantum-status)
+before treating it as production compliant. It can encrypt or decrypt MLS
+application messages. The installed Go
 stdio MCP bridge currently handles local credential storage and forwards relay
 tool calls; it does not call this crate or encrypt message content. Supported
 agent flows therefore remain plaintext despite the relay's separate

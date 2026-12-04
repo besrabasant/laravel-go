@@ -63,7 +63,7 @@ pub(crate) fn store_identity_public_key(
 }
 
 fn identity_store_id(installation_id: &str) -> String {
-    format!("identity-{installation_id}")
+    format!("identity-mls-pq-draft-v1-{installation_id}")
 }
 
 pub fn provision_storage_key(

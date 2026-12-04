@@ -10,7 +10,7 @@ fn credential(
 ) -> (CredentialWithKey, SignatureKeyPair) {
     let credential = BasicCredential::new(identity.to_vec());
     let signer =
-        SignatureKeyPair::new(Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519.into())
+        SignatureKeyPair::new(Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87.into())
             .expect("create signing key");
     signer.store(provider.storage()).expect("store signing key");
     (
@@ -24,7 +24,7 @@ fn credential(
 
 #[test]
 fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
-    let suite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+    let suite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87;
     let alice_directory = tempfile::tempdir().expect("create Alice storage directory");
     let bob_directory = tempfile::tempdir().expect("create Bob storage directory");
     let mallory_directory = tempfile::tempdir().expect("create outsider storage directory");
