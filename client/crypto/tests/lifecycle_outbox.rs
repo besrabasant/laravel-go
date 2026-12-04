@@ -3,8 +3,9 @@ use agent_relay_crypto::{
     create_group_invitation, create_group_invitation_once, create_key_package,
     decrypt_application_message, encrypt_application_message, identity_fingerprint,
     join_group_from_welcome_once, load_conversation_group, load_or_create_identity,
-    peer_fingerprint, pending_group_invitations, pin_peer_identity, prepare_group_invitation,
-    process_commit_message_once, rotate_agent_identity, rotate_peer_identity_pin,
+    peer_fingerprint, pending_group_invitations, pin_peer_identity, pinned_peer_identity,
+    prepare_group_invitation, process_commit_message_once, rotate_agent_identity,
+    rotate_peer_identity_pin,
 };
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_traits::OpenMlsProvider;
@@ -405,6 +406,10 @@ fn invitations_reject_a_valid_key_package_with_the_wrong_agent_identity() {
     assert!(unverified.to_string().contains(&fingerprint));
     pin_peer_identity(&owner_provider, 7, "Recipient", &fingerprint)
         .expect("pin verified recipient identity");
+    let initial_pin = pinned_peer_identity(&owner_provider, 7).expect("read current peer pin");
+    assert_eq!(initial_pin.agent_name, "Recipient");
+    assert_eq!(initial_pin.current_fingerprint, fingerprint);
+    assert!(initial_pin.historical_fingerprints.is_empty());
     assert!(pin_peer_identity(&owner_provider, 7, "Recipient", &"00".repeat(32)).is_err());
     assert!(
         pin_peer_identity(&owner_provider, 7, "Recipient", &fingerprint.to_uppercase()).is_err()
@@ -430,6 +435,12 @@ fn invitations_reject_a_valid_key_package_with_the_wrong_agent_identity() {
         &rotated_fingerprint,
     )
     .expect("rotate the pin after out-of-band verification");
+    let rotated_pin = pinned_peer_identity(&owner_provider, 7).expect("read rotated peer pin");
+    assert_eq!(rotated_pin.current_fingerprint, rotated_fingerprint);
+    assert_eq!(
+        rotated_pin.historical_fingerprints,
+        vec![fingerprint.clone()]
+    );
     rotate_peer_identity_pin(
         &owner_provider,
         7,

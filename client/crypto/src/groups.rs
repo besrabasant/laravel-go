@@ -40,6 +40,8 @@ pub enum GroupError {
     },
     #[error("peer {agent_id} already has a different pinned fingerprint")]
     PeerPinConflict { agent_id: u64 },
+    #[error("peer {agent_id} has no stored identity pin")]
+    PeerPinMissing { agent_id: u64 },
 }
 
 #[derive(Clone, Copy)]
@@ -76,6 +78,14 @@ pub struct PendingInvitation {
 #[derive(Debug, serde::Serialize)]
 pub struct PeerInspectionOperation {
     pub request_id: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct PinnedPeerIdentity {
+    pub agent_id: u64,
+    pub agent_name: String,
+    pub current_fingerprint: String,
+    pub historical_fingerprints: Vec<String>,
 }
 
 pub fn prepare_peer_inspection(
@@ -499,6 +509,43 @@ pub fn rotate_peer_identity_pin(
     transaction
         .commit()
         .map_err(|error| GroupError::Outbox(error.to_string()))
+}
+
+/// Read the locally pinned signing identity and retained rollover history for a peer.
+pub fn pinned_peer_identity(
+    provider: &EncryptedMlsProvider,
+    agent_id: u64,
+) -> Result<PinnedPeerIdentity, GroupError> {
+    if agent_id == 0 || agent_id > i64::MAX as u64 {
+        return Err(GroupError::PeerPinConflict { agent_id });
+    }
+    let (agent_name, current_fingerprint): (String, String) = provider
+        .connection
+        .query_row(
+            "SELECT agent_name, fingerprint FROM agent_relay_peer_pins WHERE agent_id = ?1",
+            [agent_id as i64],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?
+        .ok_or(GroupError::PeerPinMissing { agent_id })?;
+    let mut statement = provider
+        .connection
+        .prepare(
+            "SELECT fingerprint FROM agent_relay_peer_pin_history WHERE agent_id = ?1 ORDER BY fingerprint",
+        )
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    let historical_fingerprints = statement
+        .query_map([agent_id as i64], |row| row.get(0))
+        .map_err(|error| GroupError::Outbox(error.to_string()))?
+        .collect::<Result<Vec<String>, _>>()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    Ok(PinnedPeerIdentity {
+        agent_id,
+        agent_name,
+        current_fingerprint,
+        historical_fingerprints,
+    })
 }
 
 /// Create a post-quantum MLS group, add one member from their signed KeyPackage,

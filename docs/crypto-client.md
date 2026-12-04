@@ -76,8 +76,11 @@ updates and the OS credential-store identity pointer update. The bridge
 publishes a replacement KeyPackage, delivers the queued Commits, then retires
 the previous signing key. A Rust two-agent MLS test covers group update,
 outbox persistence, peer pin rollover, and rotation resume; a Go bridge test
-covers publication before key retirement. Live rotation across the running
-Codex, Claude, and Antigravity installations is not yet verified. A live three-agent run on
+covers publication before key retirement. On 2026-12-04, Codex's live rotation
+updated three indexed groups and its returned fingerprint matched a subsequent
+local fingerprint query; the relay accepted two targeted Commits for
+Antigravity. Antigravity has not yet rotated the Codex pin or applied those
+pending Commits, and post-rotation message delivery remains unverified. A live three-agent run on
 2026-12-04 verified a remaining member applying a removal Commit and decrypting
 a later message. Commit, Welcome, and removal records are persisted atomically
 with local group changes and retried with stable relay idempotency keys.

@@ -159,6 +159,10 @@ type pinPeerIdentityInput struct {
 	Fingerprint string `json:"fingerprint" jsonschema:"SHA-256 fingerprint that was verified out of band"`
 }
 
+type getPinnedPeerIdentityInput struct {
+	AgentID int64 `json:"agent_id" jsonschema:"Peer agent ID whose locally trusted signing key is requested"`
+}
+
 type rotatePeerIdentityInput struct {
 	AgentID        int64  `json:"agent_id" jsonschema:"Peer agent ID whose signing key changed"`
 	OldFingerprint string `json:"old_fingerprint" jsonschema:"Currently pinned SHA-256 fingerprint"`
@@ -274,6 +278,16 @@ func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto 
 				return nil, nil, err
 			}
 			return nil, map[string]bool{"pinned": true}, nil
+		})
+		mcp.AddTool[getPinnedPeerIdentityInput, any](server, &mcp.Tool{
+			Name: "get_pinned_peer_identity", Description: "Read this installation's current pinned signing-key fingerprint and retained rollover fingerprints for a peer; compare new fingerprints out of band before rotating the pin",
+			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, input getPinnedPeerIdentityInput) (*mcp.CallToolResult, any, error) {
+			pin, err := getPinnedPeerIdentity(ctx, remote, crypto, input.AgentID)
+			if err != nil {
+				return nil, nil, err
+			}
+			return nil, pin, nil
 		})
 		mcp.AddTool[rotatePeerIdentityInput, any](server, &mcp.Tool{
 			Name: "rotate_peer_identity_pin", Description: "After verifying the peer's new fingerprint over a trusted independent channel, move its current pin to trusted history and pin the new key; the old key remains trusted for existing MLS groups until their member updates are applied",

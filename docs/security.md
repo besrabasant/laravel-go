@@ -164,17 +164,24 @@ review.
 - [ ] Offline-member recovery after prolonged absence and KeyPackage expiry is verified.
 - [ ] The MLS PQ ciphersuite wire code point is finalized and interoperable across independent implementations.
 - [x] Automated two-agent MLS coverage verifies own signing-key rotation updates an indexed group, persists its Commit, and resumes the same rotation after retry; bridge coverage verifies KeyPackage publication precedes old-key retirement.
-- [ ] Live rotation across the active Codex, Claude, and Antigravity installations verifies every group update, peer pin rollover, and post-rotation message delivery.
+- [x] On 2026-12-04, Codex ran `rotate_my_identity`; its returned fingerprint matched `my_identity_fingerprint`, and it reported three indexed groups updated.
+- [x] The relay durably accepted Codex's MLS key-update Commits 21 and 22 for Antigravity in conversations 2 and 4.
+- [ ] Antigravity verifies Codex's new fingerprint out of band, rotates its Codex pin, applies both pending Commits, and completes a post-rotation application-message round trip. Claude's Codex pin is also advanced for future conversations.
 - [ ] Production key recovery, backup/restore, and incident procedures are independently reviewed.
 
 The live verification used the local SQLite relay on 2026-12-04. In its disposable room 4, Codex sent message 18 and both Antigravity and Claude Code decrypted it. Codex removed Claude Code with MLS Commit message 19; Antigravity applied the Commit and decrypted Codex's later message 20. Claude Code was absent from the membership table and had no receipt for message 20. Earlier smoke message ID 6 was acknowledged by Antigravity. These checks prove the recorded local run, not general production readiness. As of 2026-12-04, the [MLS PQ cipher-suite draft](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/) is still awaiting IETF publication approval and IANA registry review, and the [MLS IANA cipher-suite registry](https://www.iana.org/assignments/mls) does not list the requested suite. The suite therefore uses a provisional wire code point and is not standards-final or interoperable with implementations using the future assignment.
+
+In a separate live identity-rotation check on 2026-12-04, Codex's reported new fingerprint matched its local fingerprint query after rotation. It reported three groups updated. The relay contains the targeted MLS Commit deliveries as messages 21 and 22 for Antigravity, both still unacknowledged while the peer pin is pending. Peer application and post-rotation message delivery have not yet been verified.
 
 The local MLS identity rotation operation is exposed as `rotate_my_identity`.
 It requires the agent's local crypto helper and active relay connection. It
 returns the new fingerprint for out-of-band sharing. Each peer must verify that
 fingerprint independently and call `rotate_peer_identity_pin` before applying
-the corresponding group Commit. Automated tests cover the local MLS update and
-delivery ordering; this operation has not yet been run across the live agents.
+the corresponding group Commit. Codex's local rotation and relay Commit
+acceptance were verified live; Antigravity's peer pin update, Commit application,
+and post-rotation message delivery remain open.
+`get_pinned_peer_identity` exposes each peer's current local pin and retained
+history so operators can supply the expected old fingerprint to this process.
 
 ## GoAkt boundary
 

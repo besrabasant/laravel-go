@@ -9,8 +9,9 @@ use agent_relay_crypto::{
     encrypt_application_message, identity_fingerprint, join_group_from_welcome,
     join_group_from_welcome_once, load_conversation_group, load_identity, load_or_create_identity,
     load_storage_key, peer_fingerprint, pending_group_invitations, pin_peer_identity,
-    prepare_group_invitation, prepare_peer_inspection, process_commit_message_once,
-    provision_storage_key, rotate_agent_identity, rotate_peer_identity_pin,
+    pinned_peer_identity, prepare_group_invitation, prepare_peer_inspection,
+    process_commit_message_once, provision_storage_key, rotate_agent_identity,
+    rotate_peer_identity_pin,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -52,6 +53,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("remove-member-prepare") if arguments.len() == 8 => remove_member_prepare_command(&arguments),
         Some("peer-fingerprint") if arguments.len() == 5 => peer_fingerprint_command(&arguments),
         Some("peer-pin") if arguments.len() == 7 => peer_pin_command(&arguments),
+        Some("peer-pin-get") if arguments.len() == 5 => peer_pin_get_command(&arguments),
         Some("peer-pin-rotate") if arguments.len() == 8 => peer_pin_rotate_command(&arguments),
         Some("self-fingerprint") if arguments.len() == 5 => self_fingerprint_command(&arguments),
         Some("identity-rotate") if arguments.len() == 5 => identity_rotate_command(&arguments),
@@ -69,7 +71,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("encrypt-stdin") if arguments.len() == 6 => encrypt_stdin_command(&arguments),
         Some("decrypt-stdin") if arguments.len() == 5 => decrypt_stdin_command(&arguments),
         _ => Err(
-            "invalid command arguments; use key-package, key-package-existing, identity-rotate, identity-rotation-complete, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
+            "invalid command arguments; use key-package, key-package-existing, peer-pin-get, identity-rotate, identity-rotation-complete, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
                 .into(),
         ),
     }
@@ -119,6 +121,16 @@ fn peer_pin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let (provider, _) = open_existing_provider(installation_id, database_path)?;
     pin_peer_identity(&provider, agent_id, &arguments[5], &arguments[6])?;
     println!("{{\"pinned\":true}}");
+    Ok(())
+}
+
+fn peer_pin_get_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let agent_id = parse_agent_id(&arguments[4])?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    let pin = pinned_peer_identity(&provider, agent_id)?;
+    println!("{}", serde_json::to_string(&pin)?);
     Ok(())
 }
 

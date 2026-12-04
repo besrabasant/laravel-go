@@ -53,6 +53,7 @@ type MLSClient interface {
 	Invite(context.Context, int64, int64, string, string, []byte) error
 	RemoveMember(context.Context, int64, int64, string) error
 	PeerFingerprint(context.Context, string, []byte) (string, error)
+	PinnedPeerIdentity(context.Context, int64) (PinnedPeerIdentity, error)
 	PinPeer(context.Context, int64, string, string) error
 	RotatePeerPin(context.Context, int64, string, string, string) error
 	RotateIdentity(context.Context) (IdentityRotation, error)
@@ -81,6 +82,13 @@ type IdentityRotation struct {
 	Fingerprint   string `json:"fingerprint"`
 	UpdatedGroups int    `json:"updated_groups"`
 	Resumed       bool   `json:"resumed"`
+}
+
+type PinnedPeerIdentity struct {
+	AgentID                int64    `json:"agent_id"`
+	AgentName              string   `json:"agent_name"`
+	CurrentFingerprint     string   `json:"current_fingerprint"`
+	HistoricalFingerprints []string `json:"historical_fingerprints"`
 }
 
 type PendingInvitation struct {
@@ -187,6 +195,34 @@ func (helper CryptoHelper) PeerFingerprint(ctx context.Context, expectedAgentNam
 func (helper CryptoHelper) PinPeer(ctx context.Context, agentID int64, agentName, fingerprint string) error {
 	_, err := helper.runRaw(ctx, []string{"peer-pin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(agentID, 10), agentName, fingerprint}, nil)
 	return err
+}
+
+func (helper CryptoHelper) PinnedPeerIdentity(ctx context.Context, agentID int64) (PinnedPeerIdentity, error) {
+	output, err := helper.runRaw(ctx, []string{"peer-pin-get", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(agentID, 10)}, nil)
+	if err != nil {
+		return PinnedPeerIdentity{}, err
+	}
+	var pin PinnedPeerIdentity
+	if err := json.Unmarshal(output, &pin); err != nil || pin.AgentID != agentID || strings.TrimSpace(pin.AgentName) == "" {
+		return PinnedPeerIdentity{}, errors.New("local MLS helper returned an invalid peer pin")
+	}
+	if err := validateFingerprint(pin.CurrentFingerprint); err != nil {
+		return PinnedPeerIdentity{}, errors.New("local MLS helper returned an invalid current peer fingerprint")
+	}
+	for _, fingerprint := range pin.HistoricalFingerprints {
+		if err := validateFingerprint(fingerprint); err != nil {
+			return PinnedPeerIdentity{}, errors.New("local MLS helper returned an invalid historical peer fingerprint")
+		}
+	}
+	return pin, nil
+}
+
+func validateFingerprint(fingerprint string) error {
+	decoded, err := hex.DecodeString(fingerprint)
+	if err != nil || len(decoded) != sha256.Size || hex.EncodeToString(decoded) != fingerprint {
+		return errors.New("invalid SHA-256 fingerprint")
+	}
+	return nil
 }
 
 func (helper CryptoHelper) RotatePeerPin(ctx context.Context, agentID int64, agentName, oldFingerprint, newFingerprint string) error {
@@ -777,6 +813,28 @@ func relayAgentNames(ctx context.Context, remote *mcp.ClientSession) (map[int64]
 		resultNames[agent.ID] = agent.Name
 	}
 	return resultNames, nil
+}
+
+func getPinnedPeerIdentity(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, agentID int64) (PinnedPeerIdentity, error) {
+	if agentID <= 0 {
+		return PinnedPeerIdentity{}, errors.New("agent_id must be positive")
+	}
+	names, err := relayAgentNames(ctx, remote)
+	if err != nil {
+		return PinnedPeerIdentity{}, fmt.Errorf("read authenticated peer directory: %w", err)
+	}
+	expectedName, exists := names[agentID]
+	if !exists {
+		return PinnedPeerIdentity{}, errors.New("peer is missing from the authenticated relay directory")
+	}
+	pin, err := crypto.PinnedPeerIdentity(ctx, agentID)
+	if err != nil {
+		return PinnedPeerIdentity{}, fmt.Errorf("read local peer pin: %w", err)
+	}
+	if pin.AgentName != expectedName {
+		return PinnedPeerIdentity{}, errors.New("local peer pin does not match the authenticated relay identity")
+	}
+	return pin, nil
 }
 
 func sendLifecycleMessage(ctx context.Context, remote *mcp.ClientSession, conversationID, agentID int64, ciphertext []byte) error {

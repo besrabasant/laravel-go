@@ -22,11 +22,12 @@ mod secrets;
 
 pub use groups::{
     GroupError, InvitationOperation, PeerInspectionOperation, PendingInvitation,
-    add_member_to_group, complete_peer_inspection, conversation_group_id, create_group_invitation,
-    create_group_invitation_once, create_group_member_removal, create_group_with_member,
-    join_group_from_welcome, join_group_from_welcome_once, load_conversation_group,
-    peer_fingerprint, pending_group_invitations, pin_peer_identity, prepare_group_invitation,
-    prepare_peer_inspection, rotate_peer_identity_pin,
+    PinnedPeerIdentity, add_member_to_group, complete_peer_inspection, conversation_group_id,
+    create_group_invitation, create_group_invitation_once, create_group_member_removal,
+    create_group_with_member, join_group_from_welcome, join_group_from_welcome_once,
+    load_conversation_group, peer_fingerprint, pending_group_invitations, pin_peer_identity,
+    pinned_peer_identity, prepare_group_invitation, prepare_peer_inspection,
+    rotate_peer_identity_pin,
 };
 pub use outbox::LifecycleOutboxEntry;
 pub use secrets::{

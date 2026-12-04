@@ -33,6 +33,15 @@ type identityRotationMLSClient struct {
 	outbox []LifecycleDelivery
 }
 
+type pinnedPeerMLSClient struct {
+	fakeMLSClient
+	pin PinnedPeerIdentity
+}
+
+func (client pinnedPeerMLSClient) PinnedPeerIdentity(context.Context, int64) (PinnedPeerIdentity, error) {
+	return client.pin, nil
+}
+
 func (client identityRotationMLSClient) CreateKeyPackage(context.Context) ([]byte, error) {
 	*client.events = append(*client.events, "create-key-package")
 	return []byte("replacement-key-package"), nil
@@ -108,6 +117,37 @@ func TestRotateMyIdentityPublishesAndDeliversBeforeRetiringOldKey(t *testing.T) 
 	want := []string{"pending", "rotate", "create-key-package", "publish-key-package", "pending", "send-commit", "ack", "complete"}
 	if !reflect.DeepEqual(events, want) {
 		t.Fatalf("rotation event order = %v, want %v", events, want)
+	}
+}
+
+func TestGetPinnedPeerIdentityConfirmsRelayNameAndReturnsPinHistory(t *testing.T) {
+	type emptyInput struct{}
+	type agentsOutput struct {
+		Agents []relay.Agent `json:"agents"`
+	}
+	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	mcp.AddTool[emptyInput, agentsOutput](backend, &mcp.Tool{Name: "list_agents"}, func(context.Context, *mcp.CallToolRequest, emptyInput) (*mcp.CallToolResult, agentsOutput, error) {
+		return nil, agentsOutput{Agents: []relay.Agent{{ID: 1, Name: "Codex"}}}, nil
+	})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return backend }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	httpServer := httptest.NewServer(handler)
+	defer httpServer.Close()
+	remote, err := ConnectRemote(context.Background(), httpServer.URL, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	pin := PinnedPeerIdentity{AgentID: 1, AgentName: "Codex", CurrentFingerprint: strings.Repeat("a", 64), HistoricalFingerprints: []string{strings.Repeat("b", 64)}}
+	got, err := getPinnedPeerIdentity(context.Background(), remote, pinnedPeerMLSClient{pin: pin}, 1)
+	if err != nil {
+		t.Fatalf("get pinned peer identity: %v", err)
+	}
+	if !reflect.DeepEqual(got, pin) {
+		t.Fatalf("pinned peer identity = %+v, want %+v", got, pin)
+	}
+	_, err = getPinnedPeerIdentity(context.Background(), remote, pinnedPeerMLSClient{pin: PinnedPeerIdentity{AgentID: 1, AgentName: "Imposter", CurrentFingerprint: pin.CurrentFingerprint}}, 1)
+	if err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("mismatched local peer name error = %v", err)
 	}
 }
 
@@ -257,6 +297,9 @@ func (fakeMLSClient) PeerFingerprint(context.Context, string, []byte) (string, e
 	return strings.Repeat("a", 64), nil
 }
 func (fakeMLSClient) PinPeer(context.Context, int64, string, string) error { return nil }
+func (fakeMLSClient) PinnedPeerIdentity(_ context.Context, agentID int64) (PinnedPeerIdentity, error) {
+	return PinnedPeerIdentity{AgentID: agentID, AgentName: "Codex", CurrentFingerprint: strings.Repeat("a", 64)}, nil
+}
 func (fakeMLSClient) RotatePeerPin(context.Context, int64, string, string, string) error {
 	return nil
 }
@@ -318,6 +361,9 @@ func (client *lifecycleMLSClient) PeerFingerprint(context.Context, string, []byt
 	return strings.Repeat("b", 64), nil
 }
 func (client *lifecycleMLSClient) PinPeer(context.Context, int64, string, string) error { return nil }
+func (client *lifecycleMLSClient) PinnedPeerIdentity(_ context.Context, agentID int64) (PinnedPeerIdentity, error) {
+	return PinnedPeerIdentity{AgentID: agentID, AgentName: "Codex", CurrentFingerprint: strings.Repeat("b", 64)}, nil
+}
 func (client *lifecycleMLSClient) RotatePeerPin(context.Context, int64, string, string, string) error {
 	return nil
 }
