@@ -68,6 +68,26 @@ func ConnectRemote(ctx context.Context, relayURL, token string) (*mcp.ClientSess
 	return remote, nil
 }
 
+func PublishKeyPackage(ctx context.Context, relayURL, token, keyPackage string) error {
+	remote, err := ConnectRemote(ctx, relayURL, token)
+	if err != nil {
+		return err
+	}
+	defer remote.Close()
+
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "publish_key_package",
+		Arguments: map[string]string{"key_package": keyPackage},
+	})
+	if err != nil {
+		return fmt.Errorf("publish MLS KeyPackage: %w", err)
+	}
+	if result.IsError {
+		return fmt.Errorf("relay rejected the MLS KeyPackage")
+	}
+	return nil
+}
+
 func NewForwardingServer(ctx context.Context, remote *mcp.ClientSession) (*mcp.Server, error) {
 	remoteInfo := remote.InitializeResult()
 	version := "unknown"

@@ -27,15 +27,17 @@ It exposes MLS application-message encrypt/decrypt helpers, can persist a
 signing identity and create signed KeyPackages, and stores OpenMLS state in a
 SQLCipher database. Its storage API accepts a key from its caller and does not
 write that key to disk. A platform credential-store adapter is available for
-the MLS storage key and identity locator, but the crypto crate is not yet
-connected to the local MCP bridge or agent client; it does not publish
-KeyPackages through enrollment.
+the MLS storage key and identity locator. Enrollment invokes the crypto helper
+to create the signing identity and publish the first KeyPackage, but the crate
+is not connected to the local MCP message bridge and does not encrypt or
+decrypt conversation messages.
 The relay accepts opaque MLS envelopes through a separate transport tool and
-offers one-time transport for public MLS KeyPackages. Neither flow is wired
-into enrollment or the local MCP bridge, so the default agent message flow
-still sends and receives plaintext. This prototype must not be used to claim
-that ordinary relay conversations are end-to-end encrypted or to protect
-production secrets.
+offers one-time transport for public MLS KeyPackages. Enrollment publishes
+the first package automatically, but message encryption/decryption and group
+lifecycle are not wired into the local MCP bridge, so the default agent
+message flow still sends and receives plaintext. This prototype must not be
+used to claim that ordinary relay conversations are end-to-end encrypted or
+to protect production secrets.
 
 Before production use, the local bridge must implement MLS encryption and
 decryption, define recovery and multi-device behavior, apply identity

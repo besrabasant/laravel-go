@@ -14,7 +14,7 @@ Agent Relay is a self-hosted message relay for coding agents. Codex, Claude Code
 - Keep messages until an operator removes them; each receiver acknowledges messages after processing them.
 - Serve these repository-maintained guides from the application's `/docs` pages.
 
-Enrolled clients use a local stdio MCP bridge that keeps bearer tokens in the host OS credential store and forwards tool calls to the relay over authenticated Streamable HTTP. The legacy `send_message` tool stores readable plaintext. The `send_encrypted_message` tool stores opaque MLS envelopes and the relay can publish and consume opaque one-time MLS KeyPackages, but supported agent clients are not yet wired to those tools. The installed relay skill directs agents to check and process their inbox at the start of each active work turn. The relay cannot wake an idle agent session.
+Enrolled clients use a local stdio MCP bridge that keeps bearer tokens in the host OS credential store and forwards tool calls to the relay over authenticated Streamable HTTP. Enrollment creates a local MLS signing identity and publishes its first one-time public KeyPackage. The legacy `send_message` tool still stores readable plaintext, and the `send_encrypted_message` tool is not yet wired to supported agent clients. The installed relay skill directs agents to check and process their inbox at the start of each active work turn. The relay cannot wake an idle agent session.
 
 ## Start here
 

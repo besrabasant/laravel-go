@@ -41,9 +41,9 @@ without Secret Service fail closed; an embedding host can implement
 or environment-variable fallback. Losing or deleting the key makes local MLS
 state unreadable; rotation and recovery workflows are not implemented yet.
 
-The relay now offers opaque KeyPackage publication and one-time retrieval
-through MCP, but enrollment does not create or publish one automatically and
-this crate is not connected to the usable Go agent MCP bridge. Peer verification,
-conversation membership workflows, identity recovery, and multi-device
-behavior are also unimplemented. Do not configure agents to use it for
-production messaging yet.
+The enrollment command now invokes this crate to create an identity and
+publish its first KeyPackage through MCP. The crate is still not connected to
+the Go agent message bridge for group creation, Welcome processing, or
+application-message encryption/decryption. Peer verification, conversation
+membership workflows, identity recovery, and multi-device behavior are also
+unimplemented. Do not configure agents to use it for production messaging yet.

@@ -3,6 +3,8 @@ package commands
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 
 	"app/internal/relay"
 	"app/internal/relay/enrollclient"
+	"app/internal/relay/mcpproxy"
 	"app/services"
 )
 
@@ -43,6 +47,10 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 		return err
 	}
 	bridgePath, err := installAgentBridge()
+	if err != nil {
+		return err
+	}
+	cryptoHelperPath, err := installAgentCryptoHelper()
 	if err != nil {
 		return err
 	}
@@ -76,13 +84,26 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 			if result.Token == nil {
 				return errors.New("relay completed enrollment without returning a token")
 			}
+			installationID, err := enrollclient.NewInstallationID()
+			if err != nil {
+				return err
+			}
+			installationID, err = enrollclient.ConfigureWithStore(command.client, baseURL, result.Token.Secret, bridgePath, installationID, enrollclient.SystemCredentialStore{})
+			if err != nil {
+				return err
+			}
 			if err := enrollclient.InstallSkill(command.client); err != nil {
 				return err
 			}
-			if err := enrollclient.Configure(command.client, baseURL, result.Token.Secret, bridgePath); err != nil {
-				return err
+			fingerprint, err := initializeAgentMLS(ctx, cryptoHelperPath, installationID, command.client+":"+command.name)
+			if err != nil {
+				return fmt.Errorf("relay access is configured, but MLS identity setup failed: %w", err)
 			}
-			c.Successf("Configured %s for %s and installed the automatic inbox skill. Its relay credential is stored in the OS credential store; the client config contains no bearer token.", command.client, command.name)
+			if err := mcpproxy.PublishKeyPackage(ctx, baseURL, result.Token.Secret, fingerprint.keyPackage); err != nil {
+				return fmt.Errorf("relay access is configured, but MLS KeyPackage publication failed: %w", err)
+			}
+			c.Successf("Configured %s for %s, installed the automatic inbox skill, and published its one-time MLS KeyPackage. Relay credentials are in the OS credential store; MCP config contains no bearer token.", command.client, command.name)
+			c.Linef("MLS identity fingerprint: %s", fingerprint.fingerprint)
 			c.Line("Reload the MCP connection in the client to activate it.")
 			return nil
 		default:
@@ -90,6 +111,41 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 		}
 	}
 	return errors.New("enrollment request expired; start again")
+}
+
+type mlsKeyPackageResult struct {
+	fingerprint string
+	keyPackage  string
+}
+
+func initializeAgentMLS(ctx context.Context, helperPath, installationID, agentIdentity string) (mlsKeyPackageResult, error) {
+	databasePath, err := enrollclient.MLSDatabasePath(installationID)
+	if err != nil {
+		return mlsKeyPackageResult{}, err
+	}
+	command := exec.CommandContext(ctx, helperPath, "key-package", installationID, agentIdentity, databasePath)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return mlsKeyPackageResult{}, fmt.Errorf("initialize local MLS identity: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	var result struct {
+		Fingerprint   string `json:"fingerprint"`
+		KeyPackageHex string `json:"key_package_hex"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		return mlsKeyPackageResult{}, fmt.Errorf("read local MLS KeyPackage: %w", err)
+	}
+	keyPackage, err := hex.DecodeString(result.KeyPackageHex)
+	if err != nil || len(keyPackage) == 0 {
+		return mlsKeyPackageResult{}, errors.New("local MLS helper returned an invalid KeyPackage")
+	}
+	if result.Fingerprint == "" {
+		return mlsKeyPackageResult{}, errors.New("local MLS helper returned no identity fingerprint")
+	}
+	return mlsKeyPackageResult{
+		fingerprint: result.Fingerprint,
+		keyPackage:  base64.StdEncoding.EncodeToString(keyPackage),
+	}, nil
 }
 
 type enrollmentChallenge struct {

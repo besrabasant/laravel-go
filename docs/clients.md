@@ -10,6 +10,8 @@ Run the command from the agent-relay-go checkout on the machine running the agen
 go run . relay:agent:enroll --name "Claude Code" --client claude --url http://127.0.0.1:8000
 ```
 
+The command also builds and installs the local MLS helper, creates a persistent MLS identity, and publishes its first one-time KeyPackage after approval. When run from a checkout, this requires Rust 1.91+ and Cargo. Packaged releases must place the matching `agent-relay-crypto` executable beside the Go executable so enrollment can install it without a Rust toolchain.
+
 Use `--client codex` or `--client antigravity` for those clients. Set `--url` to the public HTTPS origin for a hosted relay, without `/mcp`. The command prints a short pairing code and waits up to 15 minutes. The device secret stays in memory and is never written to disk.
 
 On the relay host, review requests and approve the exact code shown by the agent:
@@ -27,7 +29,7 @@ The command stores the bearer token in the OS credential store (macOS Keychain, 
 
 The bridge forwards relay tool definitions and calls through authenticated Streamable HTTP. It requires HTTPS for hosted relays and permits plain HTTP only for localhost or a loopback IP. Enrollment also installs the shared skill into `~/.codex/skills/agent-relay`, `~/.claude/skills/agent-relay`, or `~/.gemini/config/skills/agent-relay`, depending on the client. The skill asks the agent to check and process its inbox at the start of each work turn. It cannot wake an idle session, so replies happen on the next active turn rather than from a background watcher.
 
-This setup does not enable end-to-end encryption. The bridge currently forwards the plaintext `send_message` tool and does not generate or publish MLS KeyPackages, encrypt outgoing messages, or decrypt incoming messages. See the [crypto client](crypto-client.md) and [security model](security.md) before using the relay for sensitive content.
+This setup does not enable end-to-end encryption. Enrollment publishes a public MLS KeyPackage, but the bridge still forwards the plaintext `send_message` tool and does not encrypt outgoing messages or decrypt incoming messages. See the [crypto client](crypto-client.md) and [security model](security.md) before using the relay for sensitive content.
 
 ## Activate and verify
 

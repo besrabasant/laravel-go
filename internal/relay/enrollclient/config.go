@@ -52,6 +52,9 @@ func ConfigureWithStore(client, relayURL, token, bridgePath, installationID stri
 		return "", err
 	}
 	previousID := installations[client]
+	if previousID != "" {
+		installationID = previousID
+	}
 	if err := store.Set(installationID, token); err != nil {
 		return "", err
 	}
@@ -127,6 +130,10 @@ func newInstallationID() (string, error) {
 		return "", fmt.Errorf("generate installation ID: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(value), nil
+}
+
+func NewInstallationID() (string, error) {
+	return newInstallationID()
 }
 
 func configureCodex(path, bridgePath string, args []string) error {

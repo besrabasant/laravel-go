@@ -137,28 +137,32 @@ func TestUnsupportedClientDoesNotLeaveCredentialBehind(t *testing.T) {
 	}
 }
 
-func TestReenrollmentReplacesClientCredentialAndCleansPreviousEntry(t *testing.T) {
+func TestReenrollmentReplacesTokenAndPreservesInstallationIdentity(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	store := memoryCredentialStore{}
 	if _, err := ConfigureWithStore("codex", "https://relay.example.test", "old-token", "/opt/agent-relay", "install-old", store); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ConfigureWithStore("codex", "https://relay.example.test", "new-token", "/opt/agent-relay", "install-new", store); err != nil {
+	installationID, err := ConfigureWithStore("codex", "https://relay.example.test", "new-token", "/opt/agent-relay", "install-new", store)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, exists := store["install-old"]; exists {
-		t.Fatal("previous relay credential was not removed")
+	if installationID != "install-old" {
+		t.Fatalf("re-enrollment installation ID = %q, want stable MLS identity", installationID)
 	}
-	if store["install-new"] != "new-token" {
+	if store["install-old"] != "new-token" {
 		t.Fatal("replacement credential was not retained")
+	}
+	if _, exists := store["install-new"]; exists {
+		t.Fatal("unused replacement installation ID left a credential behind")
 	}
 	registry, err := readInstallations(installationRegistryPath(home))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if registry["codex"] != "install-new" {
-		t.Fatalf("registered Codex installation = %q", registry["codex"])
+	if registry["codex"] != "install-old" {
+		t.Fatalf("registered Codex installation = %q, want preserved MLS identity", registry["codex"])
 	}
 }
 

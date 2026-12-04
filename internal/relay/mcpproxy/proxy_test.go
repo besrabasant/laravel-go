@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -82,5 +83,40 @@ func TestMcpEndpointRequiresHttpsOutsideLoopback(t *testing.T) {
 	}
 	if endpoint, err := mcpEndpoint("http://127.0.0.1:8000/"); err != nil || endpoint != "http://127.0.0.1:8000/mcp" {
 		t.Fatalf("mcpEndpoint() = (%q, %v)", endpoint, err)
+	}
+}
+
+func TestPublishKeyPackageUsesAuthenticatedRelayTool(t *testing.T) {
+	type publishInput struct {
+		KeyPackage string `json:"key_package"`
+	}
+	var (
+		mu        sync.Mutex
+		published string
+	)
+	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	mcp.AddTool[publishInput, map[string]bool](backend, &mcp.Tool{Name: "publish_key_package"}, func(_ context.Context, _ *mcp.CallToolRequest, input publishInput) (*mcp.CallToolResult, map[string]bool, error) {
+		mu.Lock()
+		published = input.KeyPackage
+		mu.Unlock()
+		return nil, map[string]bool{"published": true}, nil
+	})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return backend }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	httpServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "Bearer test-token" {
+			http.Error(writer, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		handler.ServeHTTP(writer, request)
+	}))
+	defer httpServer.Close()
+
+	if err := PublishKeyPackage(context.Background(), httpServer.URL, "test-token", "c2lnbmVkLWtleS1wYWNrYWdl"); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if published != "c2lnbmVkLWtleS1wYWNrYWdl" {
+		t.Fatalf("published package = %q", published)
 	}
 }
