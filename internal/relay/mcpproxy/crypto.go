@@ -1238,7 +1238,7 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 				visibleMessages = append(visibleMessages, message)
 				continue
 			}
-			return toolFailure(result, fmt.Errorf("decrypt relay message locally: %w", err)), nil
+			return toolFailure(result, fmt.Errorf("decrypt relay message %d in conversation %d locally: %w", messageID, conversationID, err)), nil
 		}
 		message["body"] = string(plaintext)
 		delete(message, "ciphertext")

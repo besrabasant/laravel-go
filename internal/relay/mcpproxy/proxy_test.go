@@ -1003,9 +1003,10 @@ func (replayErrorMLSClient) Decrypt(context.Context, int64, int64, []byte) ([]by
 
 func TestSecureBridgeKeepsHistoryReadableWhenLegacySentCiphertextCannotBeReplayed(t *testing.T) {
 	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	senderID := int64(7)
 	mcp.AddTool[map[string]any, map[string]any](backend, &mcp.Tool{Name: "read_conversation"}, func(_ context.Context, _ *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, map[string]any, error) {
 		return nil, map[string]any{"messages": []map[string]any{{
-			"id": int64(18), "conversation_id": int64(4), "sender_id": int64(7),
+			"id": int64(18), "conversation_id": int64(4), "sender_id": senderID,
 			"protocol_version": "mls-v1", "ciphertext": base64.StdEncoding.EncodeToString([]byte("ciphertext")),
 		}}}, nil
 	})
@@ -1050,6 +1051,15 @@ func TestSecureBridgeKeepsHistoryReadableWhenLegacySentCiphertextCannotBeReplaye
 	message := messages[0].(map[string]any)
 	if message["history_status"] != "sent_message_unavailable_or_unverified_locally" || message["body"] != "" || message["ciphertext"] != nil {
 		t.Fatalf("unreplayable sent history was not marked unavailable: %#v", message)
+	}
+
+	senderID = 6
+	result, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "read_conversation", Arguments: map[string]any{"conversation_id": int64(4)}})
+	if err != nil || !result.IsError {
+		t.Fatalf("unreplayable peer history should fail: result=%+v error=%v", result, err)
+	}
+	if !strings.Contains(result.Content[0].(*mcp.TextContent).Text, "message 18 in conversation 4") {
+		t.Fatalf("history error omitted message context: %+v", result.Content)
 	}
 }
 
