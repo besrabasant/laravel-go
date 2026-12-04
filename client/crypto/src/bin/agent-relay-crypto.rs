@@ -2,14 +2,15 @@ use std::io::{self, Read};
 use std::{env, error::Error, fs, path::Path};
 
 use agent_relay_crypto::{
-    EncryptedMlsProvider, LifecycleOutboxEntry, SystemSecretStore, complete_peer_inspection,
-    conversation_group_id, create_group_invitation, create_group_invitation_once,
-    create_group_member_removal, create_key_package, decrypt_application_message,
-    decrypt_application_message_once, encrypt_application_message, identity_fingerprint,
-    join_group_from_welcome, join_group_from_welcome_once, load_conversation_group, load_identity,
-    load_or_create_identity, load_storage_key, peer_fingerprint, pending_group_invitations,
-    pin_peer_identity, prepare_group_invitation, prepare_peer_inspection,
-    process_commit_message_once, provision_storage_key, rotate_peer_identity_pin,
+    EncryptedMlsProvider, LifecycleOutboxEntry, SystemSecretStore,
+    complete_agent_identity_rotation, complete_peer_inspection, conversation_group_id,
+    create_group_invitation, create_group_invitation_once, create_group_member_removal,
+    create_key_package, decrypt_application_message, decrypt_application_message_once,
+    encrypt_application_message, identity_fingerprint, join_group_from_welcome,
+    join_group_from_welcome_once, load_conversation_group, load_identity, load_or_create_identity,
+    load_storage_key, peer_fingerprint, pending_group_invitations, pin_peer_identity,
+    prepare_group_invitation, prepare_peer_inspection, process_commit_message_once,
+    provision_storage_key, rotate_agent_identity, rotate_peer_identity_pin,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -53,6 +54,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("peer-pin") if arguments.len() == 7 => peer_pin_command(&arguments),
         Some("peer-pin-rotate") if arguments.len() == 8 => peer_pin_rotate_command(&arguments),
         Some("self-fingerprint") if arguments.len() == 5 => self_fingerprint_command(&arguments),
+        Some("identity-rotate") if arguments.len() == 5 => identity_rotate_command(&arguments),
+        Some("identity-rotation-complete") if arguments.len() == 5 => identity_rotation_complete_command(&arguments),
         Some("peer-inspect-prepare") if arguments.len() == 6 => peer_inspect_prepare_command(&arguments),
         Some("peer-inspect-complete") if arguments.len() == 6 => peer_inspect_complete_command(&arguments),
         Some("join-welcome-stdin") if arguments.len() == 7 => join_welcome_stdin_command(&arguments),
@@ -66,10 +69,35 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("encrypt-stdin") if arguments.len() == 6 => encrypt_stdin_command(&arguments),
         Some("decrypt-stdin") if arguments.len() == 5 => decrypt_stdin_command(&arguments),
         _ => Err(
-            "invalid command arguments; use key-package, key-package-existing, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
+            "invalid command arguments; use key-package, key-package-existing, identity-rotate, identity-rotation-complete, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
                 .into(),
         ),
     }
+}
+
+fn identity_rotate_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
+    let rotation = rotate_agent_identity(
+        &provider,
+        &secret_store,
+        installation_id,
+        agent_identity.as_bytes(),
+    )?;
+    println!("{}", serde_json::to_string(&rotation)?);
+    Ok(())
+}
+
+fn identity_rotation_complete_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let rotation_id = &arguments[4];
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    complete_agent_identity_rotation(&provider, rotation_id)?;
+    println!("{{\"completed\":true}}");
+    Ok(())
 }
 
 fn peer_fingerprint_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {

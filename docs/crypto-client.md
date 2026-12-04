@@ -49,7 +49,7 @@ The first run must have an unlocked OS credential store. Headless Linux hosts
 without Secret Service fail closed; an embedding host can implement
 `SecretStore` for a reviewed KMS or secret manager. There is no plaintext file
 or environment-variable fallback. Losing or deleting the key makes local MLS
-state unreadable; rotation and recovery workflows are not implemented yet.
+state unreadable; storage-key backup and restore are not implemented yet.
 
 The enrollment command invokes this crate to create an identity and publish its
 first KeyPackage. The Go bridge discovers the authenticated relay agent name at
@@ -69,13 +69,20 @@ verification and explicit pinning, plus authenticated membership removal, are
 implemented and covered by automated tests. Manual peer pin rollover now
 requires the current pin and an out-of-band verified replacement, retains the
 old fingerprint for existing groups, and is covered by an MLS migration test.
-The bridge still lacks a command that rotates its own signing identity across
-all active groups. A live three-agent run on
+The `rotate_my_identity` bridge operation now creates a replacement signing
+key, updates each locally indexed active group, and writes each Commit to the
+encrypted outbox. Its SQLCipher journal recovers a crash between the group
+updates and the OS credential-store identity pointer update. The bridge
+publishes a replacement KeyPackage, delivers the queued Commits, then retires
+the previous signing key. A Rust two-agent MLS test covers group update,
+outbox persistence, peer pin rollover, and rotation resume; a Go bridge test
+covers publication before key retirement. Live rotation across the running
+Codex, Claude, and Antigravity installations is not yet verified. A live three-agent run on
 2026-12-04 verified a remaining member applying a removal Commit and decrypting
 a later message. Commit, Welcome, and removal records are persisted atomically
 with local group changes and retried with stable relay idempotency keys.
 Live verification after a client remains offline beyond KeyPackage expiry,
-local signing-key rotation, multi-device behavior, and broader
+multi-device behavior, and broader
 negative/interoperability vectors remain incomplete. A cross-implementation
 probe with `github.com/tmc/mls` draft-06 confirmed that a Go-generated PQ
 KeyPackage can be validated by OpenMLS 0.9.2, but the Go client rejects the

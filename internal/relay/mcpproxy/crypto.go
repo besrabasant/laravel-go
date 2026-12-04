@@ -46,6 +46,7 @@ func (kind lifecycleMessageKind) prefix() []byte {
 }
 
 type MLSClient interface {
+	CreateKeyPackage(context.Context) ([]byte, error)
 	Encrypt(context.Context, int64, []byte) ([]byte, error)
 	Decrypt(context.Context, int64, int64, []byte) ([]byte, error)
 	PrepareInvite(context.Context, int64, int64) (string, bool, error)
@@ -54,6 +55,8 @@ type MLSClient interface {
 	PeerFingerprint(context.Context, string, []byte) (string, error)
 	PinPeer(context.Context, int64, string, string) error
 	RotatePeerPin(context.Context, int64, string, string, string) error
+	RotateIdentity(context.Context) (IdentityRotation, error)
+	CompleteIdentityRotation(context.Context, string) error
 	SelfFingerprint(context.Context) (string, error)
 	PreparePeerInspection(context.Context, int64, int64) (string, error)
 	CompletePeerInspection(context.Context, int64, int64) error
@@ -71,6 +74,13 @@ type LifecycleDelivery struct {
 	TargetAgentID  int64
 	Kind           string
 	Payload        []byte
+}
+
+type IdentityRotation struct {
+	RotationID    string `json:"rotation_id"`
+	Fingerprint   string `json:"fingerprint"`
+	UpdatedGroups int    `json:"updated_groups"`
+	Resumed       bool   `json:"resumed"`
 }
 
 type PendingInvitation struct {
@@ -196,6 +206,26 @@ func (helper CryptoHelper) SelfFingerprint(ctx context.Context) (string, error) 
 		return "", errors.New("local MLS helper returned an invalid identity fingerprint")
 	}
 	return result.Fingerprint, nil
+}
+
+func (helper CryptoHelper) RotateIdentity(ctx context.Context) (IdentityRotation, error) {
+	output, err := helper.runRaw(ctx, []string{"identity-rotate", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath}, nil)
+	if err != nil {
+		return IdentityRotation{}, err
+	}
+	var rotation IdentityRotation
+	if err := json.Unmarshal(output, &rotation); err != nil || len(rotation.RotationID) != 48 || len(rotation.Fingerprint) != 64 {
+		return IdentityRotation{}, errors.New("local MLS helper returned an invalid identity rotation")
+	}
+	if _, err := hex.DecodeString(rotation.Fingerprint); err != nil {
+		return IdentityRotation{}, errors.New("local MLS helper returned a non-hex identity fingerprint")
+	}
+	return rotation, nil
+}
+
+func (helper CryptoHelper) CompleteIdentityRotation(ctx context.Context, rotationID string) error {
+	_, err := helper.runRaw(ctx, []string{"identity-rotation-complete", helper.InstallationID, helper.DatabasePath, rotationID}, nil)
+	return err
 }
 
 func (helper CryptoHelper) PreparePeerInspection(ctx context.Context, conversationID, targetAgentID int64) (string, error) {
@@ -427,6 +457,37 @@ func containsPendingRemoval(deliveries []LifecycleDelivery, conversationID, targ
 	return false
 }
 
+func rotateMyIdentity(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) (*mcp.CallToolResult, error) {
+	pending, err := crypto.PendingLifecycleMessages(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("inspect pending MLS changes before identity rotation: %w", err)
+	}
+	rotation, err := crypto.RotateIdentity(ctx)
+	if err != nil {
+		if len(pending) == 0 {
+			return nil, fmt.Errorf("rotate local MLS identity: %w", err)
+		}
+		if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
+			return nil, fmt.Errorf("deliver earlier MLS changes before identity rotation: %w", err)
+		}
+		rotation, err = crypto.RotateIdentity(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("rotate local MLS identity after delivering earlier changes: %w", err)
+		}
+	}
+	if err := refreshKeyPackage(ctx, remote, crypto); err != nil {
+		return nil, fmt.Errorf("publish replacement MLS KeyPackage: %w", err)
+	}
+	if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
+		return nil, fmt.Errorf("deliver MLS identity update Commits: %w", err)
+	}
+	if err := crypto.CompleteIdentityRotation(ctx, rotation.RotationID); err != nil {
+		return nil, fmt.Errorf("retire prior MLS signing key: %w", err)
+	}
+	message := fmt.Sprintf("Identity rotated. New signing-key fingerprint: %s. Updated MLS groups: %d. Share the fingerprint with each peer over a trusted independent channel; peers must verify it and rotate their pinned identity.", rotation.Fingerprint, rotation.UpdatedGroups)
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: message}}}, nil
+}
+
 func getPeerFingerprint(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var input peerFingerprintInput
 	encoded, err := json.Marshal(request.Params.Arguments)
@@ -613,7 +674,7 @@ func remoteToolError(result *mcp.CallToolResult, fallback string) error {
 	return errors.New(fallback)
 }
 
-func refreshKeyPackage(ctx context.Context, remote *mcp.ClientSession, helper CryptoHelper) error {
+func refreshKeyPackage(ctx context.Context, remote *mcp.ClientSession, helper MLSClient) error {
 	keyPackage, err := helper.CreateKeyPackage(ctx)
 	if err != nil {
 		return fmt.Errorf("create local MLS KeyPackage: %w", err)
@@ -631,7 +692,7 @@ func refreshKeyPackage(ctx context.Context, remote *mcp.ClientSession, helper Cr
 	return nil
 }
 
-func refreshKeyPackagesWhileConnected(ctx context.Context, remote *mcp.ClientSession, helper CryptoHelper, retrySoon bool) {
+func refreshKeyPackagesWhileConnected(ctx context.Context, remote *mcp.ClientSession, helper MLSClient, retrySoon bool) {
 	interval := keyPackageRefreshInterval
 	if retrySoon {
 		interval = keyPackageRefreshRetryInterval

@@ -302,6 +302,12 @@ pub fn create_group_invitation_once(
         rusqlite::params![conversation_id, target_agent_id, request_id],
     ).map_err(|error| GroupError::Outbox(error.to_string()))?;
     transaction
+        .execute(
+            "INSERT OR IGNORE INTO agent_relay_groups (conversation_id) VALUES (?1)",
+            [conversation_id as i64],
+        )
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    transaction
         .commit()
         .map_err(|error| GroupError::Outbox(error.to_string()))?;
     Ok(true)
@@ -620,6 +626,12 @@ pub fn join_group_from_welcome_once(
         &conversation_group_id(conversation_id),
         welcome_bytes,
     )?;
+    transaction
+        .execute(
+            "INSERT OR IGNORE INTO agent_relay_groups (conversation_id) VALUES (?1)",
+            [conversation_id as i64],
+        )
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
     verify_group_member_pins(provider, &group, local_agent_identity)?;
     receipts::store(
         &transaction,

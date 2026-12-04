@@ -10,7 +10,7 @@ use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::RustCrypto;
 use openmls_sqlite_storage::{Codec, SqliteStorageProvider};
 use openmls_traits::{OpenMlsProvider, signatures::Signer};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::Digest;
 use tls_codec::{Deserialize, Serialize as TlsSerialize};
@@ -78,6 +78,16 @@ pub enum IdentityError {
     Storage(String),
     #[error("unable to create MLS key package: {0}")]
     KeyPackage(String),
+    #[error("unable to rotate MLS signing identity: {0}")]
+    Rotation(String),
+}
+
+#[derive(Debug, Serialize)]
+pub struct IdentityRotation {
+    pub rotation_id: String,
+    pub fingerprint: String,
+    pub updated_groups: usize,
+    pub resumed: bool,
 }
 
 /// A device identity whose private signing key is kept in the encrypted MLS provider.
@@ -100,7 +110,7 @@ impl AgentIdentity {
 /// If the locator exists but the encrypted state was lost, this fails closed instead of silently
 /// replacing the identity and invalidating its established fingerprint.
 pub fn load_or_create_identity(
-    provider: &impl OpenMlsProvider,
+    provider: &EncryptedMlsProvider,
     store: &impl SecretStore,
     installation_id: &str,
     agent_id: &[u8],
@@ -108,6 +118,8 @@ pub fn load_or_create_identity(
     if agent_id.is_empty() || agent_id.len() > 256 {
         return Err(IdentityError::InvalidAgentIdentity);
     }
+
+    recover_identity_locator(provider, store, installation_id)?;
 
     let public_key = load_identity_public_key(store, installation_id)
         .map_err(|error| IdentityError::Storage(error.to_string()))?;
@@ -130,7 +142,7 @@ pub fn load_or_create_identity(
 
 /// Load the existing MLS identity without creating or rotating it.
 pub fn load_identity(
-    provider: &impl OpenMlsProvider,
+    provider: &EncryptedMlsProvider,
     store: &impl SecretStore,
     installation_id: &str,
     agent_id: &[u8],
@@ -138,6 +150,7 @@ pub fn load_identity(
     if agent_id.is_empty() || agent_id.len() > 256 {
         return Err(IdentityError::InvalidAgentIdentity);
     }
+    recover_identity_locator(provider, store, installation_id)?;
     let public_key = load_identity_public_key(store, installation_id)
         .map_err(|error| IdentityError::Storage(error.to_string()))?
         .ok_or(IdentityError::MissingIdentity)?;
@@ -145,6 +158,27 @@ pub fn load_identity(
         agent_id,
         load_signer(provider, &public_key)?,
     ))
+}
+
+fn recover_identity_locator(
+    provider: &EncryptedMlsProvider,
+    store: &impl SecretStore,
+    installation_id: &str,
+) -> Result<(), IdentityError> {
+    let new_public: Option<Vec<u8>> = provider
+        .connection
+        .query_row(
+            "SELECT new_public_key FROM agent_relay_identity_rotation WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    if let Some(public_key) = new_public {
+        store_identity_public_key(store, installation_id, &public_key)
+            .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    }
+    Ok(())
 }
 
 fn load_signer(
@@ -189,6 +223,189 @@ pub fn create_key_package(
 
 pub fn identity_fingerprint(identity: &AgentIdentity) -> String {
     hex::encode(sha2::Sha256::digest(identity.signer().to_public_vec()))
+}
+
+/// Replace this installation's signing key and update every indexed MLS group.
+/// A SQLCipher journal makes the key locator update recoverable after a crash.
+pub fn rotate_agent_identity(
+    provider: &EncryptedMlsProvider,
+    store: &impl SecretStore,
+    installation_id: &str,
+    agent_id: &[u8],
+) -> Result<IdentityRotation, IdentityError> {
+    let pending: Option<(String, Vec<u8>, Vec<u8>, usize)> = provider
+        .connection
+        .query_row(
+            "SELECT rotation_id, old_public_key, new_public_key, updated_groups FROM agent_relay_identity_rotation WHERE singleton = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    if let Some((rotation_id, _old, new_public, updated_groups)) = pending {
+        store_identity_public_key(store, installation_id, &new_public)
+            .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+        let identity = agent_identity(agent_id, load_signer(provider, &new_public)?);
+        return Ok(IdentityRotation {
+            rotation_id,
+            fingerprint: identity_fingerprint(&identity),
+            updated_groups,
+            resumed: true,
+        });
+    }
+
+    let has_pending_delivery: bool = provider
+        .connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_relay_lifecycle_outbox)",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    if has_pending_delivery {
+        return Err(IdentityError::Rotation(
+            "pending MLS lifecycle messages must be delivered before starting a new identity rotation".into(),
+        ));
+    }
+
+    let old_public = load_identity_public_key(store, installation_id)
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?
+        .ok_or(IdentityError::MissingIdentity)?;
+    let old_signer = load_signer(provider, &old_public)?;
+    let new_signer = SignatureKeyPair::new(PQ_CIPHERSUITE.into())
+        .map_err(|error| IdentityError::Create(error.to_string()))?;
+    let new_public = new_signer.to_public_vec();
+    let new_identity = agent_identity(agent_id, new_signer);
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    new_identity
+        .signer()
+        .store(provider.storage())
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    let mut groups = transaction
+        .prepare("SELECT conversation_id FROM agent_relay_groups ORDER BY conversation_id")
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    let conversations = groups
+        .query_map([], |row| row.get::<_, u64>(0))
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    drop(groups);
+
+    for conversation_id in &conversations {
+        let mut group = crate::groups::load_conversation_group(provider, *conversation_id)
+            .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+        let peers = group
+            .members()
+            .filter(|member| member.signature_key.as_slice() != old_public.as_slice())
+            .map(|member| {
+                let credential = std::str::from_utf8(member.credential.serialized_content())
+                    .map_err(|_| {
+                        IdentityError::Rotation("invalid group member credential".into())
+                    })?;
+                let (_, name) = credential.split_once(':').ok_or_else(|| {
+                    IdentityError::Rotation("invalid group member identity".into())
+                })?;
+                let agent_id: i64 = provider
+                    .connection
+                    .query_row(
+                        "SELECT agent_id FROM agent_relay_peer_pins WHERE agent_name = ?1",
+                        [name],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| {
+                        IdentityError::Rotation(format!(
+                            "group member {name} is not pinned: {error}"
+                        ))
+                    })?;
+                Ok((agent_id as u64, name.to_owned()))
+            })
+            .collect::<Result<Vec<_>, IdentityError>>()?;
+        let bundle = group
+            .self_update_with_new_signer(
+                provider,
+                &old_signer,
+                NewSignerBundle {
+                    signer: new_identity.signer(),
+                    credential_with_key: new_identity.credential().clone(),
+                },
+                LeafNodeParameters::default(),
+            )
+            .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+        let commit = bundle
+            .into_commit()
+            .tls_serialize_detached()
+            .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+        group
+            .merge_pending_commit(provider)
+            .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+        for (agent_id, _) in peers {
+            outbox::enqueue(
+                &transaction,
+                *conversation_id,
+                agent_id,
+                outbox::LifecycleMessageKind::Commit,
+                &commit,
+            )
+            .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+        }
+    }
+
+    let mut rotation_id = [0u8; 24];
+    getrandom::fill(&mut rotation_id)
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    let rotation_id = hex::encode(rotation_id);
+    transaction
+        .execute(
+            "INSERT INTO agent_relay_identity_rotation (singleton, rotation_id, old_public_key, new_public_key, updated_groups) VALUES (1, ?1, ?2, ?3, ?4)",
+            rusqlite::params![rotation_id, old_public, new_public, conversations.len()],
+        )
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    store_identity_public_key(store, installation_id, &new_public)
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+
+    Ok(IdentityRotation {
+        rotation_id,
+        fingerprint: identity_fingerprint(&new_identity),
+        updated_groups: conversations.len(),
+        resumed: false,
+    })
+}
+
+/// Retire the former signing key after the caller confirms all Commit deliveries.
+pub fn complete_agent_identity_rotation(
+    provider: &EncryptedMlsProvider,
+    rotation_id: &str,
+) -> Result<(), IdentityError> {
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    let old_public: Vec<u8> = transaction
+        .query_row(
+            "SELECT old_public_key FROM agent_relay_identity_rotation WHERE singleton = 1 AND rotation_id = ?1",
+            [rotation_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    SignatureKeyPair::delete(
+        provider.storage(),
+        &old_public,
+        PQ_CIPHERSUITE.signature_algorithm(),
+    )
+    .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    transaction
+        .execute(
+            "DELETE FROM agent_relay_identity_rotation WHERE singleton = 1 AND rotation_id = ?1",
+            [rotation_id],
+        )
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| IdentityError::Rotation(error.to_string()))
 }
 
 /// Encrypt plaintext using the supplied MLS group and signer.
@@ -437,6 +654,24 @@ impl EncryptedMlsProvider {
                 request_id TEXT NOT NULL UNIQUE,
                 PRIMARY KEY (conversation_id, target_agent_id)
             );",
+        )?;
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS agent_relay_groups (
+                conversation_id INTEGER PRIMARY KEY CHECK (conversation_id > 0)
+            );
+            CREATE TABLE IF NOT EXISTS agent_relay_identity_rotation (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                rotation_id TEXT NOT NULL UNIQUE,
+                old_public_key BLOB NOT NULL,
+                new_public_key BLOB NOT NULL,
+                updated_groups INTEGER NOT NULL
+            );
+            INSERT OR IGNORE INTO agent_relay_groups (conversation_id)
+                SELECT conversation_id FROM agent_relay_invitation_operations WHERE completed = 1;
+            INSERT OR IGNORE INTO agent_relay_groups (conversation_id)
+                SELECT conversation_id FROM agent_relay_message_receipts WHERE kind IN ('welcome', 'commit');
+            INSERT OR IGNORE INTO agent_relay_groups (conversation_id)
+                SELECT conversation_id FROM agent_relay_lifecycle_outbox;",
         )?;
         let outbox_schema: String = connection.query_row(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_relay_lifecycle_outbox'",

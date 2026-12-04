@@ -295,6 +295,12 @@ func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto 
 			return nil, map[string]bool{"rotated": true}, nil
 		})
 		mcp.AddTool[emptyToolInput, any](server, &mcp.Tool{
+			Name: "rotate_my_identity", Description: "Rotate this installation's MLS signing identity, update all locally indexed groups, publish a replacement KeyPackage, and durably deliver the group update Commits. Peers must verify the new fingerprint out of band.",
+		}, func(ctx context.Context, request *mcp.CallToolRequest, _ emptyToolInput) (*mcp.CallToolResult, any, error) {
+			result, err := rotateMyIdentity(ctx, remote, crypto)
+			return result, nil, err
+		})
+		mcp.AddTool[emptyToolInput, any](server, &mcp.Tool{
 			Name: "my_identity_fingerprint", Description: "Show this agent installation's MLS signing-key fingerprint so a peer can verify it out of band",
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		}, func(ctx context.Context, _ *mcp.CallToolRequest, _ emptyToolInput) (*mcp.CallToolResult, any, error) {

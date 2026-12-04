@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,90 @@ type pinRotationMLSClient struct {
 	agentName      string
 	oldFingerprint string
 	newFingerprint string
+}
+
+type identityRotationMLSClient struct {
+	fakeMLSClient
+	events *[]string
+	outbox []LifecycleDelivery
+}
+
+func (client identityRotationMLSClient) CreateKeyPackage(context.Context) ([]byte, error) {
+	*client.events = append(*client.events, "create-key-package")
+	return []byte("replacement-key-package"), nil
+}
+
+func (client *identityRotationMLSClient) RotateIdentity(context.Context) (IdentityRotation, error) {
+	*client.events = append(*client.events, "rotate")
+	client.outbox = []LifecycleDelivery{{ID: 1, ConversationID: 9, TargetAgentID: 4, Kind: "commit", Payload: []byte("mls-commit")}}
+	return IdentityRotation{RotationID: strings.Repeat("a", 48), Fingerprint: strings.Repeat("b", 64), UpdatedGroups: 2}, nil
+}
+
+func (client *identityRotationMLSClient) PendingLifecycleMessages(context.Context) ([]LifecycleDelivery, error) {
+	*client.events = append(*client.events, "pending")
+	return append([]LifecycleDelivery(nil), client.outbox...), nil
+}
+
+func (client *identityRotationMLSClient) AcknowledgeLifecycleMessage(_ context.Context, id int64) error {
+	*client.events = append(*client.events, "ack")
+	for index, delivery := range client.outbox {
+		if delivery.ID == id {
+			client.outbox = append(client.outbox[:index], client.outbox[index+1:]...)
+		}
+	}
+	return nil
+}
+
+func (client *identityRotationMLSClient) CompleteIdentityRotation(context.Context, string) error {
+	*client.events = append(*client.events, "complete")
+	return nil
+}
+
+func TestRotateMyIdentityPublishesAndDeliversBeforeRetiringOldKey(t *testing.T) {
+	events := []string{}
+	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	mcp.AddTool[struct {
+		KeyPackage string `json:"key_package"`
+	}, map[string]bool](backend, &mcp.Tool{Name: "replace_key_package"}, func(_ context.Context, _ *mcp.CallToolRequest, input struct {
+		KeyPackage string `json:"key_package"`
+	}) (*mcp.CallToolResult, map[string]bool, error) {
+		if input.KeyPackage == "" {
+			t.Fatal("replacement KeyPackage was empty")
+		}
+		events = append(events, "publish-key-package")
+		return nil, map[string]bool{"replaced": true}, nil
+	})
+	mcp.AddTool[struct {
+		ConversationID int64  `json:"conversation_id"`
+		IdempotencyKey string `json:"idempotency_key"`
+		Ciphertext     string `json:"ciphertext"`
+	}, map[string]bool](backend, &mcp.Tool{Name: "send_encrypted_message"}, func(_ context.Context, _ *mcp.CallToolRequest, _ struct {
+		ConversationID int64  `json:"conversation_id"`
+		IdempotencyKey string `json:"idempotency_key"`
+		Ciphertext     string `json:"ciphertext"`
+	}) (*mcp.CallToolResult, map[string]bool, error) {
+		events = append(events, "send-commit")
+		return nil, map[string]bool{"sent": true}, nil
+	})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return backend }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	httpServer := httptest.NewServer(handler)
+	defer httpServer.Close()
+	remote, err := ConnectRemote(context.Background(), httpServer.URL, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	result, err := rotateMyIdentity(context.Background(), remote, &identityRotationMLSClient{events: &events})
+	if err != nil {
+		t.Fatalf("rotate identity: %v", err)
+	}
+	if result == nil || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, strings.Repeat("b", 64)) {
+		t.Fatalf("rotation result did not report new fingerprint: %#v", result)
+	}
+	want := []string{"pending", "rotate", "create-key-package", "publish-key-package", "pending", "send-commit", "ack", "complete"}
+	if !reflect.DeepEqual(events, want) {
+		t.Fatalf("rotation event order = %v, want %v", events, want)
+	}
 }
 
 func (client *pinRotationMLSClient) RotatePeerPin(_ context.Context, agentID int64, agentName, oldFingerprint, newFingerprint string) error {
@@ -150,6 +235,14 @@ func (fakeMLSClient) Encrypt(_ context.Context, _ int64, plaintext []byte) ([]by
 	return append([]byte("encrypted:"), plaintext...), nil
 }
 
+func (fakeMLSClient) CreateKeyPackage(context.Context) ([]byte, error) {
+	return []byte("key-package"), nil
+}
+func (fakeMLSClient) RotateIdentity(context.Context) (IdentityRotation, error) {
+	return IdentityRotation{RotationID: strings.Repeat("a", 48), Fingerprint: strings.Repeat("b", 64), UpdatedGroups: 1}, nil
+}
+func (fakeMLSClient) CompleteIdentityRotation(context.Context, string) error { return nil }
+
 func (fakeMLSClient) Decrypt(_ context.Context, _, _ int64, ciphertext []byte) ([]byte, error) {
 	return []byte("decrypted:" + string(ciphertext)), nil
 }
@@ -191,6 +284,14 @@ func (fakeMLSClient) AcknowledgeMessage(context.Context, int64) error          {
 func (client *lifecycleMLSClient) Encrypt(_ context.Context, _ int64, plaintext []byte) ([]byte, error) {
 	return append([]byte("encrypted:"), plaintext...), nil
 }
+
+func (client *lifecycleMLSClient) CreateKeyPackage(context.Context) ([]byte, error) {
+	return []byte("key-package"), nil
+}
+func (client *lifecycleMLSClient) RotateIdentity(context.Context) (IdentityRotation, error) {
+	return IdentityRotation{RotationID: strings.Repeat("a", 48), Fingerprint: strings.Repeat("b", 64), UpdatedGroups: 1}, nil
+}
+func (client *lifecycleMLSClient) CompleteIdentityRotation(context.Context, string) error { return nil }
 
 func (client *lifecycleMLSClient) Decrypt(_ context.Context, _, _ int64, ciphertext []byte) ([]byte, error) {
 	return append([]byte("clear:"), ciphertext...), nil

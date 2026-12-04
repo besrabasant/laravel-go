@@ -1,10 +1,13 @@
 use agent_relay_crypto::{
-    EncryptedMlsProvider, SecretStore, create_group_invitation, create_group_invitation_once,
-    create_key_package, decrypt_application_message, encrypt_application_message,
+    EncryptedMlsProvider, PQ_CIPHERSUITE, SecretStore, complete_agent_identity_rotation,
+    create_group_invitation, create_group_invitation_once, create_key_package,
+    decrypt_application_message, encrypt_application_message, identity_fingerprint,
     join_group_from_welcome_once, load_conversation_group, load_or_create_identity,
     peer_fingerprint, pending_group_invitations, pin_peer_identity, prepare_group_invitation,
-    process_commit_message_once, rotate_peer_identity_pin,
+    process_commit_message_once, rotate_agent_identity, rotate_peer_identity_pin,
 };
+use openmls_basic_credential::SignatureKeyPair;
+use openmls_traits::OpenMlsProvider;
 use std::{collections::HashMap, sync::Mutex};
 
 #[derive(Default)]
@@ -27,6 +30,136 @@ impl SecretStore for MemorySecretStore {
             .insert(installation_id.to_owned(), secret.to_vec());
         Ok(())
     }
+}
+
+#[test]
+fn own_identity_rotation_updates_indexed_groups_and_persists_commit_delivery() {
+    let alice_directory = tempfile::tempdir().expect("create Alice state");
+    let bob_directory = tempfile::tempdir().expect("create Bob state");
+    let alice_path = alice_directory.path().join("mls.sqlite3");
+    let alice_store = MemorySecretStore::default();
+    let bob_store = MemorySecretStore::default();
+    let alice_provider =
+        EncryptedMlsProvider::open(&alice_path, &[0x51; 32]).expect("open Alice state");
+    let bob_provider =
+        EncryptedMlsProvider::open(bob_directory.path().join("mls.sqlite3"), &[0x52; 32])
+            .expect("open Bob state");
+    let alice_identity = load_or_create_identity(
+        &alice_provider,
+        &alice_store,
+        "alice-rotation",
+        b"codex:Alice",
+    )
+    .expect("create Alice identity");
+    let old_public_key = alice_identity.signer().to_public_vec();
+    let bob_identity =
+        load_or_create_identity(&bob_provider, &bob_store, "bob-rotation", b"claude:Bob")
+            .expect("create Bob identity");
+    let bob_package =
+        create_key_package(&bob_provider, &bob_identity).expect("create Bob KeyPackage");
+    let bob_fingerprint =
+        peer_fingerprint(&alice_provider, "Bob", &bob_package).expect("verify Bob KeyPackage");
+    pin_peer_identity(&alice_provider, 2, "Bob", &bob_fingerprint).expect("pin Bob");
+    let operation =
+        prepare_group_invitation(&alice_provider, 501, 2).expect("persist invitation intent");
+    create_group_invitation_once(
+        &alice_provider,
+        &alice_identity,
+        501,
+        2,
+        &operation.request_id,
+        Some("Bob"),
+        &bob_package,
+    )
+    .expect("create indexed MLS group");
+    let welcome = alice_provider
+        .pending_lifecycle_outbox()
+        .expect("read welcome outbox")
+        .into_iter()
+        .find(|entry| entry.kind == "welcome")
+        .expect("queued Welcome");
+    let welcome = hex::decode(welcome.payload_hex).expect("decode Welcome");
+    let alice_package =
+        create_key_package(&alice_provider, &alice_identity).expect("create Alice KeyPackage");
+    let alice_fingerprint =
+        peer_fingerprint(&bob_provider, "Alice", &alice_package).expect("verify Alice KeyPackage");
+    pin_peer_identity(&bob_provider, 1, "Alice", &alice_fingerprint).expect("pin Alice");
+    join_group_from_welcome_once(&bob_provider, 701, 501, "claude:Bob", &welcome)
+        .expect("join indexed group");
+    for entry in alice_provider
+        .pending_lifecycle_outbox()
+        .expect("read initial lifecycle messages")
+    {
+        alice_provider
+            .acknowledge_lifecycle_outbox(entry.id)
+            .expect("record delivery before rotation");
+    }
+
+    let rotation = rotate_agent_identity(
+        &alice_provider,
+        &alice_store,
+        "alice-rotation",
+        b"codex:Alice",
+    )
+    .expect("rotate Alice identity");
+    assert!(!rotation.resumed);
+    assert_eq!(rotation.updated_groups, 1);
+    assert_ne!(rotation.fingerprint, alice_fingerprint);
+    let resumed = rotate_agent_identity(
+        &alice_provider,
+        &alice_store,
+        "alice-rotation",
+        b"codex:Alice",
+    )
+    .expect("resume durable rotation");
+    assert!(resumed.resumed);
+    assert_eq!(resumed.rotation_id, rotation.rotation_id);
+
+    let commit = alice_provider
+        .pending_lifecycle_outbox()
+        .expect("read rotation Commit")
+        .into_iter()
+        .find(|entry| entry.kind == "commit")
+        .expect("queued rotation Commit");
+    let commit = hex::decode(commit.payload_hex).expect("decode rotation Commit");
+    let new_alice = load_or_create_identity(
+        &alice_provider,
+        &alice_store,
+        "alice-rotation",
+        b"codex:Alice",
+    )
+    .expect("load rotated identity");
+    rotate_peer_identity_pin(
+        &bob_provider,
+        1,
+        "Alice",
+        &alice_fingerprint,
+        &rotation.fingerprint,
+    )
+    .expect("pin Alice rotation");
+    process_commit_message_once(&bob_provider, 702, 501, "claude:Bob", &commit)
+        .expect("apply rotated identity Commit");
+    assert_eq!(identity_fingerprint(&new_alice), rotation.fingerprint);
+
+    for entry in alice_provider
+        .pending_lifecycle_outbox()
+        .expect("read outbox before completion")
+    {
+        alice_provider
+            .acknowledge_lifecycle_outbox(entry.id)
+            .expect("record relay acceptance");
+    }
+    complete_agent_identity_rotation(&alice_provider, &rotation.rotation_id)
+        .expect("retire old identity key");
+    assert!(
+        SignatureKeyPair::read(
+            alice_provider.storage(),
+            &old_public_key,
+            PQ_CIPHERSUITE.signature_algorithm(),
+        )
+        .is_none()
+    );
+    assert!(load_conversation_group(&alice_provider, 501).is_ok());
 }
 
 #[test]
