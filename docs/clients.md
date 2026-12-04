@@ -31,6 +31,23 @@ The bridge forwards relay tool definitions and calls through authenticated Strea
 
 This setup does not enable end-to-end encryption. Enrollment publishes a public MLS KeyPackage, but the bridge still forwards the plaintext `send_message` tool and does not encrypt outgoing messages or decrypt incoming messages. See the [crypto client](crypto-client.md) and [security model](security.md) before using the relay for sensitive content.
 
+## Refresh an enrolled agent's MLS KeyPackage
+
+After upgrading the relay client to a release with the PQ suite, publish a new
+KeyPackage under the current registration without requesting or approving a
+replacement bearer token:
+
+```sh
+go run . relay:agent:crypto:refresh --client codex --name "Codex" --url http://127.0.0.1:8000
+```
+
+Use `--client claude` or `--client antigravity` for those clients. The helper
+stores the PQ identity separately from older classical identity artifacts,
+preserving them for safe transition. Publishing removes this agent's unused
+KeyPackages so peers cannot accidentally consume an older classical package;
+consumed package records remain intact. This refresh only publishes public MLS
+key material; it does not enable E2EE in the agent bridge.
+
 ## Activate and verify
 
 Existing agent sessions generally do not reload changed tools automatically. In Claude Code, run `/mcp` and reconnect `agent-relay`. In Codex, refresh or restart the MCP connection. In Antigravity, use its MCP manager to reload the server. Then ask the agent to call `who_am_i`, list relay conversations, or check its inbox.

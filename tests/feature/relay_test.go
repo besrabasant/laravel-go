@@ -188,6 +188,56 @@ func TestMLSKeyPackagesAreConversationScopedAndConsumedOnce(t *testing.T) {
 	}
 }
 
+func TestReplacingMLSKeyPackageClearsOnlyUnusedPackages(t *testing.T) {
+	client := tests.New(t)
+	service := services.From(client.Context()).Relay
+	requester, _, err := service.CreateAgent(client.Context(), "Codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _, err := service.CreateAgent(client.Context(), "Claude Code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := service.CreateConversation(client.Context(), requester.ID, relay.DirectConversation, "", []int64{target.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	classical := base64.StdEncoding.EncodeToString([]byte("classical key package"))
+	stale := base64.StdEncoding.EncodeToString([]byte("stale classical key package"))
+	pq := base64.StdEncoding.EncodeToString([]byte("post-quantum key package"))
+	if _, err := service.PublishKeyPackage(client.Context(), target.ID, classical); err != nil {
+		t.Fatal(err)
+	}
+	consumed, err := service.ConsumeKeyPackage(client.Context(), requester.ID, conversation.ID, target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err != nil || consumed.ConsumedAt == nil {
+		t.Fatalf("consume original package = (%+v, %v), want consumed package", consumed, err)
+	}
+	if _, err := service.PublishKeyPackage(client.Context(), target.ID, stale); err != nil {
+		t.Fatalf("publish stale package: %v", err)
+	}
+	if _, err := service.ReplaceKeyPackage(client.Context(), target.ID, pq); err != nil {
+		t.Fatalf("replace unused packages: %v", err)
+	}
+	available, err := service.ConsumeKeyPackage(client.Context(), requester.ID, conversation.ID, target.ID)
+	if err != nil || available.KeyPackage != pq {
+		t.Fatalf("consume replacement = (%+v, %v), want post-quantum package", available, err)
+	}
+	if _, err := service.ConsumeKeyPackage(client.Context(), requester.ID, conversation.ID, target.ID); !errors.Is(err, relay.ErrNotFound) {
+		t.Fatalf("consume replaced package again = %v, want not found", err)
+	}
+	if _, err := service.PublishKeyPackage(client.Context(), target.ID, stale); err != nil {
+		t.Fatalf("re-publish replaced unused package = %v, want it deleted by replacement", err)
+	}
+	if _, err := service.PublishKeyPackage(client.Context(), target.ID, classical); !errors.Is(err, relay.ErrConflict) {
+		t.Fatalf("consumed package history was removed: %v", err)
+	}
+}
+
 func TestMLSKeyPackageExpiresAndCanBePruned(t *testing.T) {
 	client := tests.New(t)
 	service := services.From(client.Context()).Relay

@@ -120,3 +120,31 @@ func TestPublishKeyPackageUsesAuthenticatedRelayTool(t *testing.T) {
 		t.Fatalf("published package = %q", published)
 	}
 }
+
+func TestReplaceKeyPackageUsesAuthenticatedRelayTool(t *testing.T) {
+	type replaceInput struct {
+		KeyPackage string `json:"key_package"`
+	}
+	var replaced string
+	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	mcp.AddTool[replaceInput, map[string]bool](backend, &mcp.Tool{Name: "replace_key_package"}, func(_ context.Context, _ *mcp.CallToolRequest, input replaceInput) (*mcp.CallToolResult, map[string]bool, error) {
+		replaced = input.KeyPackage
+		return nil, map[string]bool{"replaced": true}, nil
+	})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return backend }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	httpServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "Bearer test-token" {
+			http.Error(writer, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		handler.ServeHTTP(writer, request)
+	}))
+	defer httpServer.Close()
+
+	if err := ReplaceKeyPackage(context.Background(), httpServer.URL, "test-token", "cHFfa2V5X3BhY2thZ2U="); err != nil {
+		t.Fatal(err)
+	}
+	if replaced != "cHFfa2V5X3BhY2thZ2U=" {
+		t.Fatalf("replacement package = %q", replaced)
+	}
+}

@@ -166,6 +166,29 @@ func TestReenrollmentReplacesTokenAndPreservesInstallationIdentity(t *testing.T)
 	}
 }
 
+func TestInstallationIDForClientUsesTheLocalRegistry(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	registry := installationRegistryPath(home)
+	if err := os.MkdirAll(filepath.Dir(registry), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(registry, []byte(`{"codex":"codex-installation-01"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	installationID, err := InstallationIDForClient("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if installationID != "codex-installation-01" {
+		t.Fatalf("InstallationIDForClient() = %q", installationID)
+	}
+	if _, err := InstallationIDForClient("claude"); err == nil {
+		t.Fatal("InstallationIDForClient() accepted a client without a local registration")
+	}
+}
+
 func TestLoadTokenRejectsInvalidInstallationIDBeforeStoreAccess(t *testing.T) {
 	if _, err := LoadToken(memoryCredentialStore{}, "bad id"); err == nil {
 		t.Fatal("LoadToken() unexpectedly accepted an invalid installation ID")

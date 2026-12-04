@@ -15,14 +15,14 @@ func installAgentCryptoHelper() (string, error) {
 		return "", fmt.Errorf("find user home: %w", err)
 	}
 	name := "agent-relay-crypto"
-	directory := filepath.Join(home, ".local", "bin")
+	directory := filepath.Join(home, ".local", "lib", "agent-relay", "crypto-pq-draft-v1")
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 		base := os.Getenv("LOCALAPPDATA")
 		if base == "" {
 			return "", fmt.Errorf("LOCALAPPDATA is not set")
 		}
-		directory = filepath.Join(base, "Programs", "AgentRelay")
+		directory = filepath.Join(base, "Programs", "AgentRelay", "crypto-pq-draft-v1")
 	}
 	destination := filepath.Join(directory, name)
 	if err := os.MkdirAll(directory, 0700); err != nil {

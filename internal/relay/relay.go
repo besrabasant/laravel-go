@@ -101,6 +101,7 @@ type MessageStore interface {
 
 type KeyPackageStore interface {
 	PublishKeyPackage(context.Context, int64, string, string, time.Time, time.Time) (MLSKeyPackage, error)
+	ReplaceKeyPackage(context.Context, int64, string, string, time.Time, time.Time) (MLSKeyPackage, error)
 	ConsumeKeyPackage(context.Context, int64, time.Time) (MLSKeyPackage, error)
 	PruneKeyPackages(context.Context, time.Time) (int64, error)
 }
@@ -250,6 +251,14 @@ func (s *Service) SendEncryptedMessage(ctx context.Context, senderID, conversati
 }
 
 func (s *Service) PublishKeyPackage(ctx context.Context, agentID int64, encoded string) (MLSKeyPackage, error) {
+	return s.publishKeyPackage(ctx, agentID, encoded, false)
+}
+
+func (s *Service) ReplaceKeyPackage(ctx context.Context, agentID int64, encoded string) (MLSKeyPackage, error) {
+	return s.publishKeyPackage(ctx, agentID, encoded, true)
+}
+
+func (s *Service) publishKeyPackage(ctx context.Context, agentID int64, encoded string, replace bool) (MLSKeyPackage, error) {
 	if agentID <= 0 {
 		return MLSKeyPackage{}, ErrForbidden
 	}
@@ -266,6 +275,9 @@ func (s *Service) PublishKeyPackage(ctx context.Context, agentID int64, encoded 
 
 	hash := sha256.Sum256(wire)
 	now := date.Now(ctx)
+	if replace {
+		return s.keyPackages.ReplaceKeyPackage(ctx, agentID, hex.EncodeToString(hash[:]), encoded, now.Add(7*24*time.Hour), now)
+	}
 	return s.keyPackages.PublishKeyPackage(ctx, agentID, hex.EncodeToString(hash[:]), encoded, now.Add(7*24*time.Hour), now)
 }
 

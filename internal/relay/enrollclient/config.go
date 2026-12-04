@@ -124,6 +124,25 @@ func LoadToken(store CredentialStore, installationID string) (string, error) {
 	return store.Get(installationID)
 }
 
+func InstallationIDForClient(client string) (string, error) {
+	if client != "codex" && client != "claude" && client != "antigravity" {
+		return "", fmt.Errorf("unsupported client %q", client)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("find user home: %w", err)
+	}
+	installations, err := readInstallations(installationRegistryPath(home))
+	if err != nil {
+		return "", err
+	}
+	installationID := installations[client]
+	if installationID == "" {
+		return "", fmt.Errorf("%s is not registered on this host", client)
+	}
+	return installationID, nil
+}
+
 func newInstallationID() (string, error) {
 	value := make([]byte, 24)
 	if _, err := rand.Read(value); err != nil {

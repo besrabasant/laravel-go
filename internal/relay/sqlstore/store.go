@@ -54,6 +54,31 @@ func (*Store) PublishKeyPackage(ctx context.Context, agentID int64, hash, encode
 	return result, nil
 }
 
+func (*Store) ReplaceKeyPackage(ctx context.Context, agentID int64, hash, encoded string, expiresAt, now time.Time) (relay.MLSKeyPackage, error) {
+	var result relay.MLSKeyPackage
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		if _, err := db.Table("relay_key_packages").
+			WhereEq("agent_id", agentID).
+			WhereNull("consumed_at").
+			Delete(ctx); err != nil {
+			return err
+		}
+		id, err := db.Table("relay_key_packages").InsertGetID(ctx, db.Values{
+			"agent_id": agentID, "package_hash": hash, "key_package": encoded,
+			"expires_at": expiresAt, "created_at": now, "updated_at": now,
+		})
+		if err != nil {
+			return err
+		}
+		result = relay.MLSKeyPackage{ID: id, AgentID: agentID, KeyPackage: encoded, ExpiresAt: expiresAt, CreatedAt: now}
+		return nil
+	})
+	if err != nil {
+		return relay.MLSKeyPackage{}, fmt.Errorf("replace relay MLS KeyPackage: %w", err)
+	}
+	return result, nil
+}
+
 func (*Store) ConsumeKeyPackage(ctx context.Context, agentID int64, now time.Time) (relay.MLSKeyPackage, error) {
 	var result relay.MLSKeyPackage
 	err := db.TransactionWithAttempts(ctx, 3, func(ctx context.Context) error {

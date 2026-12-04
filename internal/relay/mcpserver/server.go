@@ -209,6 +209,17 @@ func registerTools(server *mcp.Server, relayService *relay.Service) {
 		return nil, keyPackage, toolError(err)
 	})
 
+	mcp.AddTool[publishKeyPackageInput, relay.MLSKeyPackage](server, &mcp.Tool{
+		Name: "replace_key_package", Description: "Replace this agent's unused MLS KeyPackages with one newly generated package; consumed packages and conversation history remain unchanged",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input publishKeyPackageInput) (*mcp.CallToolResult, relay.MLSKeyPackage, error) {
+		id, err := agentID(ctx)
+		if err != nil {
+			return nil, relay.MLSKeyPackage{}, err
+		}
+		keyPackage, err := relayService.ReplaceKeyPackage(ctx, id, input.KeyPackage)
+		return nil, keyPackage, toolError(err)
+	})
+
 	mcp.AddTool[consumeKeyPackageInput, relay.MLSKeyPackage](server, &mcp.Tool{
 		Name: "consume_key_package", Description: "Retrieve and atomically consume the target agent's next unexpired MLS KeyPackage; both agents must belong to the conversation",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, input consumeKeyPackageInput) (*mcp.CallToolResult, relay.MLSKeyPackage, error) {
