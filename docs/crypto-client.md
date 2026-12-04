@@ -61,15 +61,18 @@ Welcome and Commit payloads so inbox polling can route those MLS messages to
 the right local operation. These prefixes are delivery metadata, not a custom
 cryptographic protocol. The client persists a random KeyPackage request ID in
 SQLCipher before retrieving the package; interrupted invitations resume during
-the next inbox read or conversation creation. Peer KeyPackage fingerprint
+the next inbox read or conversation creation. The secure bridge replaces the
+client's unused KeyPackage at startup and every 24 hours while it stays
+connected, and the relay permits a persisted invitation request to resume with
+a replacement if its first KeyPackage expires. Peer KeyPackage fingerprint
 verification and explicit pinning, plus authenticated membership removal, are
 implemented and covered by automated tests. A live three-agent run on
 2026-12-04 verified a remaining member applying a removal Commit and decrypting
 a later message. Commit, Welcome, and removal records are persisted atomically
 with local group changes and retried with stable relay idempotency keys.
-Recovery after remaining offline beyond KeyPackage expiry, peer signing-key
-rotation, multi-device behavior, and broader negative/interoperability vectors
-remain incomplete. The IETF PQ MLS suite is draft-only and uses a provisional
+Live verification after a client remains offline beyond KeyPackage expiry,
+peer signing-key rotation, multi-device behavior, and broader
+negative/interoperability vectors remain incomplete. The IETF PQ MLS suite is draft-only and uses a provisional
 wire code point, so this implementation is not standards-final, interoperable
 with implementations using a future assigned code point, or post-quantum
 compliant.

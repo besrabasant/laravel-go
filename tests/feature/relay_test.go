@@ -248,6 +248,51 @@ func TestMLSKeyPackagesAreConversationScopedAndConsumedOnce(t *testing.T) {
 	}
 }
 
+func TestExpiredConsumedKeyPackageRequestRecoversWithReplacementPackage(t *testing.T) {
+	client := tests.New(t)
+	service := services.From(client.Context()).Relay
+	requester, _, err := service.CreateAgent(client.Context(), "Codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _, err := service.CreateAgent(client.Context(), "Claude Code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := service.CreateConversation(client.Context(), requester.ID, relay.DirectConversation, "", []int64{target.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstPackage := base64.StdEncoding.EncodeToString([]byte("first signed OpenMLS key package"))
+	first, err := service.PublishKeyPackage(client.Context(), target.ID, firstPackage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requestID := strings.Repeat("b", 64)
+	consumed, err := service.ConsumeKeyPackageRequest(client.Context(), requester.ID, conversation.ID, target.ID, requestID)
+	if err != nil || consumed.ID != first.ID {
+		t.Fatalf("initial KeyPackage consumption = (%+v, %v), want package %d", consumed, err, first.ID)
+	}
+	client.Travel(8 * 24 * time.Hour)
+	if _, err := service.ConsumeKeyPackageRequest(client.Context(), requester.ID, conversation.ID, target.ID, requestID); !errors.Is(err, relay.ErrNotFound) {
+		t.Fatalf("expired invitation without a replacement package = %v, want not found", err)
+	}
+
+	replacementPackage := base64.StdEncoding.EncodeToString([]byte("replacement signed OpenMLS key package"))
+	replacement, err := service.PublishKeyPackage(client.Context(), target.ID, replacementPackage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := service.ConsumeKeyPackageRequest(client.Context(), requester.ID, conversation.ID, target.ID, requestID)
+	if err != nil || recovered.ID != replacement.ID || recovered.KeyPackage != replacementPackage {
+		t.Fatalf("expired invitation recovery = (%+v, %v), want replacement package %d", recovered, err, replacement.ID)
+	}
+	retried, err := service.ConsumeKeyPackageRequest(client.Context(), requester.ID, conversation.ID, target.ID, requestID)
+	if err != nil || retried.ID != replacement.ID || retried.KeyPackage != replacementPackage {
+		t.Fatalf("retry after package recovery = (%+v, %v), want same replacement package %d", retried, err, replacement.ID)
+	}
+}
+
 func TestReplacingMLSKeyPackageClearsOnlyUnusedPackages(t *testing.T) {
 	client := tests.New(t)
 	service := services.From(client.Context()).Relay

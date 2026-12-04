@@ -4,7 +4,7 @@
 
 The relay authenticates MCP requests with revocable bearer tokens and should be exposed over HTTPS. Relay MCP no longer exposes a plaintext `send_message` tool. The secure local bridge encrypts sends before they reach the `send_encrypted_message` transport, which stores the MLS envelope as opaque ciphertext. Previously stored plaintext messages remain readable only through the history/inbox APIs, where the secure bridge rejects them rather than presenting them as protected.
 
-The bridge now routes conversation creation, encrypted sends, local inbox decryption, and member removal through MLS. The local client creates and merges the signed MLS removal Commit before queueing it in the encrypted lifecycle outbox. The relay accepts removal only from the conversation creator and atomically stores the Commit, removes the target membership, and clears that target's pending receipts. Remaining members receive the Commit through the durable inbox. A live three-agent test verified first-contact fingerprint matching and pins, Welcome/Commit processing, application-message delivery to two recipients, removal of one recipient, Commit processing by the remaining recipient, and successful decryption of a later application message by that remaining recipient. The removed recipient had no membership or receipt for the later message. Peer signing-key rotation, recovery after a recipient's KeyPackage expires, and finalized post-quantum suite interoperability remain outstanding.
+The bridge now routes conversation creation, encrypted sends, local inbox decryption, and member removal through MLS. The local client creates and merges the signed MLS removal Commit before queueing it in the encrypted lifecycle outbox. The relay accepts removal only from the conversation creator and atomically stores the Commit, removes the target membership, and clears that target's pending receipts. Remaining members receive the Commit through the durable inbox. A live three-agent test verified first-contact fingerprint matching and pins, Welcome/Commit processing, application-message delivery to two recipients, removal of one recipient, Commit processing by the remaining recipient, and successful decryption of a later application message by that remaining recipient. The removed recipient had no membership or receipt for the later message. Peer signing-key rotation, live recovery after a recipient's KeyPackage expires, and finalized post-quantum suite interoperability remain outstanding.
 
 ## Required production boundary
 
@@ -57,19 +57,19 @@ delivery in the same SQLite transaction, then retries with stable relay
 idempotency keys. The client persists a request ID before KeyPackage
 consumption and replays it after restart; it verifies each signed package's
 basic credential against the intended agent name before adding that member.
-Offline recovery after package expiry still needs a defined protocol.
+Expired-package recovery is defined: the inviter reuses its durable request ID, the relay allows a fresh KeyPackage to replace an expired consumed package for that same requester and conversation, and the returning client refreshes packages automatically. The complete long-offline flow has not yet been verified between live agents.
 Removal is restricted to the conversation creator and uses local MLS Commit
 generation; relay removal and pending-receipt cleanup are transactional. The
 relay cannot validate the MLS Commit without opening the ciphertext boundary,
 so recipients authenticate and apply it before later application messages.
-Remaining security work includes peer signing-key rotation, offline recovery
-after KeyPackage expiry, key recovery/multi-device semantics, broader
+Remaining security work includes peer signing-key rotation, live validation of
+offline recovery after KeyPackage expiry, key recovery/multi-device semantics, broader
 negative/interoperability vectors, and review of the data retention boundary.
 Do not claim production readiness.
 
 Before production use, recover all crash points across the relay/local storage
-boundary, define multi-device behavior, finish offline KeyPackage recovery,
-and review key backup/restore and incident procedures. The database and
+boundary, define multi-device behavior, live-verify offline KeyPackage
+recovery, and review key backup/restore and incident procedures. The database and
 internal service paths also need a forward-only migration that prevents new
 plaintext rows while defining how existing plaintext history, logs, traces,
 backups, and retention are handled.
@@ -83,6 +83,8 @@ backups, and retention are handled.
 - [x] Live first-contact checks matched each peer's signed KeyPackage fingerprint against the fingerprint queried from that peer installation; all three peer pairs were pinned.
 - [x] Live three-agent removal verified that a remaining member applies the MLS Commit and decrypts a later message, while the removed agent receives no later message.
 - [x] A pending removal survived a relay restart and was accepted by the replacement relay process from the local encrypted outbox.
+- [x] Exact KeyPackage request retries return the original unexpired package; a feature test verifies an expired package request resumes with a freshly published replacement.
+- [x] The secure bridge refreshes its KeyPackage when it starts and every 24 hours while connected.
 - [ ] Offline-member recovery after prolonged absence and KeyPackage expiry is verified.
 - [ ] The MLS PQ ciphersuite wire code point is finalized and interoperable across independent implementations.
 - [ ] Production key recovery, backup/restore, and incident procedures are independently reviewed.

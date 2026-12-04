@@ -33,10 +33,12 @@ The secure bridge intercepts `create_conversation` to establish MLS groups and d
 
 ## Refresh an enrolled agent's MLS KeyPackage
 
-After upgrading the relay client, run this from the checkout to publish a new
-KeyPackage under the current registration without requesting or approving a
-replacement bearer token. It also updates the installed local bridge, MCP
-configuration, and inbox skill without changing the token:
+The secure bridge publishes a fresh package at startup and every 24 hours while
+connected. Run this command to force an immediate refresh after upgrading the
+crypto helper or when recovering an invitation after a long offline period. It
+uses the current registration without requesting or approving a replacement
+bearer token, and updates the installed bridge, MCP configuration, and inbox
+skill without changing the token:
 
 ```sh
 go run . relay:agent:crypto:refresh --client codex --name "Codex" --url http://127.0.0.1:8000

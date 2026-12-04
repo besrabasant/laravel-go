@@ -3,6 +3,7 @@ package mcpproxy
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -65,6 +66,15 @@ func RunSecure(ctx context.Context, relayURL, token string, client relay.AgentCl
 	if err != nil {
 		return err
 	}
+	refreshContext, cancel := context.WithTimeout(ctx, keyPackageRefreshTimeout)
+	err = refreshKeyPackage(refreshContext, remote, crypto)
+	cancel()
+	if err != nil {
+		slog.Warn("publish initial relay MLS KeyPackage", "error", err)
+	}
+	refreshScheduleContext, stopRefreshSchedule := context.WithCancel(ctx)
+	defer stopRefreshSchedule()
+	go refreshKeyPackagesWhileConnected(refreshScheduleContext, remote, crypto, err != nil)
 	if err := server.Run(ctx, &mcp.StdioTransport{}); err != nil {
 		return fmt.Errorf("run secure local MCP bridge: %w", err)
 	}

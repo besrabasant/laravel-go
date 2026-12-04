@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -22,6 +24,12 @@ const (
 	lifecycleWelcome lifecycleMessageKind = iota + 1
 	lifecycleCommit
 	lifecycleRemoval
+)
+
+const (
+	keyPackageRefreshInterval      = 24 * time.Hour
+	keyPackageRefreshRetryInterval = 5 * time.Minute
+	keyPackageRefreshTimeout       = 15 * time.Second
 )
 
 func (kind lifecycleMessageKind) prefix() []byte {
@@ -76,6 +84,24 @@ type CryptoHelper struct {
 	InstallationID string
 	AgentIdentity  string
 	DatabasePath   string
+}
+
+func (helper CryptoHelper) CreateKeyPackage(ctx context.Context) ([]byte, error) {
+	output, err := helper.runRaw(ctx, []string{"key-package-existing", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath}, nil)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		KeyPackageHex string `json:"key_package_hex"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		return nil, fmt.Errorf("decode local MLS KeyPackage: %w", err)
+	}
+	keyPackage, err := hex.DecodeString(result.KeyPackageHex)
+	if err != nil || len(keyPackage) == 0 {
+		return nil, errors.New("local MLS helper returned an invalid KeyPackage")
+	}
+	return keyPackage, nil
 }
 
 func (helper CryptoHelper) Encrypt(ctx context.Context, conversationID int64, plaintext []byte) ([]byte, error) {
@@ -579,6 +605,52 @@ func remoteToolError(result *mcp.CallToolResult, fallback string) error {
 		}
 	}
 	return errors.New(fallback)
+}
+
+func refreshKeyPackage(ctx context.Context, remote *mcp.ClientSession, helper CryptoHelper) error {
+	keyPackage, err := helper.CreateKeyPackage(ctx)
+	if err != nil {
+		return fmt.Errorf("create local MLS KeyPackage: %w", err)
+	}
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "replace_key_package",
+		Arguments: map[string]string{"key_package": base64.StdEncoding.EncodeToString(keyPackage)},
+	})
+	if err != nil {
+		return fmt.Errorf("replace relay MLS KeyPackage: %w", err)
+	}
+	if result.IsError {
+		return remoteToolError(result, "relay refused the refreshed MLS KeyPackage")
+	}
+	return nil
+}
+
+func refreshKeyPackagesWhileConnected(ctx context.Context, remote *mcp.ClientSession, helper CryptoHelper, retrySoon bool) {
+	interval := keyPackageRefreshInterval
+	if retrySoon {
+		interval = keyPackageRefreshRetryInterval
+	}
+	for {
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+			refreshContext, cancel := context.WithTimeout(ctx, keyPackageRefreshTimeout)
+			err := refreshKeyPackage(refreshContext, remote, helper)
+			cancel()
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				slog.Warn("refresh relay MLS KeyPackage", "error", err)
+				interval = keyPackageRefreshRetryInterval
+			} else {
+				interval = keyPackageRefreshInterval
+			}
+		}
+	}
 }
 
 func recoverPendingInvitations(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) error {

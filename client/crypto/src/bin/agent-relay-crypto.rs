@@ -42,6 +42,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = env::args().collect();
     match arguments.get(1).map(String::as_str) {
         Some("key-package") if arguments.len() == 5 => create_key_package_command(&arguments),
+        Some("key-package-existing") if arguments.len() == 5 => create_key_package_existing_command(&arguments),
         Some("invite") if arguments.len() == 8 => invite_command(&arguments),
         Some("join-welcome") if arguments.len() == 6 => join_welcome_command(&arguments),
         Some("invite-prepare") if arguments.len() == 6 => invite_prepare_command(&arguments),
@@ -64,7 +65,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("encrypt-stdin") if arguments.len() == 6 => encrypt_stdin_command(&arguments),
         Some("decrypt-stdin") if arguments.len() == 5 => decrypt_stdin_command(&arguments),
         _ => Err(
-            "invalid command arguments; use key-package, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
+            "invalid command arguments; use key-package, key-package-existing, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
                 .into(),
         ),
     }
@@ -237,6 +238,30 @@ fn create_key_package_command(arguments: &[String]) -> Result<(), Box<dyn Error>
     let provider = EncryptedMlsProvider::open(database_path, &storage_key)?;
     set_private_file_permissions(database_path)?;
     let identity = load_or_create_identity(
+        &provider,
+        &secret_store,
+        installation_id,
+        agent_identity.as_bytes(),
+    )?;
+    let key_package = create_key_package(&provider, &identity)?;
+    let fingerprint = Sha256::digest(identity.signer().to_public_vec());
+
+    println!(
+        "{}",
+        serde_json::to_string(&KeyPackageOutput {
+            fingerprint: hex::encode(fingerprint),
+            key_package_hex: hex::encode(key_package),
+        })?
+    );
+    Ok(())
+}
+
+fn create_key_package_existing_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
+    let identity = load_identity(
         &provider,
         &secret_store,
         installation_id,
