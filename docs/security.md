@@ -82,7 +82,7 @@ not suitable for this project's stable-release policy. The available Go MLS
 implementation still implements draft-06 and its observed Welcome failure
 confirms that combining it with OpenMLS 0.9.2 has high integration cost without
 interoperability. No maintained stable MLS implementation supporting the
-current draft and finalized wire assignment was found. Splitting relay/storage
+current PQ draft was found, and no finalized wire assignment exists. Splitting relay/storage
 and MLS duties across libraries would add persistence, identity, and recovery
 adapters without fixing the incompatible wire definition. Copying OpenMLS's
 protocol state machine would create a security-critical fork that must track
@@ -96,6 +96,13 @@ or MLS verification scripts exist today, so there are no scripts to update;
 the reproducible checks are documented below and in [Local cryptography client](crypto-client.md).
 See [library-selection guidance](../AGENTS.md#conventions) for dependency and
 fork criteria.
+
+The separately reviewed [`trevex/mls-go`](https://github.com/trevex/mls-go)
+project implements RFC 9420 and advertises an X-Wing hybrid suite at private
+code point `0xF001`; its published interoperability result covers classical
+suite `0x0001`, not that hybrid suite. It is therefore not a drop-in for the
+IETF ML-KEM MLS draft or a finalized IANA suite. This additional implementation
+does not close the PQ interoperability gate.
 
 ## Implementation direction
 
