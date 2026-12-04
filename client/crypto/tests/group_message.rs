@@ -1,8 +1,9 @@
 use agent_relay_crypto::{
     EncryptedMlsProvider, SecretStore, add_member_to_group, conversation_group_id,
-    create_group_with_member, create_key_package, decrypt_application_message,
-    decrypt_application_message_once, encrypt_application_message, join_group_from_welcome,
-    load_or_create_identity, process_commit_message,
+    create_group_member_removal, create_group_with_member, create_key_package,
+    decrypt_application_message, decrypt_application_message_once, encrypt_application_message,
+    join_group_from_welcome, load_conversation_group, load_or_create_identity,
+    process_commit_message,
 };
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -159,6 +160,33 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
         decrypt_application_message(&mut carol_group, &carol_provider, &post_commit_wire)
             .expect("Carol starts in the updated group"),
         b"The group membership was updated."
+    );
+
+    create_group_member_removal(&alice_provider, &alice_identity, 1, 2, "agent-claude")
+        .expect("remove Bob from the group and durably queue the Commit");
+    let pending = alice_provider
+        .pending_lifecycle_outbox()
+        .expect("read removal outbox");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].kind, "removal");
+    let removal_commit = hex::decode(&pending[0].payload_hex).expect("decode queued Commit");
+    process_commit_message(&mut bob_group, &bob_provider, &removal_commit)
+        .expect("Bob authenticates the removal Commit");
+    process_commit_message(&mut carol_group, &carol_provider, &removal_commit)
+        .expect("Carol authenticates the removal Commit");
+    let mut alice_group = load_conversation_group(&alice_provider, 1).expect("reload Alice group");
+    let after_removal = encrypt_application_message(
+        &mut alice_group,
+        &alice_provider,
+        alice_identity.signer(),
+        b"Only remaining members may read this.",
+    )
+    .expect("encrypt after removal");
+    assert!(decrypt_application_message(&mut bob_group, &bob_provider, &after_removal).is_err());
+    assert_eq!(
+        decrypt_application_message(&mut carol_group, &carol_provider, &after_removal)
+            .expect("remaining member decrypts post-removal message"),
+        b"Only remaining members may read this."
     );
 
     let mut mallory_group = MlsGroup::new(

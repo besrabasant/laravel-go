@@ -1,8 +1,10 @@
 use openmls::prelude::*;
 use openmls_traits::OpenMlsProvider;
 use rusqlite::OptionalExtension;
+use sha2::{Digest, Sha256};
 use tls_codec::{Deserialize, Serialize as TlsSerialize};
 
+use crate::outbox::LifecycleMessageKind;
 use crate::{AgentIdentity, EncryptedMlsProvider, PQ_CIPHERSUITE, outbox, receipts};
 
 #[derive(Debug, thiserror::Error)]
@@ -29,6 +31,15 @@ pub enum GroupError {
     InvalidRecipientIdentity,
     #[error("recipient MLS KeyPackage uses an unsupported ciphersuite")]
     UnsupportedCiphersuite,
+    #[error(
+        "peer {agent_name} is not pinned; verify fingerprint {fingerprint} out of band, then pin it"
+    )]
+    UnverifiedPeer {
+        agent_name: String,
+        fingerprint: String,
+    },
+    #[error("peer {agent_id} already has a different pinned fingerprint")]
+    PeerPinConflict { agent_id: u64 },
 }
 
 #[derive(Clone, Copy)]
@@ -60,6 +71,56 @@ pub struct PendingInvitation {
     pub request_id: String,
     pub conversation_id: u64,
     pub target_agent_id: u64,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct PeerInspectionOperation {
+    pub request_id: String,
+}
+
+pub fn prepare_peer_inspection(
+    provider: &EncryptedMlsProvider,
+    conversation_id: u64,
+    target_agent_id: u64,
+) -> Result<PeerInspectionOperation, GroupError> {
+    if conversation_id == 0 || target_agent_id == 0 {
+        return Err(GroupError::Outbox(
+            "conversation and target IDs must be positive".into(),
+        ));
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    if let Some(request_id) = transaction.query_row(
+        "SELECT request_id FROM agent_relay_peer_inspections WHERE conversation_id = ?1 AND target_agent_id = ?2",
+        rusqlite::params![conversation_id, target_agent_id], |row| row.get::<_, String>(0),
+    ).optional().map_err(|error| GroupError::Outbox(error.to_string()))? {
+        transaction.commit().map_err(|error| GroupError::Outbox(error.to_string()))?;
+        return Ok(PeerInspectionOperation { request_id });
+    }
+    let mut random = [0u8; 32];
+    getrandom::fill(&mut random).map_err(|error| GroupError::Outbox(error.to_string()))?;
+    let request_id = hex::encode(random);
+    transaction.execute(
+        "INSERT INTO agent_relay_peer_inspections (conversation_id, target_agent_id, request_id) VALUES (?1, ?2, ?3)",
+        rusqlite::params![conversation_id, target_agent_id, request_id],
+    ).map_err(|error| GroupError::Outbox(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    Ok(PeerInspectionOperation { request_id })
+}
+
+pub fn complete_peer_inspection(
+    provider: &EncryptedMlsProvider,
+    conversation_id: u64,
+    target_agent_id: u64,
+) -> Result<(), GroupError> {
+    provider.connection.execute(
+        "DELETE FROM agent_relay_peer_inspections WHERE conversation_id = ?1 AND target_agent_id = ?2",
+        rusqlite::params![conversation_id, target_agent_id],
+    ).map_err(|error| GroupError::Outbox(error.to_string()))?;
+    Ok(())
 }
 
 pub fn pending_group_invitations(
@@ -177,16 +238,46 @@ pub fn create_group_invitation_once(
         return Ok(false);
     }
     if let Some(expected_name) = expected_agent_name {
-        validate_recipient_identity(provider, expected_name, key_package_bytes)?;
+        let fingerprint = peer_fingerprint(provider, expected_name, key_package_bytes)?;
+        let pinned: Option<(String, String)> = provider
+            .connection
+            .query_row(
+                "SELECT agent_name, fingerprint FROM agent_relay_peer_pins WHERE agent_id = ?1",
+                [target_agent_id as i64],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
+        if pinned
+            .as_ref()
+            .is_none_or(|(name, current)| name != expected_name || current != &fingerprint)
+        {
+            return Err(GroupError::UnverifiedPeer {
+                agent_name: expected_name.to_owned(),
+                fingerprint,
+            });
+        }
     }
     match load_conversation_group(provider, conversation_id) {
         Ok(mut group) => {
             let (commit, welcome) =
                 add_member_to_group(provider, identity, &mut group, key_package_bytes)?;
-            outbox::enqueue(&transaction, conversation_id, target_agent_id, 2, &commit)
-                .map_err(|error| GroupError::Outbox(error.to_string()))?;
-            outbox::enqueue(&transaction, conversation_id, target_agent_id, 1, &welcome)
-                .map_err(|error| GroupError::Outbox(error.to_string()))?;
+            outbox::enqueue(
+                &transaction,
+                conversation_id,
+                target_agent_id,
+                LifecycleMessageKind::Commit,
+                &commit,
+            )
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
+            outbox::enqueue(
+                &transaction,
+                conversation_id,
+                target_agent_id,
+                LifecycleMessageKind::Welcome,
+                &welcome,
+            )
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
         }
         Err(GroupError::GroupNotFound) => {
             let (_, welcome) = create_group_with_member(
@@ -195,8 +286,14 @@ pub fn create_group_invitation_once(
                 conversation_group_id(conversation_id),
                 key_package_bytes,
             )?;
-            outbox::enqueue(&transaction, conversation_id, target_agent_id, 1, &welcome)
-                .map_err(|error| GroupError::Outbox(error.to_string()))?;
+            outbox::enqueue(
+                &transaction,
+                conversation_id,
+                target_agent_id,
+                LifecycleMessageKind::Welcome,
+                &welcome,
+            )
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
         }
         Err(error) => return Err(error),
     }
@@ -210,11 +307,60 @@ pub fn create_group_invitation_once(
     Ok(true)
 }
 
-fn validate_recipient_identity(
+pub fn create_group_member_removal(
+    provider: &EncryptedMlsProvider,
+    identity: &AgentIdentity,
+    conversation_id: u64,
+    target_agent_id: u64,
+    expected_agent_name: &str,
+) -> Result<(), GroupError> {
+    if conversation_id == 0 || target_agent_id == 0 || expected_agent_name.trim().is_empty() {
+        return Err(GroupError::Outbox(
+            "valid conversation, target, and agent name are required".into(),
+        ));
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    let mut group = load_conversation_group(provider, conversation_id)?;
+    let target_index = group
+        .members()
+        .find(|member| {
+            let credential = member.credential.serialized_content();
+            std::str::from_utf8(credential).is_ok_and(|identity| {
+                identity == expected_agent_name
+                    || identity.ends_with(&format!(":{expected_agent_name}"))
+            })
+        })
+        .map(|member| member.index)
+        .ok_or(GroupError::InvalidRecipientIdentity)?;
+    let (commit, _, _) = group
+        .remove_members(provider, identity.signer(), &[target_index])
+        .map_err(|error| GroupError::AddMember(error.to_string()))?;
+    group
+        .merge_pending_commit(provider)
+        .map_err(|error| GroupError::AddMember(error.to_string()))?;
+    let payload = commit
+        .tls_serialize_detached()
+        .map_err(|error| GroupError::Serialize(error.to_string()))?;
+    outbox::enqueue(
+        &transaction,
+        conversation_id,
+        target_agent_id,
+        LifecycleMessageKind::Removal,
+        &payload,
+    )
+    .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| GroupError::Outbox(error.to_string()))
+}
+
+pub fn peer_fingerprint(
     provider: &EncryptedMlsProvider,
     expected_name: &str,
     key_package_bytes: &[u8],
-) -> Result<(), GroupError> {
+) -> Result<String, GroupError> {
     let key_package = KeyPackageIn::tls_deserialize_exact(key_package_bytes)
         .map_err(|error| GroupError::KeyPackage(error.to_string()))?
         .validate(provider.crypto(), ProtocolVersion::Mls10)
@@ -234,7 +380,54 @@ fn validate_recipient_identity(
     if AgentClient::parse(client).is_none() || name != expected_name {
         return Err(GroupError::InvalidRecipientIdentity);
     }
-    Ok(())
+    Ok(hex::encode(Sha256::digest(
+        key_package.leaf_node().signature_key().as_slice(),
+    )))
+}
+
+pub fn pin_peer_identity(
+    provider: &EncryptedMlsProvider,
+    agent_id: u64,
+    agent_name: &str,
+    fingerprint: &str,
+) -> Result<(), GroupError> {
+    let canonical_fingerprint = hex::decode(fingerprint)
+        .ok()
+        .is_some_and(|bytes| bytes.len() == 32 && hex::encode(bytes) == fingerprint);
+    if agent_id == 0
+        || agent_name.trim().is_empty()
+        || fingerprint.len() != 64
+        || !canonical_fingerprint
+    {
+        return Err(GroupError::Outbox(
+            "peer ID, name, and 64-character SHA-256 fingerprint are required".into(),
+        ));
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    let existing: Option<(String, String)> = transaction
+        .query_row(
+            "SELECT agent_name, fingerprint FROM agent_relay_peer_pins WHERE agent_id = ?1",
+            [agent_id as i64],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    if let Some((existing_name, existing_fingerprint)) = existing {
+        if existing_name != agent_name || existing_fingerprint != fingerprint {
+            return Err(GroupError::PeerPinConflict { agent_id });
+        }
+    } else {
+        transaction.execute(
+            "INSERT INTO agent_relay_peer_pins (agent_id, agent_name, fingerprint) VALUES (?1, ?2, ?3)",
+            rusqlite::params![agent_id, agent_name, fingerprint],
+        )
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    }
+    transaction
+        .commit()
+        .map_err(|error| GroupError::Outbox(error.to_string()))
 }
 
 /// Create a post-quantum MLS group, add one member from their signed KeyPackage,
@@ -334,6 +527,7 @@ pub fn join_group_from_welcome_once(
     provider: &EncryptedMlsProvider,
     message_id: i64,
     conversation_id: u64,
+    local_agent_identity: &str,
     welcome_bytes: &[u8],
 ) -> Result<(), GroupError> {
     if message_id <= 0 {
@@ -356,11 +550,12 @@ pub fn join_group_from_welcome_once(
             .map_err(|error| GroupError::Outbox(error.to_string()))?;
         return Ok(());
     }
-    join_group_from_welcome(
+    let group = join_group_from_welcome(
         provider,
         &conversation_group_id(conversation_id),
         welcome_bytes,
     )?;
+    verify_group_member_pins(provider, &group, local_agent_identity)?;
     receipts::store(
         &transaction,
         message_id,
@@ -373,6 +568,43 @@ pub fn join_group_from_welcome_once(
     transaction
         .commit()
         .map_err(|error| GroupError::Outbox(error.to_string()))
+}
+
+pub(crate) fn verify_group_member_pins(
+    provider: &EncryptedMlsProvider,
+    group: &MlsGroup,
+    local_agent_identity: &str,
+) -> Result<(), GroupError> {
+    for member in group.members() {
+        let identity = std::str::from_utf8(member.credential.serialized_content())
+            .map_err(|_| GroupError::InvalidRecipientIdentity)?;
+        if identity == local_agent_identity {
+            continue;
+        }
+        let Some((client, name)) = identity.split_once(':') else {
+            return Err(GroupError::InvalidRecipientIdentity);
+        };
+        if AgentClient::parse(client).is_none() {
+            return Err(GroupError::InvalidRecipientIdentity);
+        }
+        let fingerprint = hex::encode(Sha256::digest(&member.signature_key));
+        let pinned: Option<String> = provider
+            .connection
+            .query_row(
+                "SELECT fingerprint FROM agent_relay_peer_pins WHERE agent_name = ?1",
+                [name],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
+        if pinned.as_deref() != Some(fingerprint.as_str()) {
+            return Err(GroupError::UnverifiedPeer {
+                agent_name: name.to_owned(),
+                fingerprint,
+            });
+        }
+    }
+    Ok(())
 }
 
 pub fn conversation_group_id(conversation_id: u64) -> GroupId {

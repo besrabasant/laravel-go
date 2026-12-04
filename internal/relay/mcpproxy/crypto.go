@@ -21,6 +21,7 @@ type lifecycleMessageKind uint8
 const (
 	lifecycleWelcome lifecycleMessageKind = iota + 1
 	lifecycleCommit
+	lifecycleRemoval
 )
 
 func (kind lifecycleMessageKind) prefix() []byte {
@@ -29,6 +30,8 @@ func (kind lifecycleMessageKind) prefix() []byte {
 		return []byte("ARW1")
 	case lifecycleCommit:
 		return []byte("ARC1")
+	case lifecycleRemoval:
+		return []byte("ARR1")
 	default:
 		return nil
 	}
@@ -39,6 +42,12 @@ type MLSClient interface {
 	Decrypt(context.Context, int64, int64, []byte) ([]byte, error)
 	PrepareInvite(context.Context, int64, int64) (string, bool, error)
 	Invite(context.Context, int64, int64, string, string, []byte) error
+	RemoveMember(context.Context, int64, int64, string) error
+	PeerFingerprint(context.Context, string, []byte) (string, error)
+	PinPeer(context.Context, int64, string, string) error
+	SelfFingerprint(context.Context) (string, error)
+	PreparePeerInspection(context.Context, int64, int64) (string, error)
+	CompletePeerInspection(context.Context, int64, int64) error
 	PendingInvites(context.Context) ([]PendingInvitation, error)
 	JoinWelcome(context.Context, int64, int64, []byte) error
 	ProcessCommit(context.Context, int64, int64, []byte) error
@@ -115,6 +124,67 @@ func (helper CryptoHelper) Invite(ctx context.Context, conversationID, targetAge
 	return nil
 }
 
+func (helper CryptoHelper) RemoveMember(ctx context.Context, conversationID, targetAgentID int64, expectedAgentName string) error {
+	arguments := []string{"remove-member-prepare", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(targetAgentID, 10), expectedAgentName}
+	_, err := helper.runRaw(ctx, arguments, nil)
+	return err
+}
+
+func (helper CryptoHelper) PeerFingerprint(ctx context.Context, expectedAgentName string, keyPackage []byte) (string, error) {
+	output, err := helper.runRaw(ctx, []string{"peer-fingerprint", helper.InstallationID, helper.DatabasePath, expectedAgentName}, keyPackage)
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		Fingerprint string `json:"fingerprint"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil || len(result.Fingerprint) != 64 {
+		return "", errors.New("local MLS helper returned an invalid peer fingerprint")
+	}
+	if _, err := hex.DecodeString(result.Fingerprint); err != nil {
+		return "", errors.New("local MLS helper returned a non-hex peer fingerprint")
+	}
+	return result.Fingerprint, nil
+}
+
+func (helper CryptoHelper) PinPeer(ctx context.Context, agentID int64, agentName, fingerprint string) error {
+	_, err := helper.runRaw(ctx, []string{"peer-pin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(agentID, 10), agentName, fingerprint}, nil)
+	return err
+}
+
+func (helper CryptoHelper) SelfFingerprint(ctx context.Context) (string, error) {
+	output, err := helper.runRaw(ctx, []string{"self-fingerprint", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath}, nil)
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		Fingerprint string `json:"fingerprint"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil || len(result.Fingerprint) != 64 {
+		return "", errors.New("local MLS helper returned an invalid identity fingerprint")
+	}
+	return result.Fingerprint, nil
+}
+
+func (helper CryptoHelper) PreparePeerInspection(ctx context.Context, conversationID, targetAgentID int64) (string, error) {
+	output, err := helper.runRaw(ctx, []string{"peer-inspect-prepare", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(targetAgentID, 10)}, nil)
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		RequestID string `json:"request_id"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil || len(result.RequestID) != 64 {
+		return "", errors.New("local MLS helper returned invalid peer inspection operation")
+	}
+	return result.RequestID, nil
+}
+
+func (helper CryptoHelper) CompletePeerInspection(ctx context.Context, conversationID, targetAgentID int64) error {
+	_, err := helper.runRaw(ctx, []string{"peer-inspect-complete", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(targetAgentID, 10)}, nil)
+	return err
+}
+
 func (helper CryptoHelper) PendingInvites(ctx context.Context) ([]PendingInvitation, error) {
 	output, err := helper.runRaw(ctx, []string{"invite-list", helper.InstallationID, helper.DatabasePath}, nil)
 	if err != nil {
@@ -142,13 +212,13 @@ func (helper CryptoHelper) PendingInvites(ctx context.Context) ([]PendingInvitat
 }
 
 func (helper CryptoHelper) JoinWelcome(ctx context.Context, conversationID, messageID int64, welcome []byte) error {
-	arguments := []string{"join-welcome-stdin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(messageID, 10)}
+	arguments := []string{"join-welcome-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(messageID, 10)}
 	_, err := helper.runRaw(ctx, arguments, welcome)
 	return err
 }
 
 func (helper CryptoHelper) ProcessCommit(ctx context.Context, conversationID, messageID int64, commit []byte) error {
-	arguments := []string{"process-commit-stdin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(messageID, 10)}
+	arguments := []string{"process-commit-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(messageID, 10)}
 	_, err := helper.runRaw(ctx, arguments, commit)
 	return err
 }
@@ -275,6 +345,81 @@ func sendEncryptedMessage(ctx context.Context, remote *mcp.ClientSession, crypto
 	})
 }
 
+func removeSecureMember(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	var input struct {
+		ConversationID int64 `json:"conversation_id"`
+		AgentID        int64 `json:"agent_id"`
+	}
+	encoded, err := json.Marshal(request.Params.Arguments)
+	if err != nil || json.Unmarshal(encoded, &input) != nil || input.ConversationID <= 0 || input.AgentID <= 0 {
+		return nil, errors.New("valid conversation_id and agent_id are required")
+	}
+	names, err := relayAgentNames(ctx, remote)
+	if err != nil {
+		return nil, fmt.Errorf("identify MLS removal target: %w", err)
+	}
+	name, ok := names[input.AgentID]
+	if !ok {
+		return nil, errors.New("removal target is missing from the authenticated agent directory")
+	}
+	if err := crypto.RemoveMember(ctx, input.ConversationID, input.AgentID, name); err != nil {
+		return nil, fmt.Errorf("create local MLS removal Commit: %w", err)
+	}
+	if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
+		return nil, fmt.Errorf("deliver durable MLS membership change: %w", err)
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Member removed after the MLS Commit was durably accepted by the relay."}}}, nil
+}
+
+func getPeerFingerprint(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	var input peerFingerprintInput
+	encoded, err := json.Marshal(request.Params.Arguments)
+	if err != nil || json.Unmarshal(encoded, &input) != nil || input.ConversationID <= 0 || input.AgentID <= 0 {
+		return nil, errors.New("valid conversation_id and agent_id are required")
+	}
+	names, err := relayAgentNames(ctx, remote)
+	if err != nil {
+		return nil, fmt.Errorf("identify peer for fingerprint check: %w", err)
+	}
+	name, ok := names[input.AgentID]
+	if !ok {
+		return nil, errors.New("peer is missing from the authenticated relay directory")
+	}
+	requestID := ""
+	pendingInvites, err := crypto.PendingInvites(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read local invitation requests: %w", err)
+	}
+	for _, pending := range pendingInvites {
+		if pending.ConversationID == input.ConversationID && pending.TargetAgentID == input.AgentID {
+			requestID = pending.RequestID
+			break
+		}
+	}
+	inspection := requestID == ""
+	if inspection {
+		requestID, err = crypto.PreparePeerInspection(ctx, input.ConversationID, input.AgentID)
+		if err != nil {
+			return nil, fmt.Errorf("prepare durable peer verification: %w", err)
+		}
+	}
+	keyPackage, err := consumeKeyPackage(ctx, remote, input.ConversationID, input.AgentID, requestID)
+	if err != nil {
+		return nil, fmt.Errorf("retrieve peer KeyPackage for verification: %w", err)
+	}
+	fingerprint, err := crypto.PeerFingerprint(ctx, name, keyPackage)
+	if err != nil {
+		return nil, fmt.Errorf("verify peer KeyPackage identity: %w", err)
+	}
+	if inspection {
+		if err := crypto.CompletePeerInspection(ctx, input.ConversationID, input.AgentID); err != nil {
+			return nil, fmt.Errorf("complete local peer inspection: %w", err)
+		}
+	}
+	message := fmt.Sprintf("Agent %d (%s) signing-key SHA-256 fingerprint: %s. Compare this value with the peer over a trusted independent channel before calling pin_peer_identity. After pinning, call read_inbox to resume conversation %d setup.", input.AgentID, name, fingerprint, input.ConversationID)
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: message}}}, nil
+}
+
 func createSecureConversation(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	if err := recoverPendingInvitations(ctx, remote, crypto); err != nil {
 		return nil, fmt.Errorf("resume a pending MLS invitation: %w", err)
@@ -313,6 +458,8 @@ func createSecureConversation(ctx context.Context, remote *mcp.ClientSession, cr
 	if err != nil {
 		return toolFailure(result, fmt.Errorf("verify relay recipient identities: %w", err)), nil
 	}
+	requestIDs := make(map[int64]string, len(input.AgentIDs))
+	completedInvites := make(map[int64]bool, len(input.AgentIDs))
 	for _, agentID := range input.AgentIDs {
 		if agentID <= 0 {
 			return toolFailure(result, errors.New("secure conversation contains an invalid agent ID")), nil
@@ -321,19 +468,23 @@ func createSecureConversation(ctx context.Context, remote *mcp.ClientSession, cr
 		if err != nil {
 			return toolFailure(result, fmt.Errorf("prepare durable MLS invitation: %w", err)), nil
 		}
-		if completed {
+		requestIDs[agentID] = requestID
+		completedInvites[agentID] = completed
+	}
+	for _, agentID := range input.AgentIDs {
+		if completedInvites[agentID] {
 			continue
 		}
 		expectedAgentName, exists := agentNames[agentID]
 		if !exists {
 			return toolFailure(result, errors.New("relay recipient is missing from the authenticated agent directory")), nil
 		}
-		keyPackage, err := consumeKeyPackage(ctx, remote, conversation.ID, agentID, requestID)
+		keyPackage, err := consumeKeyPackage(ctx, remote, conversation.ID, agentID, requestIDs[agentID])
 		if err != nil {
 			return toolFailure(result, fmt.Errorf("retrieve recipient MLS KeyPackage: %w", err)), nil
 		}
-		if err := crypto.Invite(ctx, conversation.ID, agentID, requestID, expectedAgentName, keyPackage); err != nil {
-			return toolFailure(result, fmt.Errorf("create MLS group invitation: %w", err)), nil
+		if err := crypto.Invite(ctx, conversation.ID, agentID, requestIDs[agentID], expectedAgentName, keyPackage); err != nil {
+			return toolFailure(result, fmt.Errorf("create MLS group invitation for conversation %d: %w", conversation.ID, err)), nil
 		}
 	}
 	if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
@@ -475,6 +626,22 @@ func sendLifecycleMessage(ctx context.Context, remote *mcp.ClientSession, conver
 	return nil
 }
 
+func sendRemovalCommit(ctx context.Context, remote *mcp.ClientSession, conversationID, agentID int64, ciphertext []byte) error {
+	digest := sha256.Sum256(ciphertext)
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: "remove_member", Arguments: map[string]any{
+		"conversation_id": conversationID, "agent_id": agentID,
+		"idempotency_key": fmt.Sprintf("removal-%d-%x", agentID, digest[:16]),
+		"ciphertext":      base64.StdEncoding.EncodeToString(ciphertext),
+	}})
+	if err != nil {
+		return err
+	}
+	if result.IsError {
+		return errors.New("relay rejected the MLS membership removal")
+	}
+	return nil
+}
+
 func deliverPendingLifecycleMessages(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) error {
 	pending, err := crypto.PendingLifecycleMessages(ctx)
 	if err != nil {
@@ -487,12 +654,20 @@ func deliverPendingLifecycleMessages(ctx context.Context, remote *mcp.ClientSess
 			kind = lifecycleWelcome
 		case "commit":
 			kind = lifecycleCommit
+		case "removal":
+			kind = lifecycleRemoval
 		default:
 			return fmt.Errorf("unsupported MLS lifecycle message kind %q", delivery.Kind)
 		}
 		ciphertext := lifecycleEnvelope(kind, delivery.TargetAgentID, delivery.Payload)
-		if err := sendLifecycleMessage(ctx, remote, delivery.ConversationID, delivery.TargetAgentID, ciphertext); err != nil {
-			return fmt.Errorf("send pending MLS %s: %w", delivery.Kind, err)
+		var sendErr error
+		if kind == lifecycleRemoval {
+			sendErr = sendRemovalCommit(ctx, remote, delivery.ConversationID, delivery.TargetAgentID, ciphertext)
+		} else {
+			sendErr = sendLifecycleMessage(ctx, remote, delivery.ConversationID, delivery.TargetAgentID, ciphertext)
+		}
+		if sendErr != nil {
+			return fmt.Errorf("send pending MLS %s: %w", delivery.Kind, sendErr)
 		}
 		if err := crypto.AcknowledgeLifecycleMessage(ctx, delivery.ID); err != nil {
 			return fmt.Errorf("acknowledge sent MLS %s: %w", delivery.Kind, err)
@@ -550,7 +725,8 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 		}
 		isWelcome := bytes.HasPrefix(ciphertext, lifecycleWelcome.prefix())
 		isCommit := bytes.HasPrefix(ciphertext, lifecycleCommit.prefix())
-		if isWelcome || isCommit {
+		isRemoval := bytes.HasPrefix(ciphertext, lifecycleRemoval.prefix())
+		if isWelcome || isCommit || isRemoval {
 			messageID, valid := jsonInteger(message["id"])
 			if !valid || messageID <= 0 {
 				return toolFailure(result, errors.New("secure bridge refused a Welcome without a valid message ID")), nil
@@ -568,7 +744,7 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 					if err := crypto.JoinWelcome(ctx, conversationID, messageID, payload); err != nil {
 						return toolFailure(result, fmt.Errorf("join MLS conversation locally: %w", err)), nil
 					}
-				} else if isCommit && ownAgentID != targetAgentID {
+				} else if (isCommit || isRemoval) && ownAgentID != targetAgentID {
 					if err := crypto.ProcessCommit(ctx, conversationID, messageID, payload); err != nil {
 						return toolFailure(result, fmt.Errorf("apply MLS group Commit locally: %w", err)), nil
 					}

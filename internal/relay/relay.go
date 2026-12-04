@@ -142,15 +142,35 @@ type KeyPackageStore interface {
 	PruneKeyPackages(context.Context, time.Time) (int64, error)
 }
 
+type MembershipStore interface {
+	RemoveMember(context.Context, Message, int64) (Message, error)
+}
+
 type Service struct {
 	agents        AgentStore
 	conversations ConversationStore
 	messages      MessageStore
 	keyPackages   KeyPackageStore
+	memberships   MembershipStore
 }
 
-func New(agents AgentStore, conversations ConversationStore, messages MessageStore, keyPackages KeyPackageStore) *Service {
-	return &Service{agents: agents, conversations: conversations, messages: messages, keyPackages: keyPackages}
+func New(agents AgentStore, conversations ConversationStore, messages MessageStore, keyPackages KeyPackageStore, memberships MembershipStore) *Service {
+	return &Service{agents: agents, conversations: conversations, messages: messages, keyPackages: keyPackages, memberships: memberships}
+}
+
+func (s *Service) RemoveMember(ctx context.Context, ownerID, conversationID, targetID int64, key, ciphertext string) (Message, error) {
+	if ownerID <= 0 || conversationID <= 0 || targetID <= 0 || ownerID == targetID {
+		return Message{}, fmt.Errorf("%w: valid owner, conversation, and distinct target are required", ErrInvalid)
+	}
+	key, err := validateIdempotencyKey(key)
+	if err != nil {
+		return Message{}, err
+	}
+	wire, err := base64.StdEncoding.Strict().DecodeString(ciphertext)
+	if err != nil || len(wire) == 0 || len(wire) > 64*1024 || base64.StdEncoding.EncodeToString(wire) != ciphertext {
+		return Message{}, fmt.Errorf("%w: removal commit must be canonical base64", ErrInvalid)
+	}
+	return s.memberships.RemoveMember(ctx, Message{ConversationID: conversationID, SenderID: ownerID, IdempotencyKey: key, ProtocolVersion: MLSProtocolV1, Ciphertext: ciphertext}, targetID)
 }
 
 func (s *Service) CreateAgent(ctx context.Context, name string) (Agent, IssuedToken, error) {

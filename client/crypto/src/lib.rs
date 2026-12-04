@@ -12,6 +12,7 @@ use openmls_sqlite_storage::{Codec, SqliteStorageProvider};
 use openmls_traits::{OpenMlsProvider, signatures::Signer};
 use rusqlite::Connection;
 use serde::{Serialize, de::DeserializeOwned};
+use sha2::Digest;
 use tls_codec::{Deserialize, Serialize as TlsSerialize};
 
 mod groups;
@@ -20,10 +21,12 @@ mod receipts;
 mod secrets;
 
 pub use groups::{
-    GroupError, InvitationOperation, PendingInvitation, add_member_to_group, conversation_group_id,
-    create_group_invitation, create_group_invitation_once, create_group_with_member,
+    GroupError, InvitationOperation, PeerInspectionOperation, PendingInvitation,
+    add_member_to_group, complete_peer_inspection, conversation_group_id, create_group_invitation,
+    create_group_invitation_once, create_group_member_removal, create_group_with_member,
     join_group_from_welcome, join_group_from_welcome_once, load_conversation_group,
-    pending_group_invitations, prepare_group_invitation,
+    peer_fingerprint, pending_group_invitations, pin_peer_identity, prepare_group_invitation,
+    prepare_peer_inspection,
 };
 pub use outbox::LifecycleOutboxEntry;
 pub use secrets::{
@@ -184,6 +187,10 @@ pub fn create_key_package(
         .map_err(|error| IdentityError::KeyPackage(error.to_string()))
 }
 
+pub fn identity_fingerprint(identity: &AgentIdentity) -> String {
+    hex::encode(sha2::Sha256::digest(identity.signer().to_public_vec()))
+}
+
 /// Encrypt plaintext using the supplied MLS group and signer.
 pub fn encrypt_application_message<Provider: OpenMlsProvider>(
     group: &mut MlsGroup,
@@ -299,6 +306,7 @@ pub fn process_commit_message_once(
     provider: &EncryptedMlsProvider,
     message_id: i64,
     conversation_id: u64,
+    local_agent_identity: &str,
     ciphertext: &[u8],
 ) -> Result<(), MessageError> {
     if message_id <= 0 {
@@ -325,6 +333,8 @@ pub fn process_commit_message_once(
     let mut group = load_conversation_group(provider, conversation_id)
         .map_err(|error| MessageError::Process(error.to_string()))?;
     process_commit_message(&mut group, provider, ciphertext)?;
+    crate::groups::verify_group_member_pins(provider, &group, local_agent_identity)
+        .map_err(|error| MessageError::Process(error.to_string()))?;
     receipts::store(
         &transaction,
         message_id,
@@ -393,7 +403,7 @@ impl EncryptedMlsProvider {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 conversation_id INTEGER NOT NULL,
                 target_agent_id INTEGER NOT NULL,
-                kind INTEGER NOT NULL CHECK (kind IN (1, 2)),
+                kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)),
                 payload BLOB NOT NULL
             );
             CREATE TABLE IF NOT EXISTS agent_relay_message_receipts (
@@ -410,8 +420,33 @@ impl EncryptedMlsProvider {
                 request_id TEXT NOT NULL UNIQUE,
                 completed INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (conversation_id, target_agent_id)
+            );
+            CREATE TABLE IF NOT EXISTS agent_relay_peer_pins (
+                agent_id INTEGER PRIMARY KEY,
+                agent_name TEXT NOT NULL UNIQUE,
+                fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 64)
+            );
+            CREATE TABLE IF NOT EXISTS agent_relay_peer_inspections (
+                conversation_id INTEGER NOT NULL,
+                target_agent_id INTEGER NOT NULL,
+                request_id TEXT NOT NULL UNIQUE,
+                PRIMARY KEY (conversation_id, target_agent_id)
             );",
         )?;
+        let outbox_schema: String = connection.query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_relay_lifecycle_outbox'",
+            [], |row| row.get(0),
+        )?;
+        if !outbox_schema.contains("1, 2, 3") {
+            connection.execute_batch(
+                "BEGIN IMMEDIATE;
+                CREATE TABLE agent_relay_lifecycle_outbox_v2 (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL, target_agent_id INTEGER NOT NULL, kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)), payload BLOB NOT NULL);
+                INSERT INTO agent_relay_lifecycle_outbox_v2 SELECT id, conversation_id, target_agent_id, kind, payload FROM agent_relay_lifecycle_outbox;
+                DROP TABLE agent_relay_lifecycle_outbox;
+                ALTER TABLE agent_relay_lifecycle_outbox_v2 RENAME TO agent_relay_lifecycle_outbox;
+                COMMIT;",
+            )?;
+        }
         let connection = Rc::new(connection);
         let storage = SqliteStorageProvider::new(Rc::clone(&connection));
 

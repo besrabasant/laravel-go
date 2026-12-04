@@ -531,6 +531,131 @@ func (*Store) Send(ctx context.Context, message relay.Message, recipients []int6
 	return relay.Message{}, fmt.Errorf("store relay message: %w", err)
 }
 
+func (*Store) RemoveMember(ctx context.Context, message relay.Message, targetID int64) (relay.Message, error) {
+	createdAt := date.Now(ctx)
+	var result relay.Message
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		type removal struct {
+			TargetID  int64 `db:"target_agent_id"`
+			MessageID int64 `db:"message_id"`
+		}
+		existing, err := db.Table("relay_membership_removals").
+			WhereEq("sender_id", message.SenderID).
+			WhereEq("idempotency_key", message.IdempotencyKey).
+			First[removal](ctx)
+		if err == nil {
+			if existing.TargetID != targetID {
+				return relay.ErrConflict
+			}
+			stored, err := findIdempotentMessage(ctx, message.SenderID, message.IdempotencyKey)
+			if err != nil || !sameMessagePayload(stored, message) {
+				return relay.ErrConflict
+			}
+			result = stored
+			return nil
+		}
+		if !errors.Is(mapNotFound(err), relay.ErrNotFound) {
+			return err
+		}
+		type conversationOwner struct {
+			CreatedBy int64 `db:"created_by"`
+		}
+		conversation, err := db.Table("relay_conversations").
+			WhereEq("id", message.ConversationID).
+			First[conversationOwner](ctx)
+		if err != nil {
+			return mapNotFound(err)
+		}
+		if conversation.CreatedBy != message.SenderID {
+			return relay.ErrForbidden
+		}
+		for _, agentID := range []int64{message.SenderID, targetID} {
+			member, err := db.Table("relay_conversation_members").
+				WhereEq("conversation_id", message.ConversationID).
+				WhereEq("agent_id", agentID).
+				Count(ctx)
+			if err != nil {
+				return err
+			}
+			if member == 0 {
+				return relay.ErrForbidden
+			}
+		}
+		id, err := db.Table("relay_messages").InsertGetID(ctx, db.Values{
+			"conversation_id":  message.ConversationID,
+			"sender_id":        message.SenderID,
+			"idempotency_key":  message.IdempotencyKey,
+			"protocol_version": message.ProtocolVersion,
+			"body":             "",
+			"ciphertext":       message.Ciphertext,
+			"created_at":       createdAt,
+			"updated_at":       createdAt,
+		})
+		if err != nil {
+			return err
+		}
+		type member struct {
+			AgentID int64 `db:"agent_id"`
+		}
+		members, err := db.Table("relay_conversation_members").
+			WhereEq("conversation_id", message.ConversationID).
+			Where("agent_id", "!=", message.SenderID).
+			Where("agent_id", "!=", targetID).
+			Get[member](ctx)
+		if err != nil {
+			return err
+		}
+		receipts := make([]db.Values, 0, len(members))
+		for _, member := range members {
+			receipts = append(receipts, db.Values{
+				"message_id":   id,
+				"recipient_id": member.AgentID,
+				"created_at":   createdAt,
+				"updated_at":   createdAt,
+			})
+		}
+		if len(receipts) > 0 {
+			if err := db.Table("relay_message_receipts").Insert(ctx, receipts...); err != nil {
+				return err
+			}
+		}
+		messageIDs := db.Table("relay_messages").
+			WhereEq("conversation_id", message.ConversationID).
+			Select("id")
+		if _, err := db.Table("relay_message_receipts").
+			WhereEq("recipient_id", targetID).
+			WhereIn("message_id", messageIDs).
+			Delete(ctx); err != nil {
+			return err
+		}
+		if _, err := db.Table("relay_conversation_members").
+			WhereEq("conversation_id", message.ConversationID).
+			WhereEq("agent_id", targetID).
+			Delete(ctx); err != nil {
+			return err
+		}
+		if err := db.Table("relay_membership_removals").Insert(ctx, db.Values{
+			"conversation_id": message.ConversationID,
+			"sender_id":       message.SenderID,
+			"target_agent_id": targetID,
+			"idempotency_key": message.IdempotencyKey,
+			"message_id":      id,
+			"created_at":      createdAt,
+			"updated_at":      createdAt,
+		}); err != nil {
+			return err
+		}
+		result = message
+		result.ID = id
+		result.CreatedAt = createdAt
+		return nil
+	})
+	if err != nil {
+		return relay.Message{}, fmt.Errorf("remove relay conversation member: %w", err)
+	}
+	return result, nil
+}
+
 func (*Store) Inbox(ctx context.Context, agentID int64, limit int) ([]relay.Message, error) {
 	messages, err := db.Table("relay_message_receipts").
 		Join("relay_messages", "relay_message_receipts.message_id", "=", "relay_messages.id").

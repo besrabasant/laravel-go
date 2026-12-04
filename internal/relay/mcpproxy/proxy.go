@@ -134,6 +134,23 @@ func NewSecureForwardingServer(ctx context.Context, remote *mcp.ClientSession, c
 	return newForwardingServer(ctx, remote, crypto)
 }
 
+type secureRemoveMemberInput struct {
+	ConversationID int64 `json:"conversation_id" jsonschema:"Conversation to update"`
+	AgentID        int64 `json:"agent_id" jsonschema:"Member to remove"`
+}
+
+type peerFingerprintInput struct {
+	ConversationID int64 `json:"conversation_id" jsonschema:"Conversation ID from a paused secure conversation setup"`
+	AgentID        int64 `json:"agent_id" jsonschema:"Peer agent to inspect"`
+}
+
+type pinPeerIdentityInput struct {
+	AgentID     int64  `json:"agent_id" jsonschema:"Peer agent ID"`
+	Fingerprint string `json:"fingerprint" jsonschema:"SHA-256 fingerprint that was verified out of band"`
+}
+
+type emptyToolInput struct{}
+
 func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) (*mcp.Server, error) {
 	remoteInfo := remote.InitializeResult()
 	version := "unknown"
@@ -156,6 +173,8 @@ func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto 
 			switch tool.Name {
 			case "send_encrypted_message", "publish_key_package", "replace_key_package", "consume_key_package":
 				continue
+			case "remove_member":
+				continue
 			}
 		}
 		toolCopy := *tool
@@ -166,6 +185,8 @@ func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto 
 				toolCopy.Description = "Encrypt the message on this agent host with MLS before sending it to the relay"
 			case "create_conversation":
 				toolCopy.Description = "Create a relay conversation and automatically establish an MLS group with each member"
+			case "remove_member":
+				toolCopy.Description = "Create an authenticated MLS removal Commit locally and durably remove the member from the relay conversation"
 			case "read_inbox", "read_conversation":
 				toolCopy.Description = "Read relay messages and decrypt MLS envelopes locally; legacy plaintext messages are refused"
 			}
@@ -177,6 +198,8 @@ func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto 
 					return createSecureConversation(ctx, remote, crypto, request)
 				case "send_message":
 					return sendEncryptedMessage(ctx, remote, crypto, request)
+				case "remove_member":
+					return removeSecureMember(ctx, remote, crypto, request)
 				case "read_inbox", "read_conversation":
 					return readDecryptedMessages(ctx, remote, crypto, request)
 				case "acknowledge_message":
@@ -200,6 +223,51 @@ func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto 
 		}, func(ctx context.Context, request *mcp.CallToolRequest, _ encryptedSendInput) (*mcp.CallToolResult, any, error) {
 			result, err := sendEncryptedMessage(ctx, remote, crypto, request)
 			return result, nil, err
+		})
+	}
+	if crypto != nil {
+		mcp.AddTool[secureRemoveMemberInput, any](server, &mcp.Tool{
+			Name: "remove_member", Description: "Create an MLS removal Commit locally and remove a conversation member",
+			Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
+		}, func(ctx context.Context, request *mcp.CallToolRequest, _ secureRemoveMemberInput) (*mcp.CallToolResult, any, error) {
+			result, err := removeSecureMember(ctx, remote, crypto, request)
+			return result, nil, err
+		})
+		mcp.AddTool[peerFingerprintInput, any](server, &mcp.Tool{
+			Name: "get_peer_fingerprint", Description: "Verify a peer KeyPackage locally and show its SHA-256 signing-key fingerprint for out-of-band comparison",
+			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		}, func(ctx context.Context, request *mcp.CallToolRequest, _ peerFingerprintInput) (*mcp.CallToolResult, any, error) {
+			result, err := getPeerFingerprint(ctx, remote, crypto, request)
+			return result, nil, err
+		})
+		mcp.AddTool[pinPeerIdentityInput, any](server, &mcp.Tool{
+			Name: "pin_peer_identity", Description: "Pin a peer signing-key fingerprint only after a human has compared it out of band; pins cannot be silently replaced",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, input pinPeerIdentityInput) (*mcp.CallToolResult, any, error) {
+			if input.AgentID <= 0 {
+				return nil, nil, fmt.Errorf("agent_id must be positive")
+			}
+			names, err := relayAgentNames(ctx, remote)
+			if err != nil {
+				return nil, nil, err
+			}
+			name, exists := names[input.AgentID]
+			if !exists {
+				return nil, nil, fmt.Errorf("peer is missing from the authenticated relay directory")
+			}
+			if err := crypto.PinPeer(ctx, input.AgentID, name, input.Fingerprint); err != nil {
+				return nil, nil, err
+			}
+			return nil, map[string]bool{"pinned": true}, nil
+		})
+		mcp.AddTool[emptyToolInput, any](server, &mcp.Tool{
+			Name: "my_identity_fingerprint", Description: "Show this agent installation's MLS signing-key fingerprint so a peer can verify it out of band",
+			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, _ emptyToolInput) (*mcp.CallToolResult, any, error) {
+			fingerprint, err := crypto.SelfFingerprint(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			return nil, map[string]string{"fingerprint": fingerprint}, nil
 		})
 	}
 
