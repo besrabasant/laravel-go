@@ -38,9 +38,14 @@ func installAgentCryptoHelper() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("locate current executable: %w", err)
 	}
+	moduleRoot, err := findModuleRoot()
+	if err == nil {
+		return installSourceCryptoHelper(moduleRoot, destination, versionPath)
+	}
+
 	companion := filepath.Join(filepath.Dir(executable), name)
 	if filepath.Clean(executable) != filepath.Clean(destination) {
-		if _, err := os.Stat(companion); err == nil {
+		if _, statErr := os.Stat(companion); statErr == nil {
 			if filesMatch(companion, destination) {
 				return destination, nil
 			}
@@ -49,16 +54,22 @@ func installAgentCryptoHelper() (string, error) {
 			}
 			_ = os.Remove(versionPath)
 			return destination, nil
-		} else if !os.IsNotExist(err) {
-			return "", fmt.Errorf("inspect packaged MLS helper: %w", err)
+		} else if !os.IsNotExist(statErr) {
+			return "", fmt.Errorf("inspect packaged MLS helper: %w", statErr)
 		}
 	}
-	moduleRoot, err := findModuleRoot()
-	if err != nil {
-		if _, statErr := os.Stat(destination); statErr == nil {
-			return destination, nil
-		}
-		return "", fmt.Errorf("MLS helper is not packaged beside the relay executable and %w", err)
+	if _, statErr := os.Stat(destination); statErr == nil {
+		return destination, nil
+	} else if !os.IsNotExist(statErr) {
+		return "", fmt.Errorf("inspect installed MLS helper: %w", statErr)
+	}
+	return "", fmt.Errorf("MLS helper is not packaged beside the relay executable and %w", err)
+}
+
+func installSourceCryptoHelper(moduleRoot, destination, versionPath string) (string, error) {
+	name := "agent-relay-crypto"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
 	}
 	version, err := cryptoHelperSourceVersion(moduleRoot)
 	if err != nil {
