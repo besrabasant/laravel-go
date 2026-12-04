@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-func installAgentBridge() (string, error) {
+func installAgentBridge(cryptoHelperPath string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("find user home: %w", err)
@@ -30,6 +30,9 @@ func installAgentBridge() (string, error) {
 	}
 	if filepath.Clean(executable) != filepath.Clean(destination) && !isWithin(os.TempDir(), executable) {
 		if err := installFile(executable, destination); err != nil {
+			return "", err
+		}
+		if err := installAgentCryptoCompanion(destination, cryptoHelperPath); err != nil {
 			return "", err
 		}
 		return destination, nil
@@ -67,7 +70,18 @@ func installAgentBridge() (string, error) {
 		_ = os.Remove(temporaryPath)
 		return "", err
 	}
+	if err := installAgentCryptoCompanion(destination, cryptoHelperPath); err != nil {
+		return "", err
+	}
 	return destination, nil
+}
+
+func installAgentCryptoCompanion(bridgePath, cryptoHelperPath string) error {
+	name := "agent-relay-crypto"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return installFile(cryptoHelperPath, filepath.Join(filepath.Dir(bridgePath), name))
 }
 
 func findModuleRoot() (string, error) {

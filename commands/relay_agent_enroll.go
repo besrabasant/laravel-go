@@ -50,11 +50,11 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 	if err != nil {
 		return err
 	}
-	bridgePath, err := installAgentBridge()
+	cryptoHelperPath, err := installAgentCryptoHelper()
 	if err != nil {
 		return err
 	}
-	cryptoHelperPath, err := installAgentCryptoHelper()
+	bridgePath, err := installAgentBridge(cryptoHelperPath)
 	if err != nil {
 		return err
 	}

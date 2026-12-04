@@ -59,7 +59,7 @@ func (command *RelayAgentCryptoRefresh) Run(ctx context.Context, c *console.Cons
 	if err := mcpproxy.ReplaceKeyPackage(ctx, baseURL, token, identity.keyPackage); err != nil {
 		return err
 	}
-	bridgePath, err := installAgentBridge()
+	bridgePath, err := installAgentBridge(helperPath)
 	if err != nil {
 		return fmt.Errorf("install updated secure agent bridge: %w", err)
 	}
