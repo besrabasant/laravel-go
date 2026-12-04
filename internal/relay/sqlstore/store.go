@@ -20,6 +20,120 @@ func New() *Store {
 	return &Store{}
 }
 
+func (*Store) PublishKeyPackage(ctx context.Context, agentID int64, hash, encoded string, expiresAt, now time.Time) (relay.MLSKeyPackage, error) {
+	var result relay.MLSKeyPackage
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		stored, err := db.Table("relay_key_packages").WhereEq("package_hash", hash).First[relay.MLSKeyPackage](ctx)
+		if err == nil {
+			if stored.AgentID != agentID || stored.ConsumedAt != nil || !stored.ExpiresAt.After(now) {
+				return relay.ErrConflict
+			}
+			result = stored
+			return nil
+		}
+		if !errors.Is(mapNotFound(err), relay.ErrNotFound) {
+			return err
+		}
+
+		id, err := db.Table("relay_key_packages").InsertGetID(ctx, db.Values{
+			"agent_id": agentID, "package_hash": hash, "key_package": encoded,
+			"expires_at": expiresAt, "created_at": now, "updated_at": now,
+		})
+		if err != nil {
+			return err
+		}
+		result = relay.MLSKeyPackage{ID: id, AgentID: agentID, KeyPackage: encoded, ExpiresAt: expiresAt, CreatedAt: now}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, relay.ErrConflict) {
+			return relay.MLSKeyPackage{}, err
+		}
+		return relay.MLSKeyPackage{}, fmt.Errorf("publish relay MLS key package: %w", err)
+	}
+	return result, nil
+}
+
+func (*Store) ReplaceKeyPackage(ctx context.Context, agentID int64, hash, encoded string, expiresAt, now time.Time) (relay.MLSKeyPackage, error) {
+	var result relay.MLSKeyPackage
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		if _, err := db.Table("relay_key_packages").
+			WhereEq("agent_id", agentID).
+			WhereNull("consumed_at").
+			Delete(ctx); err != nil {
+			return err
+		}
+		id, err := db.Table("relay_key_packages").InsertGetID(ctx, db.Values{
+			"agent_id": agentID, "package_hash": hash, "key_package": encoded,
+			"expires_at": expiresAt, "created_at": now, "updated_at": now,
+		})
+		if err != nil {
+			return err
+		}
+		result = relay.MLSKeyPackage{ID: id, AgentID: agentID, KeyPackage: encoded, ExpiresAt: expiresAt, CreatedAt: now}
+		return nil
+	})
+	if err != nil {
+		return relay.MLSKeyPackage{}, fmt.Errorf("replace relay MLS KeyPackage: %w", err)
+	}
+	return result, nil
+}
+
+func (*Store) ConsumeKeyPackageRequest(ctx context.Context, requesterID, conversationID, targetAgentID int64, requestID string, now time.Time) (relay.MLSKeyPackage, error) {
+	var result relay.MLSKeyPackage
+	err := db.TransactionWithAttempts(ctx, 3, func(ctx context.Context) error {
+		stored, err := db.Table("relay_key_packages").WhereEq("consumption_request_id", requestID).First[relay.MLSKeyPackage](ctx)
+		if err == nil {
+			if stored.AgentID != targetAgentID || stored.ConsumedBy == nil || *stored.ConsumedBy != requesterID || stored.ConsumedConversation == nil || *stored.ConsumedConversation != conversationID || !stored.ExpiresAt.After(now) {
+				return relay.ErrConflict
+			}
+			result = stored
+			return nil
+		}
+		if !errors.Is(mapNotFound(err), relay.ErrNotFound) {
+			return err
+		}
+
+		keyPackage, err := db.Table("relay_key_packages").WhereEq("agent_id", targetAgentID).
+			WhereNull("consumed_at").Where("expires_at", ">", now).OrderBy("id").LockForUpdate().
+			First[relay.MLSKeyPackage](ctx)
+		if err != nil {
+			return mapNotFound(err)
+		}
+		updated, err := db.Table("relay_key_packages").WhereEq("id", keyPackage.ID).WhereNull("consumed_at").Update(ctx, db.Values{
+			"consumed_at": now, "consumed_by": requesterID, "consumed_conversation_id": conversationID,
+			"consumption_request_id": requestID, "updated_at": now,
+		})
+		if err != nil {
+			return err
+		}
+		if updated == 0 {
+			return relay.ErrConflict
+		}
+		keyPackage.ConsumedAt = &now
+		keyPackage.ConsumedBy = &requesterID
+		keyPackage.ConsumedConversation = &conversationID
+		keyPackage.ConsumptionRequestID = &requestID
+		result = keyPackage
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, relay.ErrNotFound) || errors.Is(err, relay.ErrConflict) {
+			return relay.MLSKeyPackage{}, err
+		}
+		return relay.MLSKeyPackage{}, fmt.Errorf("consume relay MLS KeyPackage with request ID: %w", err)
+	}
+	return result, nil
+}
+
+func (*Store) PruneKeyPackages(ctx context.Context, expiredBefore time.Time) (int64, error) {
+	deleted, err := db.Table("relay_key_packages").WhereLt("expires_at", expiredBefore).Delete(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("prune expired relay MLS key packages: %w", err)
+	}
+	return deleted, nil
+}
+
 func (*Store) CreateEnrollment(ctx context.Context, request relay.EnrollmentRequest, deviceHash string) error {
 	_, err := db.Table("relay_agent_enrollments").InsertGetID(ctx, db.Values{
 		"request_id": request.ID, "name": request.Name, "client": request.Client,
@@ -229,6 +343,18 @@ func (*Store) List(ctx context.Context) ([]relay.Agent, error) {
 	return agents, nil
 }
 
+func (*Store) ListTokens(ctx context.Context, agentID int64) ([]relay.AgentToken, error) {
+	tokens, err := db.Table("relay_agent_tokens").
+		WhereEq("agent_id", agentID).
+		Select("id", "agent_id", "created_at", "revoked_at").
+		OrderByDesc("id").
+		Get[relay.AgentToken](ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list relay agent token metadata: %w", err)
+	}
+	return tokens, nil
+}
+
 func (*Store) RevokeToken(ctx context.Context, id int64) error {
 	now := date.Now(ctx)
 	updated, err := db.Table("relay_agent_tokens").WhereEq("id", id).WhereNull("revoked_at").Update(ctx, db.Values{
@@ -349,7 +475,7 @@ func (*Store) Send(ctx context.Context, message relay.Message, recipients []int6
 	err := db.Transaction(ctx, func(ctx context.Context) error {
 		stored, err := findIdempotentMessage(ctx, message.SenderID, message.IdempotencyKey)
 		if err == nil {
-			if stored.ConversationID != message.ConversationID || stored.Body != message.Body {
+			if !sameMessagePayload(stored, message) {
 				return relay.ErrConflict
 			}
 			result = stored
@@ -360,12 +486,14 @@ func (*Store) Send(ctx context.Context, message relay.Message, recipients []int6
 		}
 
 		id, err := db.Table("relay_messages").InsertGetID(ctx, db.Values{
-			"conversation_id": message.ConversationID,
-			"sender_id":       message.SenderID,
-			"idempotency_key": message.IdempotencyKey,
-			"body":            message.Body,
-			"created_at":      createdAt,
-			"updated_at":      createdAt,
+			"conversation_id":  message.ConversationID,
+			"sender_id":        message.SenderID,
+			"idempotency_key":  message.IdempotencyKey,
+			"protocol_version": message.ProtocolVersion,
+			"body":             message.Body,
+			"ciphertext":       message.Ciphertext,
+			"created_at":       createdAt,
+			"updated_at":       createdAt,
 		})
 		if err != nil {
 			return err
@@ -395,7 +523,7 @@ func (*Store) Send(ctx context.Context, message relay.Message, recipients []int6
 
 	stored, findErr := findIdempotentMessage(ctx, message.SenderID, message.IdempotencyKey)
 	if findErr == nil {
-		if stored.ConversationID != message.ConversationID || stored.Body != message.Body {
+		if !sameMessagePayload(stored, message) {
 			return relay.Message{}, relay.ErrConflict
 		}
 		return stored, nil
@@ -413,9 +541,10 @@ func (*Store) Inbox(ctx context.Context, agentID int64, limit int) ([]relay.Mess
 			"relay_messages.conversation_id as conversation_id",
 			"relay_messages.sender_id as sender_id",
 			"relay_messages.idempotency_key as idempotency_key",
-			"relay_messages.body as body",
+			"relay_messages.protocol_version as protocol_version",
 			"relay_messages.created_at as created_at",
 		).
+		SelectRaw("COALESCE(relay_messages.body, '') as body, COALESCE(relay_messages.ciphertext, '') as ciphertext").
 		OrderBy("relay_messages.id").
 		Limit(limit).
 		Get[relay.Message](ctx)
@@ -428,7 +557,8 @@ func (*Store) Inbox(ctx context.Context, agentID int64, limit int) ([]relay.Mess
 func (*Store) History(ctx context.Context, conversationID, beforeID int64, limit int) ([]relay.Message, error) {
 	query := db.Table("relay_messages").
 		WhereEq("conversation_id", conversationID).
-		Select("id", "conversation_id", "sender_id", "idempotency_key", "body", "created_at").
+		Select("id", "conversation_id", "sender_id", "idempotency_key", "protocol_version", "created_at").
+		SelectRaw("COALESCE(body, '') as body, COALESCE(ciphertext, '') as ciphertext").
 		OrderByDesc("id")
 	if beforeID > 0 {
 		query = query.Where("id", "<", beforeID)
@@ -484,10 +614,19 @@ func (*Store) Acknowledge(ctx context.Context, messageID, agentID int64) error {
 	return nil
 }
 
+func sameMessagePayload(stored, submitted relay.Message) bool {
+	return stored.ConversationID == submitted.ConversationID &&
+		stored.ProtocolVersion == submitted.ProtocolVersion &&
+		stored.Body == submitted.Body &&
+		stored.Ciphertext == submitted.Ciphertext
+}
+
 func findIdempotentMessage(ctx context.Context, senderID int64, key string) (relay.Message, error) {
 	message, err := db.Table("relay_messages").
 		WhereEq("sender_id", senderID).
 		WhereEq("idempotency_key", key).
+		Select("id", "conversation_id", "sender_id", "idempotency_key", "protocol_version", "created_at").
+		SelectRaw("COALESCE(body, '') as body, COALESCE(ciphertext, '') as ciphertext").
 		First[relay.Message](ctx)
 	return message, mapNotFound(err)
 }

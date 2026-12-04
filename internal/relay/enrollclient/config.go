@@ -2,41 +2,192 @@ package enrollclient
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"app/internal/relay"
 )
 
 const serverName = "agent-relay"
 
-func Configure(client, relayURL, token string) error {
+func Configure(client relay.AgentClient, relayURL, token, bridgePath string) error {
+	installationID, err := newInstallationID()
+	if err != nil {
+		return err
+	}
+	_, err = ConfigureWithStore(client, relayURL, token, bridgePath, installationID, SystemCredentialStore{})
+	return err
+}
+
+func ConfigureWithStore(client relay.AgentClient, relayURL, token, bridgePath, installationID string, store CredentialStore) (string, error) {
 	parsed, err := url.Parse(relayURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || token == "" {
-		return fmt.Errorf("configure relay MCP: an absolute HTTP(S) URL and token are required")
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || token == "" || bridgePath == "" {
+		return "", fmt.Errorf("configure relay MCP: an absolute HTTP(S) URL, token, and bridge executable are required")
+	}
+	if strings.HasSuffix(strings.TrimRight(parsed.Path, "/"), "/mcp") {
+		return "", fmt.Errorf("configure relay MCP: use the relay base URL without the /mcp endpoint")
+	}
+	if !client.Valid() {
+		return "", fmt.Errorf("unsupported client %q", client)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("find user home: %w", err)
+		return "", fmt.Errorf("find user home: %w", err)
 	}
-	endpoint := trimSlash(relayURL) + "/mcp"
+	if installationID == "" || strings.ContainsAny(installationID, " /\\\t\n") {
+		return "", fmt.Errorf("configure relay MCP: invalid installation ID")
+	}
+	registryPath := installationRegistryPath(home)
+	installations, err := readInstallations(registryPath)
+	if err != nil {
+		return "", err
+	}
+	previousID := installations[string(client)]
+	if previousID != "" {
+		installationID = previousID
+	}
+	previousToken, tokenErr := store.Get(installationID)
+	if tokenErr != nil && !errors.Is(tokenErr, ErrCredentialNotFound) {
+		return "", tokenErr
+	}
+	if err := store.Set(installationID, token); err != nil {
+		return "", err
+	}
+	args := []string{"relay:agent:proxy", "--url", trimSlash(relayURL), "--installation-id=" + installationID, "--client", string(client)}
+	var configureErr error
 	switch client {
-	case "codex":
-		return configureCodex(filepath.Join(home, ".codex", "config.toml"), endpoint, token)
-	case "claude":
-		return configureClaude(endpoint, token)
-	case "antigravity":
-		return configureAntigravity(filepath.Join(home, ".gemini", "config", "mcp_config.json"), endpoint, token)
-	default:
-		return fmt.Errorf("unsupported client %q", client)
+	case relay.ClientCodex:
+		configureErr = configureCodex(filepath.Join(home, ".codex", "config.toml"), bridgePath, args)
+	case relay.ClientClaude:
+		configureErr = configureClaude(bridgePath, args)
+	case relay.ClientAntigravity:
+		configureErr = configureAntigravity(filepath.Join(home, ".gemini", "config", "mcp_config.json"), bridgePath, args)
 	}
+	if configureErr != nil {
+		var rollbackErr error
+		if tokenErr == nil {
+			rollbackErr = store.Set(installationID, previousToken)
+		} else {
+			rollbackErr = store.Delete(installationID)
+		}
+		if rollbackErr != nil {
+			return installationID, errors.Join(configureErr, fmt.Errorf("restore previous relay credential: %w", rollbackErr))
+		}
+		return installationID, configureErr
+	}
+	installations[string(client)] = installationID
+	registry, err := json.Marshal(installations)
+	if err != nil {
+		return installationID, fmt.Errorf("encode installation registry: %w", err)
+	}
+	if err := writePrivate(registryPath, append(registry, '\n')); err != nil {
+		return installationID, fmt.Errorf("save installation registry: %w", err)
+	}
+	if previousID != "" && previousID != installationID {
+		if err := store.Delete(previousID); err != nil {
+			return installationID, fmt.Errorf("configured client but could not remove its previous credential: %w", err)
+		}
+	}
+	return installationID, nil
 }
 
-func configureCodex(path, endpoint, token string) error {
+func ClientForInstallationID(installationID string) (relay.AgentClient, error) {
+	if installationID == "" || strings.ContainsAny(installationID, " /\\\t\n") {
+		return "", fmt.Errorf("invalid installation ID")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("find user home: %w", err)
+	}
+	installations, err := readInstallations(installationRegistryPath(home))
+	if err != nil {
+		return "", err
+	}
+	for client, id := range installations {
+		if id == installationID {
+			return relay.AgentClient(client), nil
+		}
+	}
+	return "", fmt.Errorf("no agent client is registered for this installation")
+}
+
+func installationRegistryPath(home string) string {
+	if os.Getenv("APPDATA") != "" && os.PathSeparator == '\\' {
+		return filepath.Join(os.Getenv("APPDATA"), "AgentRelay", "installations.json")
+	}
+	return filepath.Join(home, ".config", "agent-relay", "installations.json")
+}
+
+func readInstallations(path string) (map[string]string, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return map[string]string{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read installation registry: %w", err)
+	}
+	installations := map[string]string{}
+	if err := json.Unmarshal(data, &installations); err != nil {
+		return nil, fmt.Errorf("decode installation registry: %w", err)
+	}
+	for _, id := range installations {
+		if id == "" || strings.ContainsAny(id, " /\\\t\n") {
+			return nil, fmt.Errorf("installation registry contains an invalid credential identifier")
+		}
+	}
+	return installations, nil
+}
+
+func LoadToken(store CredentialStore, installationID string) (string, error) {
+	if installationID == "" || strings.ContainsAny(installationID, " /\\\t\n") {
+		return "", fmt.Errorf("invalid installation ID")
+	}
+	return store.Get(installationID)
+}
+
+func InstallationIDForClient(client relay.AgentClient) (string, error) {
+	if !client.Valid() {
+		return "", fmt.Errorf("unsupported client %q", client)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("find user home: %w", err)
+	}
+	installations, err := readInstallations(installationRegistryPath(home))
+	if err != nil {
+		return "", err
+	}
+	installationID := installations[string(client)]
+	if installationID == "" {
+		return "", fmt.Errorf("%s is not registered on this host", client)
+	}
+	return installationID, nil
+}
+
+func newInstallationID() (string, error) {
+	value := make([]byte, 24)
+	if _, err := rand.Read(value); err != nil {
+		return "", fmt.Errorf("generate installation ID: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(value), nil
+}
+
+func NewInstallationID() (string, error) {
+	return newInstallationID()
+}
+
+func configureCodex(path, bridgePath string, args []string) error {
 	config := map[string]any{}
 	if data, err := os.ReadFile(path); err == nil {
 		if err := toml.Unmarshal(data, &config); err != nil {
@@ -49,10 +200,7 @@ func configureCodex(path, endpoint, token string) error {
 	if servers == nil {
 		servers = map[string]any{}
 	}
-	servers[serverName] = map[string]any{
-		"url":          endpoint,
-		"http_headers": map[string]string{"Authorization": "Bearer " + token},
-	}
+	servers[serverName] = map[string]any{"command": bridgePath, "args": args}
 	config["mcp_servers"] = servers
 	data, err := toml.Marshal(config)
 	if err != nil {
@@ -61,25 +209,22 @@ func configureCodex(path, endpoint, token string) error {
 	return writePrivate(path, data)
 }
 
-func configureClaude(endpoint, token string) error {
-	config := map[string]any{
-		"type": "http", "url": endpoint,
-		"headers": map[string]string{"Authorization": "Bearer " + token},
-	}
+func configureClaude(bridgePath string, args []string) error {
+	config := map[string]any{"type": "stdio", "command": bridgePath, "args": args}
 	data, err := json.Marshal(config)
 	if err != nil {
 		return err
 	}
-	command := exec.Command("claude", "mcp", "add-json", serverName, "--scope", "user", "-")
-	command.Stdin = bytes.NewReader(data)
+	remove := exec.Command("claude", "mcp", "remove", serverName, "--scope", "user")
+	_ = remove.Run()
+	command := exec.Command("claude", "mcp", "add-json", serverName, string(data), "--scope", "user")
 	if output, err := command.CombinedOutput(); err != nil {
-		redacted := bytes.ReplaceAll(bytes.TrimSpace(output), []byte(token), []byte("[redacted]"))
-		return fmt.Errorf("configure Claude Code MCP server: %w: %s", err, redacted)
+		return fmt.Errorf("configure Claude Code MCP server: %w: %s", err, bytes.TrimSpace(output))
 	}
 	return nil
 }
 
-func configureAntigravity(path, endpoint, token string) error {
+func configureAntigravity(path, bridgePath string, args []string) error {
 	config := map[string]any{}
 	if data, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(data, &config); err != nil {
@@ -92,10 +237,7 @@ func configureAntigravity(path, endpoint, token string) error {
 	if servers == nil {
 		servers = map[string]any{}
 	}
-	servers[serverName] = map[string]any{
-		"serverUrl": endpoint,
-		"headers":   map[string]string{"Authorization": "Bearer " + token},
-	}
+	servers[serverName] = map[string]any{"command": bridgePath, "args": args}
 	config["mcpServers"] = servers
 	data, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
@@ -108,11 +250,40 @@ func writePrivate(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return fmt.Errorf("create client config directory: %w", err)
 	}
-	if err := os.WriteFile(path, data, 0600); err != nil {
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".agent-relay-config-*")
+	if err != nil {
+		return fmt.Errorf("create temporary client config: %w", err)
+	}
+	temporaryPath := temporary.Name()
+	defer os.Remove(temporaryPath)
+	if err := temporary.Chmod(0600); err != nil {
+		_ = temporary.Close()
+		return fmt.Errorf("protect temporary client config: %w", err)
+	}
+	if _, err := temporary.Write(data); err != nil {
+		_ = temporary.Close()
 		return fmt.Errorf("write client config: %w", err)
 	}
-	if err := os.Chmod(path, 0600); err != nil {
-		return fmt.Errorf("protect client config: %w", err)
+	if err := temporary.Sync(); err != nil {
+		_ = temporary.Close()
+		return fmt.Errorf("sync client config: %w", err)
+	}
+	if err := temporary.Close(); err != nil {
+		return fmt.Errorf("close client config: %w", err)
+	}
+	if err := os.Rename(temporaryPath, path); err != nil {
+		if runtime.GOOS != "windows" {
+			return fmt.Errorf("install client config: %w", err)
+		}
+		if _, statErr := os.Stat(path); statErr != nil {
+			return fmt.Errorf("install client config: %w", err)
+		}
+		if removeErr := os.Remove(path); removeErr != nil {
+			return fmt.Errorf("replace client config after rename failed: %w", removeErr)
+		}
+		if err := os.Rename(temporaryPath, path); err != nil {
+			return fmt.Errorf("install replacement client config: %w", err)
+		}
 	}
 	return nil
 }

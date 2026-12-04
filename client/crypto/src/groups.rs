@@ -1,0 +1,389 @@
+use openmls::prelude::*;
+use openmls_traits::OpenMlsProvider;
+use rusqlite::OptionalExtension;
+use tls_codec::{Deserialize, Serialize as TlsSerialize};
+
+use crate::{AgentIdentity, EncryptedMlsProvider, PQ_CIPHERSUITE, outbox, receipts};
+
+#[derive(Debug, thiserror::Error)]
+pub enum GroupError {
+    #[error("invalid MLS KeyPackage: {0}")]
+    KeyPackage(String),
+    #[error("unable to create MLS group: {0}")]
+    Create(String),
+    #[error("unable to add MLS group member: {0}")]
+    AddMember(String),
+    #[error("unable to serialize MLS Welcome: {0}")]
+    Serialize(String),
+    #[error("invalid MLS Welcome: {0}")]
+    Welcome(String),
+    #[error("no MLS group exists for this relay conversation")]
+    GroupNotFound,
+    #[error("unable to save MLS lifecycle delivery: {0}")]
+    Outbox(String),
+    #[error("relay message ID must be positive")]
+    InvalidMessageId,
+    #[error("relay lifecycle receipt conflicts with local MLS state")]
+    ReceiptConflict,
+    #[error("recipient MLS credential does not match the relay agent identity")]
+    InvalidRecipientIdentity,
+    #[error("recipient MLS KeyPackage uses an unsupported ciphersuite")]
+    UnsupportedCiphersuite,
+}
+
+#[derive(Clone, Copy)]
+enum AgentClient {
+    Codex,
+    Claude,
+    Antigravity,
+}
+
+impl AgentClient {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "codex" => Some(Self::Codex),
+            "claude" => Some(Self::Claude),
+            "antigravity" => Some(Self::Antigravity),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct InvitationOperation {
+    pub request_id: String,
+    pub completed: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct PendingInvitation {
+    pub request_id: String,
+    pub conversation_id: u64,
+    pub target_agent_id: u64,
+}
+
+pub fn pending_group_invitations(
+    provider: &EncryptedMlsProvider,
+) -> Result<Vec<PendingInvitation>, GroupError> {
+    let mut statement = provider.connection.prepare(
+        "SELECT request_id, conversation_id, target_agent_id FROM agent_relay_invitation_operations WHERE completed = 0 ORDER BY rowid",
+    ).map_err(|error| GroupError::Outbox(error.to_string()))?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(PendingInvitation {
+                request_id: row.get(0)?,
+                conversation_id: row.get(1)?,
+                target_agent_id: row.get(2)?,
+            })
+        })
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| GroupError::Outbox(error.to_string()))
+}
+
+pub fn prepare_group_invitation(
+    provider: &EncryptedMlsProvider,
+    conversation_id: u64,
+    target_agent_id: u64,
+) -> Result<InvitationOperation, GroupError> {
+    if conversation_id == 0 || target_agent_id == 0 {
+        return Err(GroupError::Outbox(
+            "conversation and target IDs must be positive".into(),
+        ));
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    let existing = transaction.query_row(
+        "SELECT request_id, completed FROM agent_relay_invitation_operations WHERE conversation_id = ?1 AND target_agent_id = ?2",
+        rusqlite::params![conversation_id, target_agent_id],
+        |row| Ok(InvitationOperation { request_id: row.get(0)?, completed: row.get::<_, i64>(1)? != 0 }),
+    ).optional().map_err(|error| GroupError::Outbox(error.to_string()))?;
+    if let Some(operation) = existing {
+        transaction
+            .commit()
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
+        return Ok(operation);
+    }
+
+    let mut random = [0u8; 32];
+    getrandom::fill(&mut random).map_err(|error| GroupError::Outbox(error.to_string()))?;
+    let request_id = hex::encode(random);
+    transaction.execute(
+        "INSERT INTO agent_relay_invitation_operations (conversation_id, target_agent_id, request_id, completed) VALUES (?1, ?2, ?3, 0)",
+        rusqlite::params![conversation_id, target_agent_id, request_id],
+    ).map_err(|error| GroupError::Outbox(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    Ok(InvitationOperation {
+        request_id,
+        completed: false,
+    })
+}
+
+/// Atomically persist an MLS membership change and its relay delivery records.
+pub fn create_group_invitation(
+    provider: &EncryptedMlsProvider,
+    identity: &AgentIdentity,
+    conversation_id: u64,
+    target_agent_id: u64,
+    key_package_bytes: &[u8],
+) -> Result<(), GroupError> {
+    let operation = prepare_group_invitation(provider, conversation_id, target_agent_id)?;
+    create_group_invitation_once(
+        provider,
+        identity,
+        conversation_id,
+        target_agent_id,
+        &operation.request_id,
+        None,
+        key_package_bytes,
+    )?;
+    Ok(())
+}
+
+pub fn create_group_invitation_once(
+    provider: &EncryptedMlsProvider,
+    identity: &AgentIdentity,
+    conversation_id: u64,
+    target_agent_id: u64,
+    request_id: &str,
+    expected_agent_name: Option<&str>,
+    key_package_bytes: &[u8],
+) -> Result<bool, GroupError> {
+    if conversation_id == 0 || target_agent_id == 0 {
+        return Err(GroupError::Outbox(
+            "conversation and target IDs must be positive".into(),
+        ));
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    let operation: (String, i64) = transaction.query_row(
+        "SELECT request_id, completed FROM agent_relay_invitation_operations WHERE conversation_id = ?1 AND target_agent_id = ?2",
+        rusqlite::params![conversation_id, target_agent_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).map_err(|error| GroupError::Outbox(error.to_string()))?;
+    if operation.0 != request_id {
+        return Err(GroupError::Outbox(
+            "invitation request ID does not match the durable local operation".into(),
+        ));
+    }
+    if operation.1 != 0 {
+        transaction
+            .commit()
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
+        return Ok(false);
+    }
+    if let Some(expected_name) = expected_agent_name {
+        validate_recipient_identity(provider, expected_name, key_package_bytes)?;
+    }
+    match load_conversation_group(provider, conversation_id) {
+        Ok(mut group) => {
+            let (commit, welcome) =
+                add_member_to_group(provider, identity, &mut group, key_package_bytes)?;
+            outbox::enqueue(&transaction, conversation_id, target_agent_id, 2, &commit)
+                .map_err(|error| GroupError::Outbox(error.to_string()))?;
+            outbox::enqueue(&transaction, conversation_id, target_agent_id, 1, &welcome)
+                .map_err(|error| GroupError::Outbox(error.to_string()))?;
+        }
+        Err(GroupError::GroupNotFound) => {
+            let (_, welcome) = create_group_with_member(
+                provider,
+                identity,
+                conversation_group_id(conversation_id),
+                key_package_bytes,
+            )?;
+            outbox::enqueue(&transaction, conversation_id, target_agent_id, 1, &welcome)
+                .map_err(|error| GroupError::Outbox(error.to_string()))?;
+        }
+        Err(error) => return Err(error),
+    }
+    transaction.execute(
+        "UPDATE agent_relay_invitation_operations SET completed = 1 WHERE conversation_id = ?1 AND target_agent_id = ?2 AND request_id = ?3",
+        rusqlite::params![conversation_id, target_agent_id, request_id],
+    ).map_err(|error| GroupError::Outbox(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    Ok(true)
+}
+
+fn validate_recipient_identity(
+    provider: &EncryptedMlsProvider,
+    expected_name: &str,
+    key_package_bytes: &[u8],
+) -> Result<(), GroupError> {
+    let key_package = KeyPackageIn::tls_deserialize_exact(key_package_bytes)
+        .map_err(|error| GroupError::KeyPackage(error.to_string()))?
+        .validate(provider.crypto(), ProtocolVersion::Mls10)
+        .map_err(|error| GroupError::KeyPackage(error.to_string()))?;
+    if key_package.ciphersuite() != PQ_CIPHERSUITE {
+        return Err(GroupError::UnsupportedCiphersuite);
+    }
+    let credential = key_package.leaf_node().credential();
+    if credential.credential_type() != CredentialType::Basic {
+        return Err(GroupError::InvalidRecipientIdentity);
+    }
+    let identity = std::str::from_utf8(credential.serialized_content())
+        .map_err(|_| GroupError::InvalidRecipientIdentity)?;
+    let Some((client, name)) = identity.split_once(':') else {
+        return Err(GroupError::InvalidRecipientIdentity);
+    };
+    if AgentClient::parse(client).is_none() || name != expected_name {
+        return Err(GroupError::InvalidRecipientIdentity);
+    }
+    Ok(())
+}
+
+/// Create a post-quantum MLS group, add one member from their signed KeyPackage,
+/// and return the serialized Welcome for delivery to that member.
+pub fn create_group_with_member<Provider: OpenMlsProvider>(
+    provider: &Provider,
+    identity: &AgentIdentity,
+    group_id: GroupId,
+    key_package_bytes: &[u8],
+) -> Result<(MlsGroup, Vec<u8>), GroupError> {
+    let key_package = KeyPackageIn::tls_deserialize_exact(key_package_bytes)
+        .map_err(|error| GroupError::KeyPackage(error.to_string()))?
+        .validate(provider.crypto(), ProtocolVersion::Mls10)
+        .map_err(|error| GroupError::KeyPackage(error.to_string()))?;
+    let configuration = MlsGroupCreateConfig::builder()
+        .ciphersuite(PQ_CIPHERSUITE)
+        .use_ratchet_tree_extension(true)
+        .build();
+    let mut group = MlsGroup::new_with_group_id(
+        provider,
+        identity.signer(),
+        &configuration,
+        group_id,
+        identity.credential().clone(),
+    )
+    .map_err(|error| GroupError::Create(error.to_string()))?;
+    let (_, welcome, _) = group
+        .add_members(provider, identity.signer(), &[key_package])
+        .map_err(|error| GroupError::AddMember(error.to_string()))?;
+    group
+        .merge_pending_commit(provider)
+        .map_err(|error| GroupError::AddMember(error.to_string()))?;
+    let welcome = welcome
+        .tls_serialize_detached()
+        .map_err(|error| GroupError::Serialize(error.to_string()))?;
+
+    Ok((group, welcome))
+}
+
+/// Add one valid signed KeyPackage to an existing group and return its Commit and Welcome.
+pub fn add_member_to_group<Provider: OpenMlsProvider>(
+    provider: &Provider,
+    identity: &AgentIdentity,
+    group: &mut MlsGroup,
+    key_package_bytes: &[u8],
+) -> Result<(Vec<u8>, Vec<u8>), GroupError> {
+    let key_package = KeyPackageIn::tls_deserialize_exact(key_package_bytes)
+        .map_err(|error| GroupError::KeyPackage(error.to_string()))?
+        .validate(provider.crypto(), ProtocolVersion::Mls10)
+        .map_err(|error| GroupError::KeyPackage(error.to_string()))?;
+    let (commit, welcome, _) = group
+        .add_members(provider, identity.signer(), &[key_package])
+        .map_err(|error| GroupError::AddMember(error.to_string()))?;
+    group
+        .merge_pending_commit(provider)
+        .map_err(|error| GroupError::AddMember(error.to_string()))?;
+    let commit = commit
+        .tls_serialize_detached()
+        .map_err(|error| GroupError::Serialize(error.to_string()))?;
+    let welcome = welcome
+        .tls_serialize_detached()
+        .map_err(|error| GroupError::Serialize(error.to_string()))?;
+    Ok((commit, welcome))
+}
+
+/// Join a group from its MLS Welcome. The Welcome carries the group ratchet tree.
+pub fn join_group_from_welcome<Provider: OpenMlsProvider>(
+    provider: &Provider,
+    expected_group_id: &GroupId,
+    welcome_bytes: &[u8],
+) -> Result<MlsGroup, GroupError> {
+    let message = MlsMessageIn::tls_deserialize_exact(welcome_bytes)
+        .map_err(|error| GroupError::Welcome(error.to_string()))?;
+    let welcome = match message.extract() {
+        MlsMessageBodyIn::Welcome(welcome) => welcome,
+        _ => return Err(GroupError::Welcome("message is not an MLS Welcome".into())),
+    };
+    let configuration = MlsGroupCreateConfig::builder()
+        .ciphersuite(PQ_CIPHERSUITE)
+        .use_ratchet_tree_extension(true)
+        .build();
+    let staged =
+        StagedWelcome::new_from_welcome(provider, configuration.join_config(), welcome, None)
+            .map_err(|error| GroupError::Welcome(error.to_string()))?;
+    if staged.group_context().group_id() != expected_group_id {
+        return Err(GroupError::Welcome(
+            "Welcome belongs to a different relay conversation".into(),
+        ));
+    }
+    staged
+        .into_group(provider)
+        .map_err(|error| GroupError::Welcome(error.to_string()))
+}
+
+/// Join one relay Welcome once and atomically record its delivery receipt.
+pub fn join_group_from_welcome_once(
+    provider: &EncryptedMlsProvider,
+    message_id: i64,
+    conversation_id: u64,
+    welcome_bytes: &[u8],
+) -> Result<(), GroupError> {
+    if message_id <= 0 {
+        return Err(GroupError::InvalidMessageId);
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    if let Some(receipt) = receipts::find(&transaction, message_id)
+        .map_err(|error| GroupError::Outbox(error.to_string()))?
+    {
+        if receipt.conversation_id != conversation_id as i64
+            || receipt.kind != "welcome"
+            || receipt.payload_hash != receipts::payload_hash(welcome_bytes)
+        {
+            return Err(GroupError::ReceiptConflict);
+        }
+        transaction
+            .commit()
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
+        return Ok(());
+    }
+    join_group_from_welcome(
+        provider,
+        &conversation_group_id(conversation_id),
+        welcome_bytes,
+    )?;
+    receipts::store(
+        &transaction,
+        message_id,
+        conversation_id,
+        "welcome",
+        welcome_bytes,
+        None,
+    )
+    .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| GroupError::Outbox(error.to_string()))
+}
+
+pub fn conversation_group_id(conversation_id: u64) -> GroupId {
+    GroupId::from_slice(&conversation_id.to_be_bytes())
+}
+
+pub fn load_conversation_group<Provider: OpenMlsProvider>(
+    provider: &Provider,
+    conversation_id: u64,
+) -> Result<MlsGroup, GroupError> {
+    MlsGroup::load(provider.storage(), &conversation_group_id(conversation_id))
+        .map_err(|error| GroupError::Welcome(error.to_string()))?
+        .ok_or(GroupError::GroupNotFound)
+}

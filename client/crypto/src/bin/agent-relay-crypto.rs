@@ -1,0 +1,468 @@
+use std::io::{self, Read};
+use std::{env, error::Error, fs, path::Path};
+
+use agent_relay_crypto::{
+    EncryptedMlsProvider, LifecycleOutboxEntry, SystemSecretStore, conversation_group_id,
+    create_group_invitation, create_group_invitation_once, create_key_package,
+    decrypt_application_message, decrypt_application_message_once, encrypt_application_message,
+    join_group_from_welcome, join_group_from_welcome_once, load_conversation_group, load_identity,
+    load_or_create_identity, load_storage_key, pending_group_invitations, prepare_group_invitation,
+    process_commit_message_once, provision_storage_key,
+};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+#[derive(Serialize)]
+struct KeyPackageOutput {
+    fingerprint: String,
+    key_package_hex: String,
+}
+
+#[derive(Serialize)]
+struct HexOutput {
+    value_hex: String,
+}
+
+#[derive(Serialize)]
+struct InviteOutput {
+    queued: bool,
+    completed: bool,
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
+    let arguments: Vec<String> = env::args().collect();
+    match arguments.get(1).map(String::as_str) {
+        Some("key-package") if arguments.len() == 5 => create_key_package_command(&arguments),
+        Some("invite") if arguments.len() == 8 => invite_command(&arguments),
+        Some("join-welcome") if arguments.len() == 6 => join_welcome_command(&arguments),
+        Some("invite-prepare") if arguments.len() == 6 => invite_prepare_command(&arguments),
+        Some("invite-list") if arguments.len() == 4 => invite_list_command(&arguments),
+        Some("invite-stdin") if arguments.len() == 9 => invite_stdin_command(&arguments),
+        Some("join-welcome-stdin") if arguments.len() == 6 => join_welcome_stdin_command(&arguments),
+        Some("process-commit-stdin") if arguments.len() == 6 => process_commit_stdin_command(&arguments),
+        Some("decrypt-message-stdin") if arguments.len() == 6 => decrypt_message_stdin_command(&arguments),
+        Some("message-ack") if arguments.len() == 5 => acknowledge_message_command(&arguments),
+        Some("outbox-list") if arguments.len() == 4 => outbox_list_command(&arguments),
+        Some("outbox-ack") if arguments.len() == 5 => outbox_ack_command(&arguments),
+        Some("encrypt") if arguments.len() == 7 => encrypt_command(&arguments),
+        Some("decrypt") if arguments.len() == 6 => decrypt_command(&arguments),
+        Some("encrypt-stdin") if arguments.len() == 6 => encrypt_stdin_command(&arguments),
+        Some("decrypt-stdin") if arguments.len() == 5 => decrypt_stdin_command(&arguments),
+        _ => Err(
+            "invalid command arguments; use key-package, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
+                .into(),
+        ),
+    }
+}
+
+fn encrypt_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let conversation_id = parse_conversation_id(&arguments[5])?;
+    let mut plaintext = Vec::new();
+    io::stdin().read_to_end(&mut plaintext)?;
+    let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
+    let identity = load_identity(
+        &provider,
+        &secret_store,
+        installation_id,
+        agent_identity.as_bytes(),
+    )?;
+    let mut group = load_conversation_group(&provider, conversation_id)?;
+    let ciphertext =
+        encrypt_application_message(&mut group, &provider, identity.signer(), &plaintext)?;
+    println!(
+        "{}",
+        serde_json::to_string(&HexOutput {
+            value_hex: hex::encode(ciphertext)
+        })?
+    );
+    Ok(())
+}
+
+fn decrypt_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let mut ciphertext = Vec::new();
+    io::stdin().read_to_end(&mut ciphertext)?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    let mut group = load_conversation_group(&provider, conversation_id)?;
+    let plaintext = decrypt_application_message(&mut group, &provider, &ciphertext)?;
+    println!(
+        "{}",
+        serde_json::to_string(&HexOutput {
+            value_hex: hex::encode(plaintext)
+        })?
+    );
+    Ok(())
+}
+
+fn decrypt_message_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let message_id = parse_message_id(&arguments[5])?;
+    let mut ciphertext = Vec::new();
+    io::stdin().read_to_end(&mut ciphertext)?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    let plaintext =
+        decrypt_application_message_once(&provider, message_id, conversation_id, &ciphertext)?;
+    println!(
+        "{}",
+        serde_json::to_string(&HexOutput {
+            value_hex: hex::encode(plaintext)
+        })?
+    );
+    Ok(())
+}
+
+fn create_key_package_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    prepare_private_database_path(database_path)?;
+
+    let secret_store = SystemSecretStore;
+    let storage_key = provision_storage_key(&secret_store, installation_id)?;
+    let provider = EncryptedMlsProvider::open(database_path, &storage_key)?;
+    set_private_file_permissions(database_path)?;
+    let identity = load_or_create_identity(
+        &provider,
+        &secret_store,
+        installation_id,
+        agent_identity.as_bytes(),
+    )?;
+    let key_package = create_key_package(&provider, &identity)?;
+    let fingerprint = Sha256::digest(identity.signer().to_public_vec());
+
+    println!(
+        "{}",
+        serde_json::to_string(&KeyPackageOutput {
+            fingerprint: hex::encode(fingerprint),
+            key_package_hex: hex::encode(key_package),
+        })?
+    );
+    Ok(())
+}
+
+fn invite_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let conversation_id = parse_conversation_id(&arguments[5])?;
+    let target_agent_id = parse_agent_id(&arguments[6])?;
+    invite(
+        installation_id,
+        agent_identity,
+        database_path,
+        conversation_id,
+        target_agent_id,
+        hex::decode(&arguments[7])?,
+    )
+}
+
+fn invite_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let conversation_id = parse_conversation_id(&arguments[5])?;
+    let target_agent_id = parse_agent_id(&arguments[6])?;
+    let request_id = &arguments[7];
+    let expected_agent_name = &arguments[8];
+    let mut key_package = Vec::new();
+    io::stdin().read_to_end(&mut key_package)?;
+    let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
+    let identity = load_identity(
+        &provider,
+        &secret_store,
+        installation_id,
+        agent_identity.as_bytes(),
+    )?;
+    let queued = create_group_invitation_once(
+        &provider,
+        &identity,
+        conversation_id,
+        target_agent_id,
+        request_id,
+        Some(expected_agent_name),
+        &key_package,
+    )?;
+    println!(
+        "{}",
+        serde_json::to_string(&InviteOutput {
+            queued,
+            completed: true
+        })?
+    );
+    Ok(())
+}
+
+fn invite_prepare_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let target_agent_id = parse_agent_id(&arguments[5])?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    let operation = prepare_group_invitation(&provider, conversation_id, target_agent_id)?;
+    println!("{}", serde_json::to_string(&operation)?);
+    Ok(())
+}
+
+fn invite_list_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    println!(
+        "{}",
+        serde_json::to_string(&pending_group_invitations(&provider)?)?
+    );
+    Ok(())
+}
+
+fn invite(
+    installation_id: &str,
+    agent_identity: &str,
+    database_path: &Path,
+    conversation_id: u64,
+    target_agent_id: u64,
+    key_package: Vec<u8>,
+) -> Result<(), Box<dyn Error>> {
+    let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
+    let identity = load_identity(
+        &provider,
+        &secret_store,
+        installation_id,
+        agent_identity.as_bytes(),
+    )?;
+    create_group_invitation(
+        &provider,
+        &identity,
+        conversation_id,
+        target_agent_id,
+        &key_package,
+    )?;
+    println!(
+        "{}",
+        serde_json::to_string(&InviteOutput {
+            queued: true,
+            completed: true
+        })?
+    );
+    Ok(())
+}
+
+fn outbox_list_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    let pending: Vec<LifecycleOutboxEntry> = provider.pending_lifecycle_outbox()?;
+    println!("{}", serde_json::to_string(&pending)?);
+    Ok(())
+}
+
+fn outbox_ack_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let id = arguments[4].parse::<i64>()?;
+    if id <= 0 {
+        return Err("outbox ID must be positive".into());
+    }
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    provider.acknowledge_lifecycle_outbox(id)?;
+    println!("{{\"acknowledged\":true}}");
+    Ok(())
+}
+
+fn parse_agent_id(value: &str) -> Result<u64, Box<dyn Error>> {
+    let id = value.parse::<u64>()?;
+    if id == 0 {
+        return Err("agent ID must be positive".into());
+    }
+    Ok(id)
+}
+
+fn process_commit_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let message_id = parse_message_id(&arguments[5])?;
+    let mut commit = Vec::new();
+    io::stdin().read_to_end(&mut commit)?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    process_commit_message_once(&provider, message_id, conversation_id, &commit)?;
+    println!(
+        "{}",
+        serde_json::to_string(&HexOutput {
+            value_hex: hex::encode(conversation_group_id(conversation_id).as_slice())
+        })?
+    );
+    Ok(())
+}
+
+fn join_welcome_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    join_welcome(
+        installation_id,
+        database_path,
+        conversation_id,
+        hex::decode(&arguments[5])?,
+    )
+}
+
+fn join_welcome_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let message_id = parse_message_id(&arguments[5])?;
+    let mut welcome = Vec::new();
+    io::stdin().read_to_end(&mut welcome)?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    join_group_from_welcome_once(&provider, message_id, conversation_id, &welcome)?;
+    println!("{{\"joined\":true}}");
+    Ok(())
+}
+
+fn acknowledge_message_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let message_id = parse_message_id(&arguments[4])?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    provider.acknowledge_message(message_id)?;
+    println!("{{\"acknowledged\":true}}");
+    Ok(())
+}
+
+fn parse_message_id(value: &str) -> Result<i64, Box<dyn Error>> {
+    let id = value.parse::<i64>()?;
+    if id <= 0 {
+        return Err("message ID must be positive".into());
+    }
+    Ok(id)
+}
+
+fn join_welcome(
+    installation_id: &str,
+    database_path: &Path,
+    conversation_id: u64,
+    welcome: Vec<u8>,
+) -> Result<(), Box<dyn Error>> {
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    let group =
+        join_group_from_welcome(&provider, &conversation_group_id(conversation_id), &welcome)?;
+    println!(
+        "{}",
+        serde_json::to_string(&HexOutput {
+            value_hex: hex::encode(group.group_id().as_slice()),
+        })?
+    );
+    Ok(())
+}
+
+fn encrypt_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let conversation_id = parse_conversation_id(&arguments[5])?;
+    let plaintext = hex::decode(&arguments[6])?;
+    let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
+    let identity = load_identity(
+        &provider,
+        &secret_store,
+        installation_id,
+        agent_identity.as_bytes(),
+    )?;
+    let mut group = load_conversation_group(&provider, conversation_id)?;
+    let ciphertext =
+        encrypt_application_message(&mut group, &provider, identity.signer(), &plaintext)?;
+    println!(
+        "{}",
+        serde_json::to_string(&HexOutput {
+            value_hex: hex::encode(ciphertext),
+        })?
+    );
+    Ok(())
+}
+
+fn decrypt_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let ciphertext = hex::decode(&arguments[5])?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    let mut group = load_conversation_group(&provider, conversation_id)?;
+    let plaintext = decrypt_application_message(&mut group, &provider, &ciphertext)?;
+    println!(
+        "{}",
+        serde_json::to_string(&HexOutput {
+            value_hex: hex::encode(plaintext),
+        })?
+    );
+    Ok(())
+}
+
+fn open_existing_provider(
+    installation_id: &str,
+    database_path: &Path,
+) -> Result<(EncryptedMlsProvider, SystemSecretStore), Box<dyn Error>> {
+    prepare_private_database_path(database_path)?;
+    let secret_store = SystemSecretStore;
+    let storage_key = load_storage_key(&secret_store, installation_id)?;
+    let provider = EncryptedMlsProvider::open(database_path, &storage_key)?;
+    set_private_file_permissions(database_path)?;
+    Ok((provider, secret_store))
+}
+
+fn parse_conversation_id(value: &str) -> Result<u64, Box<dyn Error>> {
+    let conversation_id = value.parse::<u64>()?;
+    if conversation_id == 0 {
+        return Err("conversation ID must be positive".into());
+    }
+    Ok(conversation_id)
+}
+
+fn prepare_private_database_path(path: &Path) -> Result<(), Box<dyn Error>> {
+    let parent = path
+        .parent()
+        .ok_or("database path must have a parent directory")?;
+    fs::create_dir_all(parent)?;
+    set_private_directory_permissions(parent)?;
+    if path.exists() {
+        set_private_file_permissions(path)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_private_directory_permissions(path: &Path) -> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn set_private_directory_permissions(_path: &Path) -> Result<(), Box<dyn Error>> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_private_file_permissions(path: &Path) -> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn set_private_file_permissions(_path: &Path) -> Result<(), Box<dyn Error>> {
+    Ok(())
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"time"
 
 	"go.laravel.com/console"
 
@@ -37,6 +38,47 @@ func (command *RelayAgentCreate) Run(ctx context.Context, c *console.Console) er
 
 type RelayAgentRevokeToken struct {
 	tokenID int64
+}
+
+type RelayAgentTokens struct {
+	agentID int64
+}
+
+func (*RelayAgentTokens) Name() string { return "relay:agent:tokens" }
+
+func (*RelayAgentTokens) Description() string {
+	return "List an agent's token IDs and status without revealing credentials"
+}
+
+func (command *RelayAgentTokens) Flags(flags *flag.FlagSet) {
+	flags.Int64Var(&command.agentID, "agent-id", 0, "Agent ID")
+}
+
+func (command *RelayAgentTokens) Run(ctx context.Context, c *console.Console) error {
+	if command.agentID <= 0 {
+		return errors.New("a positive --agent-id is required")
+	}
+	agent, err := services.From(ctx).Relay.Agent(ctx, command.agentID)
+	if err != nil {
+		return err
+	}
+	tokens, err := services.From(ctx).Relay.Tokens(ctx, command.agentID)
+	if err != nil {
+		return err
+	}
+	if len(tokens) == 0 {
+		c.Linef("No tokens are registered for %q.", agent.Name)
+		return nil
+	}
+	c.Linef("Token metadata for %q:", agent.Name)
+	for _, token := range tokens {
+		status := "active"
+		if token.RevokedAt != nil {
+			status = "revoked"
+		}
+		c.Linef("ID %d  %s  created %s", token.ID, status, token.CreatedAt.Format(time.RFC3339))
+	}
+	return nil
 }
 
 type RelayAgentIssueToken struct {

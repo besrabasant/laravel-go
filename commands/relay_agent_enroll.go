@@ -3,6 +3,8 @@ package commands
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 
 	"app/internal/relay"
 	"app/internal/relay/enrollclient"
+	"app/internal/relay/mcpproxy"
 	"app/services"
 )
 
@@ -38,11 +42,23 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 	if strings.TrimSpace(command.name) == "" || command.client == "" {
 		return errors.New("--name and --client are required")
 	}
+	client, err := relay.ParseAgentClient(command.client)
+	if err != nil {
+		return err
+	}
 	baseURL, err := enrollmentBaseURL(command.relayURL)
 	if err != nil {
 		return err
 	}
-	challenge, err := requestEnrollment(ctx, baseURL, command.name, command.client)
+	cryptoHelperPath, err := installAgentCryptoHelper()
+	if err != nil {
+		return err
+	}
+	bridgePath, err := installAgentBridge(cryptoHelperPath)
+	if err != nil {
+		return err
+	}
+	challenge, err := requestEnrollment(ctx, baseURL, command.name, client)
 	if err != nil {
 		return err
 	}
@@ -50,14 +66,14 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 	c.Linef("Ask the relay owner to approve code %s with: laravel relay:enrollment:approve --code %s", challenge.UserCode, challenge.UserCode)
 	c.Line("Waiting for owner approval. Press Ctrl+C to cancel this wait; the request expires in 15 minutes.")
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	pollClient := &http.Client{Timeout: 10 * time.Second}
 	for time.Now().Before(challenge.ExpiresAt) {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(2 * time.Second):
 		}
-		result, err := enrollmentStatus(ctx, client, baseURL, challenge)
+		result, err := enrollmentStatus(ctx, pollClient, baseURL, challenge)
 		if err != nil {
 			return err
 		}
@@ -72,10 +88,27 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 			if result.Token == nil {
 				return errors.New("relay completed enrollment without returning a token")
 			}
-			if err := enrollclient.Configure(command.client, baseURL, result.Token.Secret); err != nil {
+			installationID, err := enrollclient.NewInstallationID()
+			if err != nil {
 				return err
 			}
-			c.Successf("Configured %s for %s. The credential is stored in its user-level MCP config with restricted file permissions.", command.client, command.name)
+			agentIdentity := string(client) + ":" + command.name
+			installationID, err = enrollclient.ConfigureWithStore(client, baseURL, result.Token.Secret, bridgePath, installationID, enrollclient.SystemCredentialStore{})
+			if err != nil {
+				return err
+			}
+			if err := enrollclient.InstallSkill(client); err != nil {
+				return err
+			}
+			fingerprint, err := initializeAgentMLS(ctx, cryptoHelperPath, installationID, agentIdentity)
+			if err != nil {
+				return fmt.Errorf("relay access is configured, but MLS identity setup failed: %w", err)
+			}
+			if err := mcpproxy.ReplaceKeyPackage(ctx, baseURL, result.Token.Secret, fingerprint.keyPackage); err != nil {
+				return fmt.Errorf("relay access is configured, but MLS KeyPackage publication failed: %w", err)
+			}
+			c.Successf("Configured %s for %s, installed the automatic inbox skill, and published its one-time MLS KeyPackage. Relay credentials are in the OS credential store; MCP config contains no bearer token.", command.client, command.name)
+			c.Linef("MLS identity fingerprint: %s", fingerprint.fingerprint)
 			c.Line("Reload the MCP connection in the client to activate it.")
 			return nil
 		default:
@@ -83,6 +116,41 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 		}
 	}
 	return errors.New("enrollment request expired; start again")
+}
+
+type mlsKeyPackageResult struct {
+	fingerprint string
+	keyPackage  string
+}
+
+func initializeAgentMLS(ctx context.Context, helperPath, installationID, agentIdentity string) (mlsKeyPackageResult, error) {
+	databasePath, err := enrollclient.MLSDatabasePath(installationID)
+	if err != nil {
+		return mlsKeyPackageResult{}, err
+	}
+	command := exec.CommandContext(ctx, helperPath, "key-package", installationID, agentIdentity, databasePath)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return mlsKeyPackageResult{}, fmt.Errorf("initialize local MLS identity: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	var result struct {
+		Fingerprint   string `json:"fingerprint"`
+		KeyPackageHex string `json:"key_package_hex"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		return mlsKeyPackageResult{}, fmt.Errorf("read local MLS KeyPackage: %w", err)
+	}
+	keyPackage, err := hex.DecodeString(result.KeyPackageHex)
+	if err != nil || len(keyPackage) == 0 {
+		return mlsKeyPackageResult{}, errors.New("local MLS helper returned an invalid KeyPackage")
+	}
+	if result.Fingerprint == "" {
+		return mlsKeyPackageResult{}, errors.New("local MLS helper returned no identity fingerprint")
+	}
+	return mlsKeyPackageResult{
+		fingerprint: result.Fingerprint,
+		keyPackage:  base64.StdEncoding.EncodeToString(keyPackage),
+	}, nil
 }
 
 type enrollmentChallenge struct {
@@ -99,8 +167,8 @@ type enrollmentResult struct {
 	} `json:"token,omitempty"`
 }
 
-func requestEnrollment(ctx context.Context, baseURL, name, client string) (enrollmentChallenge, error) {
-	data, _ := json.Marshal(map[string]string{"name": name, "client": client})
+func requestEnrollment(ctx context.Context, baseURL, name string, client relay.AgentClient) (enrollmentChallenge, error) {
+	data, _ := json.Marshal(map[string]string{"name": name, "client": string(client)})
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/agent-enrollments", bytes.NewReader(data))
 	if err != nil {
 		return enrollmentChallenge{}, err
@@ -145,8 +213,11 @@ func enrollmentStatus(ctx context.Context, client *http.Client, baseURL string, 
 
 func enrollmentBaseURL(value string) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(value))
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return "", errors.New("--url must be an absolute HTTP or HTTPS relay URL")
+	}
+	if strings.HasSuffix(strings.TrimRight(parsed.Path, "/"), "/mcp") {
+		return "", errors.New("--url must be the relay base URL, without the /mcp endpoint")
 	}
 	if parsed.Scheme == "http" && parsed.Hostname() != "localhost" {
 		ip := net.ParseIP(parsed.Hostname())

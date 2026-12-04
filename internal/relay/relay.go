@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.laravel.com/date"
 )
 
 var (
@@ -27,6 +29,31 @@ const (
 	RoomConversation   ConversationKind = "room"
 )
 
+type AgentClient string
+
+const (
+	ClientCodex       AgentClient = "codex"
+	ClientClaude      AgentClient = "claude"
+	ClientAntigravity AgentClient = "antigravity"
+)
+
+func (client AgentClient) Valid() bool {
+	switch client {
+	case ClientCodex, ClientClaude, ClientAntigravity:
+		return true
+	default:
+		return false
+	}
+}
+
+func ParseAgentClient(value string) (AgentClient, error) {
+	client := AgentClient(strings.ToLower(strings.TrimSpace(value)))
+	if !client.Valid() {
+		return "", fmt.Errorf("%w: client must be codex, claude, or antigravity", ErrInvalid)
+	}
+	return client, nil
+}
+
 type Agent struct {
 	ID        int64     `json:"id"`
 	Name      string    `json:"name"`
@@ -39,6 +66,13 @@ type IssuedToken struct {
 	Secret  string `json:"secret"`
 }
 
+type AgentToken struct {
+	ID        int64      `json:"id"`
+	AgentID   int64      `json:"agent_id"`
+	CreatedAt time.Time  `json:"created_at"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+}
+
 type Conversation struct {
 	ID        int64            `json:"id"`
 	Kind      ConversationKind `json:"kind"`
@@ -48,13 +82,32 @@ type Conversation struct {
 }
 
 type Message struct {
-	ID             int64     `json:"id"`
-	ConversationID int64     `json:"conversation_id"`
-	SenderID       int64     `json:"sender_id"`
-	IdempotencyKey string    `json:"idempotency_key"`
-	Body           string    `json:"body"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID              int64     `json:"id"`
+	ConversationID  int64     `json:"conversation_id"`
+	SenderID        int64     `json:"sender_id"`
+	IdempotencyKey  string    `json:"idempotency_key"`
+	ProtocolVersion string    `json:"protocol_version"`
+	Body            string    `json:"body,omitempty"`
+	Ciphertext      string    `json:"ciphertext,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
 }
+
+type MLSKeyPackage struct {
+	ID                   int64      `json:"id"`
+	AgentID              int64      `json:"agent_id"`
+	KeyPackage           string     `json:"key_package"`
+	ExpiresAt            time.Time  `json:"expires_at"`
+	CreatedAt            time.Time  `json:"created_at"`
+	ConsumedAt           *time.Time `json:"-"`
+	ConsumedBy           *int64     `json:"-" db:"consumed_by"`
+	ConsumedConversation *int64     `json:"-" db:"consumed_conversation_id"`
+	ConsumptionRequestID *string    `json:"-" db:"consumption_request_id"`
+}
+
+const (
+	PlaintextProtocol = "plaintext"
+	MLSProtocolV1     = "mls-v1"
+)
 
 type AgentStore interface {
 	CreateAgent(context.Context, string, string) (Agent, int64, error)
@@ -62,6 +115,7 @@ type AgentStore interface {
 	Find(context.Context, int64) (Agent, error)
 	FindByTokenHash(context.Context, string) (Agent, error)
 	List(context.Context) ([]Agent, error)
+	ListTokens(context.Context, int64) ([]AgentToken, error)
 	RevokeToken(context.Context, int64) error
 }
 
@@ -81,14 +135,22 @@ type MessageStore interface {
 	Acknowledge(context.Context, int64, int64) error
 }
 
+type KeyPackageStore interface {
+	PublishKeyPackage(context.Context, int64, string, string, time.Time, time.Time) (MLSKeyPackage, error)
+	ReplaceKeyPackage(context.Context, int64, string, string, time.Time, time.Time) (MLSKeyPackage, error)
+	ConsumeKeyPackageRequest(context.Context, int64, int64, int64, string, time.Time) (MLSKeyPackage, error)
+	PruneKeyPackages(context.Context, time.Time) (int64, error)
+}
+
 type Service struct {
 	agents        AgentStore
 	conversations ConversationStore
 	messages      MessageStore
+	keyPackages   KeyPackageStore
 }
 
-func New(agents AgentStore, conversations ConversationStore, messages MessageStore) *Service {
-	return &Service{agents: agents, conversations: conversations, messages: messages}
+func New(agents AgentStore, conversations ConversationStore, messages MessageStore, keyPackages KeyPackageStore) *Service {
+	return &Service{agents: agents, conversations: conversations, messages: messages, keyPackages: keyPackages}
 }
 
 func (s *Service) CreateAgent(ctx context.Context, name string) (Agent, IssuedToken, error) {
@@ -129,6 +191,16 @@ func (s *Service) Agent(ctx context.Context, id int64) (Agent, error) {
 
 func (s *Service) Agents(ctx context.Context) ([]Agent, error) {
 	return s.agents.List(ctx)
+}
+
+func (s *Service) Tokens(ctx context.Context, agentID int64) ([]AgentToken, error) {
+	if agentID <= 0 {
+		return nil, fmt.Errorf("%w: agent ID must be positive", ErrInvalid)
+	}
+	if _, err := s.agents.Find(ctx, agentID); err != nil {
+		return nil, err
+	}
+	return s.agents.ListTokens(ctx, agentID)
 }
 
 func (s *Service) RevokeToken(ctx context.Context, id int64) error {
@@ -193,13 +265,109 @@ func (s *Service) Conversations(ctx context.Context, agentID int64) ([]Conversat
 }
 
 func (s *Service) SendMessage(ctx context.Context, senderID, conversationID int64, key, body string) (Message, error) {
-	key = strings.TrimSpace(key)
-	if len(key) < 1 || len(key) > 128 {
-		return Message{}, fmt.Errorf("%w: idempotency key must be 1 to 128 characters", ErrInvalid)
-	}
 	if strings.TrimSpace(body) == "" || len(body) > 32*1024 {
 		return Message{}, fmt.Errorf("%w: message body must be 1 to 32768 bytes", ErrInvalid)
 	}
+	key, err := validateIdempotencyKey(key)
+	if err != nil {
+		return Message{}, err
+	}
+	return s.send(ctx, senderID, conversationID, key, Message{
+		ProtocolVersion: PlaintextProtocol,
+		Body:            body,
+	})
+}
+
+func (s *Service) SendEncryptedMessage(ctx context.Context, senderID, conversationID int64, key, ciphertext string) (Message, error) {
+	key, err := validateIdempotencyKey(key)
+	if err != nil {
+		return Message{}, err
+	}
+	if len(ciphertext) == 0 || len(ciphertext) > 88*1024 {
+		return Message{}, fmt.Errorf("%w: ciphertext must encode 1 to 65536 bytes", ErrInvalid)
+	}
+	wire, err := base64.StdEncoding.Strict().DecodeString(ciphertext)
+	if err != nil || len(wire) == 0 || len(wire) > 64*1024 || base64.StdEncoding.EncodeToString(wire) != ciphertext {
+		return Message{}, fmt.Errorf("%w: ciphertext must be canonical base64 encoding of an MLS envelope", ErrInvalid)
+	}
+	return s.send(ctx, senderID, conversationID, key, Message{
+		ProtocolVersion: MLSProtocolV1,
+		Ciphertext:      ciphertext,
+	})
+}
+
+func (s *Service) PublishKeyPackage(ctx context.Context, agentID int64, encoded string) (MLSKeyPackage, error) {
+	return s.publishKeyPackage(ctx, agentID, encoded, false)
+}
+
+func (s *Service) ReplaceKeyPackage(ctx context.Context, agentID int64, encoded string) (MLSKeyPackage, error) {
+	return s.publishKeyPackage(ctx, agentID, encoded, true)
+}
+
+func (s *Service) publishKeyPackage(ctx context.Context, agentID int64, encoded string, replace bool) (MLSKeyPackage, error) {
+	if agentID <= 0 {
+		return MLSKeyPackage{}, ErrForbidden
+	}
+	if len(encoded) == 0 || len(encoded) > 88*1024 {
+		return MLSKeyPackage{}, fmt.Errorf("%w: key package must encode 1 to 65536 bytes", ErrInvalid)
+	}
+	wire, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || len(wire) == 0 || len(wire) > 64*1024 || base64.StdEncoding.EncodeToString(wire) != encoded {
+		return MLSKeyPackage{}, fmt.Errorf("%w: key package must be canonical base64", ErrInvalid)
+	}
+	if _, err := s.agents.Find(ctx, agentID); err != nil {
+		return MLSKeyPackage{}, err
+	}
+
+	hash := sha256.Sum256(wire)
+	now := date.Now(ctx)
+	if replace {
+		return s.keyPackages.ReplaceKeyPackage(ctx, agentID, hex.EncodeToString(hash[:]), encoded, now.Add(7*24*time.Hour), now)
+	}
+	return s.keyPackages.PublishKeyPackage(ctx, agentID, hex.EncodeToString(hash[:]), encoded, now.Add(7*24*time.Hour), now)
+}
+
+func (s *Service) ConsumeKeyPackage(ctx context.Context, requesterID, conversationID, targetAgentID int64) (MLSKeyPackage, error) {
+	_, requestHash, err := newToken()
+	if err != nil {
+		return MLSKeyPackage{}, fmt.Errorf("generate KeyPackage request ID: %w", err)
+	}
+	return s.ConsumeKeyPackageRequest(ctx, requesterID, conversationID, targetAgentID, requestHash)
+}
+
+func (s *Service) ConsumeKeyPackageRequest(ctx context.Context, requesterID, conversationID, targetAgentID int64, requestID string) (MLSKeyPackage, error) {
+	if requesterID <= 0 || targetAgentID <= 0 || conversationID <= 0 || requesterID == targetAgentID {
+		return MLSKeyPackage{}, fmt.Errorf("%w: valid conversation and distinct agent IDs are required", ErrInvalid)
+	}
+	requestID = strings.TrimSpace(requestID)
+	if len(requestID) != 64 {
+		return MLSKeyPackage{}, fmt.Errorf("%w: KeyPackage request ID must be 64 hexadecimal characters", ErrInvalid)
+	}
+	if _, err := hex.DecodeString(requestID); err != nil {
+		return MLSKeyPackage{}, fmt.Errorf("%w: KeyPackage request ID must be hexadecimal", ErrInvalid)
+	}
+	requesterIsMember, err := s.conversations.IsMember(ctx, conversationID, requesterID)
+	if err != nil {
+		return MLSKeyPackage{}, err
+	}
+	targetIsMember, err := s.conversations.IsMember(ctx, conversationID, targetAgentID)
+	if err != nil {
+		return MLSKeyPackage{}, err
+	}
+	if !requesterIsMember || !targetIsMember {
+		return MLSKeyPackage{}, ErrForbidden
+	}
+	return s.keyPackages.ConsumeKeyPackageRequest(ctx, requesterID, conversationID, targetAgentID, requestID, date.Now(ctx))
+}
+
+func (s *Service) PruneKeyPackages(ctx context.Context, retention time.Duration) (int64, error) {
+	if retention < 0 {
+		return 0, fmt.Errorf("%w: key package retention cannot be negative", ErrInvalid)
+	}
+	return s.keyPackages.PruneKeyPackages(ctx, date.Now(ctx).Add(-retention))
+}
+
+func (s *Service) send(ctx context.Context, senderID, conversationID int64, key string, message Message) (Message, error) {
 
 	member, err := s.conversations.IsMember(ctx, conversationID, senderID)
 	if err != nil {
@@ -214,11 +382,21 @@ func (s *Service) SendMessage(ctx context.Context, senderID, conversationID int6
 		return Message{}, err
 	}
 	return s.messages.Send(ctx, Message{
-		ConversationID: conversationID,
-		SenderID:       senderID,
-		IdempotencyKey: key,
-		Body:           body,
+		ConversationID:  conversationID,
+		SenderID:        senderID,
+		IdempotencyKey:  key,
+		ProtocolVersion: message.ProtocolVersion,
+		Body:            message.Body,
+		Ciphertext:      message.Ciphertext,
 	}, recipients)
+}
+
+func validateIdempotencyKey(key string) (string, error) {
+	key = strings.TrimSpace(key)
+	if len(key) < 1 || len(key) > 128 {
+		return "", fmt.Errorf("%w: idempotency key must be 1 to 128 characters", ErrInvalid)
+	}
+	return key, nil
 }
 
 func (s *Service) Inbox(ctx context.Context, agentID int64, limit int) ([]Message, error) {

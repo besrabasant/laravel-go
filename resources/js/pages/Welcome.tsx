@@ -1,4 +1,10 @@
-export default function Welcome() {
+import { Link } from '@inertiajs/react';
+
+type Props = {
+    dashboardAvailable?: boolean;
+};
+
+export default function Welcome({ dashboardAvailable = false }: Props) {
     return (
         <main className="min-h-screen bg-[#101312] px-6 py-16 text-[#e7ece9] sm:px-10">
             <div className="mx-auto max-w-5xl">
@@ -39,6 +45,14 @@ export default function Welcome() {
                             >
                                 Run the relay
                             </a>
+                            {dashboardAvailable && (
+                                <Link
+                                    href="/relay"
+                                    className="rounded-lg border border-emerald-300/30 px-5 py-3 font-medium text-emerald-200 hover:bg-emerald-300/10"
+                                >
+                                    View message flow
+                                </Link>
+                            )}
                         </div>
                     </div>
 
