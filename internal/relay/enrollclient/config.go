@@ -57,6 +57,10 @@ func ConfigureWithStore(client relay.AgentClient, relayURL, token, bridgePath, i
 	if previousID != "" {
 		installationID = previousID
 	}
+	previousToken, tokenErr := store.Get(installationID)
+	if tokenErr != nil && !errors.Is(tokenErr, ErrCredentialNotFound) {
+		return "", tokenErr
+	}
 	if err := store.Set(installationID, token); err != nil {
 		return "", err
 	}
@@ -71,8 +75,14 @@ func ConfigureWithStore(client relay.AgentClient, relayURL, token, bridgePath, i
 		configureErr = configureAntigravity(filepath.Join(home, ".gemini", "config", "mcp_config.json"), bridgePath, args)
 	}
 	if configureErr != nil {
-		if cleanupErr := store.Delete(installationID); cleanupErr != nil {
-			return installationID, errors.Join(configureErr, cleanupErr)
+		var rollbackErr error
+		if tokenErr == nil {
+			rollbackErr = store.Set(installationID, previousToken)
+		} else {
+			rollbackErr = store.Delete(installationID)
+		}
+		if rollbackErr != nil {
+			return installationID, errors.Join(configureErr, fmt.Errorf("restore previous relay credential: %w", rollbackErr))
 		}
 		return installationID, configureErr
 	}

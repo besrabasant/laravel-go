@@ -174,6 +174,35 @@ func TestReenrollmentReplacesTokenAndPreservesInstallationIdentity(t *testing.T)
 	}
 }
 
+func TestFailedReenrollmentRestoresPreviousCredential(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	registryPath := installationRegistryPath(home)
+	if err := os.MkdirAll(filepath.Dir(registryPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(registryPath, []byte(`{"codex":"install-old"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(home, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte("invalid = ["), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := memoryCredentialStore{"install-old": "old-token"}
+	if _, err := ConfigureWithStore("codex", "https://relay.example.test", "new-token", "/opt/agent-relay", "install-new", store); err == nil {
+		t.Fatal("ConfigureWithStore() unexpectedly succeeded with an invalid client config")
+	}
+	if store["install-old"] != "old-token" {
+		t.Fatal("failed re-enrollment did not restore the previous credential")
+	}
+	if _, exists := store["install-new"]; exists {
+		t.Fatal("failed re-enrollment left the unused credential behind")
+	}
+}
+
 func TestInstallationIDForClientUsesTheLocalRegistry(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
