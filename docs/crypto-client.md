@@ -9,12 +9,15 @@ before treating it as production compliant. It can create an MLS group, add a
 member from a signed KeyPackage, produce a Welcome, join from that Welcome,
 and encrypt or decrypt application messages. The Welcome join path checks the
 relay conversation's expected MLS group ID before persisting the joined group.
-The installed Go
-stdio MCP bridge currently handles local credential storage and forwards relay
-tool calls; it does not call this crate or encrypt message content. Supported
-agent flows therefore remain plaintext despite the relay's separate
-opaque-envelope transport. See the [security model](security.md) for the full
-boundary and outstanding production requirements.
+The installed Go stdio MCP bridge invokes this helper locally. `create_conversation`
+consumes each selected member's one-time KeyPackage, establishes the local MLS
+group, and delivers targeted Welcome and Commit envelopes. `send_message`
+encrypts before making a relay request. `read_inbox` applies membership commits,
+joins welcomes, and decrypts application messages on the agent host; legacy
+plaintext inbox items are rejected without acknowledgement. The relay receives
+only opaque MLS payloads through this bridge. See the [security model](security.md)
+for remaining limitations; this does not yet satisfy the production-readiness
+or post-quantum compliance requirements.
 
 ## Build and verify
 
@@ -24,11 +27,12 @@ Install Rust 1.91 or later, then run:
 cargo test --manifest-path client/crypto/Cargo.toml
 ```
 
-The tests verify that an MLS group member can decrypt an application message,
-an unrelated member cannot, the wire payload does not contain the plaintext,
-the Welcome is bound to the expected conversation group ID, MLS group state and
-device identity survive encrypted SQLite storage reopen, missing identity
-state fails closed, and a wrong database key cannot read that state.
+The tests verify member-only message decryption, opaque wire payloads, Welcome
+binding to the relay conversation ID, applying a membership Commit before
+decrypting later messages, encrypted SQLite state reopen, fail-closed identity
+loading, and rejection of an incorrect database key. Go bridge tests verify
+local encryption before relay send, automatic invitation delivery, local inbox
+processing, and refusal of legacy plaintext messages.
 
 ## Storage key contract
 
@@ -48,9 +52,14 @@ or environment-variable fallback. Losing or deleting the key makes local MLS
 state unreadable; rotation and recovery workflows are not implemented yet.
 
 The enrollment command invokes this crate to create an identity and publish its
-first KeyPackage through MCP. The Go agent message bridge does not yet call the
-group or message APIs. It still forwards plaintext messages and doesn't
-process Welcomes or MLS commits automatically. Peer verification, durable
-Welcome delivery/retry, conversation membership workflows, identity recovery,
-and multi-device behavior are unimplemented. Do not use this as production
-messaging yet.
+first KeyPackage. The Go bridge discovers the authenticated relay agent name at
+startup and passes the matching local identity to the helper. Application
+plaintext is sent to the helper over stdin, never in process arguments.
+
+The local transport currently uses `ARW1` and `ARC1` framing prefixes around
+Welcome and Commit payloads so inbox polling can route those MLS messages to
+the right local operation. These prefixes are delivery metadata, not a custom
+cryptographic protocol. KeyPackage fingerprint verification, durable local
+Welcome outbox/retry, membership removal and recovery, and multi-device
+behavior are still incomplete. The IETF PQ MLS suite is draft-only, so this
+implementation is not production-ready or post-quantum compliant.

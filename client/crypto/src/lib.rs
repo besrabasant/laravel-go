@@ -18,8 +18,8 @@ mod groups;
 mod secrets;
 
 pub use groups::{
-    GroupError, conversation_group_id, create_group_with_member, join_group_from_welcome,
-    load_conversation_group,
+    GroupError, add_member_to_group, conversation_group_id, create_group_with_member,
+    join_group_from_welcome, load_conversation_group,
 };
 pub use secrets::{
     SecretStore, StorageKeyError, SystemSecretStore, load_storage_key, provision_storage_key,
@@ -206,6 +206,33 @@ pub fn decrypt_application_message<Provider: OpenMlsProvider>(
     match processed.into_content() {
         ProcessedMessageContent::ApplicationMessage(message) => Ok(message.into_bytes()),
         _ => Err(MessageError::NotApplicationMessage),
+    }
+}
+
+/// Authenticate and apply one MLS group commit before processing later messages.
+pub fn process_commit_message<Provider: OpenMlsProvider>(
+    group: &mut MlsGroup,
+    provider: &Provider,
+    ciphertext: &[u8],
+) -> Result<(), MessageError> {
+    let message = MlsMessageIn::tls_deserialize_exact(ciphertext)
+        .map_err(|error| MessageError::Decode(error.to_string()))?;
+    let protocol_message = message
+        .try_into_protocol_message()
+        .map_err(|error| MessageError::Decode(error.to_string()))?;
+    let processed = group
+        .process_message(provider, protocol_message)
+        .map_err(|error| MessageError::Process(error.to_string()))?;
+    match processed.into_content() {
+        ProcessedMessageContent::StagedCommitMessage(staged) => group
+            .merge_staged_commit(provider, *staged)
+            .map_err(|error| MessageError::Process(error.to_string())),
+        ProcessedMessageContent::OwnPendingCommit => group
+            .merge_pending_commit(provider)
+            .map_err(|error| MessageError::Process(error.to_string())),
+        _ => Err(MessageError::Process(
+            "incoming MLS message is not an applicable Commit".into(),
+        )),
     }
 }
 

@@ -44,6 +44,31 @@ func Run(ctx context.Context, relayURL, token string) error {
 	return nil
 }
 
+func RunSecure(ctx context.Context, relayURL, token, client string, crypto CryptoHelper) error {
+	remote, err := ConnectRemote(ctx, relayURL, token)
+	if err != nil {
+		return err
+	}
+	defer remote.Close()
+	if client != "codex" && client != "claude" && client != "antigravity" {
+		return fmt.Errorf("unsupported secure bridge client %q", client)
+	}
+	agentName, err := authenticatedAgentName(ctx, remote)
+	if err != nil {
+		return fmt.Errorf("identify authenticated relay agent: %w", err)
+	}
+	crypto.AgentIdentity = client + ":" + agentName
+
+	server, err := NewSecureForwardingServer(ctx, remote, crypto)
+	if err != nil {
+		return err
+	}
+	if err := server.Run(ctx, &mcp.StdioTransport{}); err != nil {
+		return fmt.Errorf("run secure local MCP bridge: %w", err)
+	}
+	return nil
+}
+
 func ConnectRemote(ctx context.Context, relayURL, token string) (*mcp.ClientSession, error) {
 	endpoint, err := mcpEndpoint(relayURL)
 	if err != nil {
@@ -97,6 +122,17 @@ func callKeyPackageTool(ctx context.Context, relayURL, token, toolName, keyPacka
 }
 
 func NewForwardingServer(ctx context.Context, remote *mcp.ClientSession) (*mcp.Server, error) {
+	return newForwardingServer(ctx, remote, nil)
+}
+
+func NewSecureForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) (*mcp.Server, error) {
+	if crypto == nil {
+		return nil, fmt.Errorf("secure relay bridge requires an MLS client")
+	}
+	return newForwardingServer(ctx, remote, crypto)
+}
+
+func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) (*mcp.Server, error) {
 	remoteInfo := remote.InitializeResult()
 	version := "unknown"
 	if remoteInfo.ServerInfo != nil && remoteInfo.ServerInfo.Version != "" {
@@ -109,12 +145,40 @@ func NewForwardingServer(ctx context.Context, remote *mcp.ClientSession) (*mcp.S
 		Version:     version,
 	}, &mcp.ServerOptions{Instructions: remoteInfo.Instructions})
 
+	sendMessageRegistered := false
 	for tool, err := range remote.Tools(ctx, &mcp.ListToolsParams{}) {
 		if err != nil {
 			return nil, fmt.Errorf("list relay MCP tools: %w", err)
 		}
+		if crypto != nil {
+			switch tool.Name {
+			case "send_encrypted_message", "publish_key_package", "replace_key_package", "consume_key_package":
+				continue
+			}
+		}
 		toolCopy := *tool
+		if crypto != nil {
+			switch toolCopy.Name {
+			case "send_message":
+				sendMessageRegistered = true
+				toolCopy.Description = "Encrypt the message on this agent host with MLS before sending it to the relay"
+			case "create_conversation":
+				toolCopy.Description = "Create a relay conversation and automatically establish an MLS group with each member"
+			case "read_inbox", "read_conversation":
+				toolCopy.Description = "Read relay messages and decrypt MLS envelopes locally; legacy plaintext messages are refused"
+			}
+		}
 		server.AddTool(&toolCopy, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			if crypto != nil {
+				switch request.Params.Name {
+				case "create_conversation":
+					return createSecureConversation(ctx, remote, crypto, request)
+				case "send_message":
+					return sendEncryptedMessage(ctx, remote, crypto, request)
+				case "read_inbox", "read_conversation":
+					return readDecryptedMessages(ctx, remote, crypto, request)
+				}
+			}
 			return remote.CallTool(ctx, &mcp.CallToolParams{
 				Name:           request.Params.Name,
 				Arguments:      request.Params.Arguments,
@@ -122,6 +186,16 @@ func NewForwardingServer(ctx context.Context, remote *mcp.ClientSession) (*mcp.S
 				InputResponses: request.Params.InputResponses,
 				RequestState:   request.Params.RequestState,
 			})
+		})
+	}
+	if crypto != nil && !sendMessageRegistered {
+		mcp.AddTool[encryptedSendInput, any](server, &mcp.Tool{
+			Name:        "send_message",
+			Description: "Encrypt the message on this agent host with MLS before sending it to the relay",
+			Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
+		}, func(ctx context.Context, request *mcp.CallToolRequest, _ encryptedSendInput) (*mcp.CallToolResult, any, error) {
+			result, err := sendEncryptedMessage(ctx, remote, crypto, request)
+			return result, nil, err
 		})
 	}
 

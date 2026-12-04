@@ -58,7 +58,7 @@ func ConfigureWithStore(client, relayURL, token, bridgePath, installationID stri
 	if err := store.Set(installationID, token); err != nil {
 		return "", err
 	}
-	args := []string{"relay:agent:proxy", "--url", trimSlash(relayURL), "--installation-id", installationID}
+	args := []string{"relay:agent:proxy", "--url", trimSlash(relayURL), "--installation-id", installationID, "--client", client}
 	var configureErr error
 	switch client {
 	case "codex":
@@ -88,6 +88,26 @@ func ConfigureWithStore(client, relayURL, token, bridgePath, installationID stri
 		}
 	}
 	return installationID, nil
+}
+
+func ClientForInstallationID(installationID string) (string, error) {
+	if installationID == "" || strings.ContainsAny(installationID, " /\\\t\n") {
+		return "", fmt.Errorf("invalid installation ID")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("find user home: %w", err)
+	}
+	installations, err := readInstallations(installationRegistryPath(home))
+	if err != nil {
+		return "", err
+	}
+	for client, id := range installations {
+		if id == installationID {
+			return client, nil
+		}
+	}
+	return "", fmt.Errorf("no agent client is registered for this installation")
 }
 
 func installationRegistryPath(home string) string {

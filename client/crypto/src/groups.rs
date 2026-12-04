@@ -57,6 +57,32 @@ pub fn create_group_with_member<Provider: OpenMlsProvider>(
     Ok((group, welcome))
 }
 
+/// Add one verified-by-protocol KeyPackage to an existing group and return its Welcome.
+pub fn add_member_to_group<Provider: OpenMlsProvider>(
+    provider: &Provider,
+    identity: &AgentIdentity,
+    group: &mut MlsGroup,
+    key_package_bytes: &[u8],
+) -> Result<(Vec<u8>, Vec<u8>), GroupError> {
+    let key_package = KeyPackageIn::tls_deserialize_exact(key_package_bytes)
+        .map_err(|error| GroupError::KeyPackage(error.to_string()))?
+        .validate(provider.crypto(), ProtocolVersion::Mls10)
+        .map_err(|error| GroupError::KeyPackage(error.to_string()))?;
+    let (commit, welcome, _) = group
+        .add_members(provider, identity.signer(), &[key_package])
+        .map_err(|error| GroupError::AddMember(error.to_string()))?;
+    group
+        .merge_pending_commit(provider)
+        .map_err(|error| GroupError::AddMember(error.to_string()))?;
+    let commit = commit
+        .tls_serialize_detached()
+        .map_err(|error| GroupError::Serialize(error.to_string()))?;
+    let welcome = welcome
+        .tls_serialize_detached()
+        .map_err(|error| GroupError::Serialize(error.to_string()))?;
+    Ok((commit, welcome))
+}
+
 /// Join a group from its MLS Welcome. The Welcome carries the group ratchet tree.
 pub fn join_group_from_welcome<Provider: OpenMlsProvider>(
     provider: &Provider,

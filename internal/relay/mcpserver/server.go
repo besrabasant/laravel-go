@@ -30,12 +30,6 @@ type createConversationInput struct {
 	AgentIDs []int64                `json:"agent_ids" jsonschema:"Other provisioned agents to include"`
 }
 
-type sendMessageInput struct {
-	ConversationID int64  `json:"conversation_id" jsonschema:"Conversation to send the message to"`
-	IdempotencyKey string `json:"idempotency_key" jsonschema:"Stable key reused when retrying this send"`
-	Body           string `json:"body" jsonschema:"Message text"`
-}
-
 type sendEncryptedMessageInput struct {
 	ConversationID int64  `json:"conversation_id" jsonschema:"Conversation to send the encrypted message to"`
 	IdempotencyKey string `json:"idempotency_key" jsonschema:"Stable key reused when retrying this send"`
@@ -173,20 +167,8 @@ func registerTools(server *mcp.Server, relayService *relay.Service) {
 		return nil, conversation, toolError(err)
 	})
 
-	mcp.AddTool[sendMessageInput, relay.Message](server, &mcp.Tool{
-		Name: "send_message", Description: "Store a message for every other conversation member; retries with the same idempotency key do not create duplicates",
-		Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, input sendMessageInput) (*mcp.CallToolResult, relay.Message, error) {
-		id, err := agentID(ctx)
-		if err != nil {
-			return nil, relay.Message{}, err
-		}
-		message, err := relayService.SendMessage(ctx, id, input.ConversationID, input.IdempotencyKey, input.Body)
-		return nil, message, toolError(err)
-	})
-
 	mcp.AddTool[sendEncryptedMessageInput, relay.Message](server, &mcp.Tool{
-		Name: "send_encrypted_message", Description: "Durably store an opaque base64 encoded MLS application envelope; the relay never decodes or decrypts it",
+		Name: "send_encrypted_message", Description: "Durably store an opaque base64 encoded MLS application, Commit, or Welcome envelope; the relay never decodes or decrypts it",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, input sendEncryptedMessageInput) (*mcp.CallToolResult, relay.Message, error) {
 		id, err := agentID(ctx)

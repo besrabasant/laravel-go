@@ -1,10 +1,12 @@
+use std::io::{self, Read};
 use std::{env, error::Error, fs, path::Path};
 
 use agent_relay_crypto::{
-    EncryptedMlsProvider, SystemSecretStore, conversation_group_id, create_group_with_member,
-    create_key_package, decrypt_application_message, encrypt_application_message,
-    join_group_from_welcome, load_conversation_group, load_identity, load_or_create_identity,
-    load_storage_key, provision_storage_key,
+    EncryptedMlsProvider, GroupError, SystemSecretStore, add_member_to_group,
+    conversation_group_id, create_group_with_member, create_key_package,
+    decrypt_application_message, encrypt_application_message, join_group_from_welcome,
+    load_conversation_group, load_identity, load_or_create_identity, load_storage_key,
+    process_commit_message, provision_storage_key,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -24,6 +26,8 @@ struct HexOutput {
 struct GroupOutput {
     group_id_hex: String,
     welcome_hex: String,
+    commit_hex: Option<String>,
+    group_created: bool,
 }
 
 fn main() {
@@ -39,13 +43,62 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("key-package") if arguments.len() == 5 => create_key_package_command(&arguments),
         Some("invite") if arguments.len() == 7 => invite_command(&arguments),
         Some("join-welcome") if arguments.len() == 6 => join_welcome_command(&arguments),
+        Some("invite-stdin") if arguments.len() == 6 => invite_stdin_command(&arguments),
+        Some("join-welcome-stdin") if arguments.len() == 5 => join_welcome_stdin_command(&arguments),
+        Some("process-commit-stdin") if arguments.len() == 5 => process_commit_stdin_command(&arguments),
         Some("encrypt") if arguments.len() == 7 => encrypt_command(&arguments),
         Some("decrypt") if arguments.len() == 6 => decrypt_command(&arguments),
+        Some("encrypt-stdin") if arguments.len() == 6 => encrypt_stdin_command(&arguments),
+        Some("decrypt-stdin") if arguments.len() == 5 => decrypt_stdin_command(&arguments),
         _ => Err(
-            "invalid command arguments; use key-package, invite, join-welcome, encrypt, or decrypt"
+            "invalid command arguments; use key-package, invite, join-welcome, encrypt, decrypt, encrypt-stdin, decrypt-stdin, invite-stdin, join-welcome-stdin, or process-commit-stdin"
                 .into(),
         ),
     }
+}
+
+fn encrypt_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let conversation_id = parse_conversation_id(&arguments[5])?;
+    let mut plaintext = Vec::new();
+    io::stdin().read_to_end(&mut plaintext)?;
+    let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
+    let identity = load_identity(
+        &provider,
+        &secret_store,
+        installation_id,
+        agent_identity.as_bytes(),
+    )?;
+    let mut group = load_conversation_group(&provider, conversation_id)?;
+    let ciphertext =
+        encrypt_application_message(&mut group, &provider, identity.signer(), &plaintext)?;
+    println!(
+        "{}",
+        serde_json::to_string(&HexOutput {
+            value_hex: hex::encode(ciphertext)
+        })?
+    );
+    Ok(())
+}
+
+fn decrypt_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let mut ciphertext = Vec::new();
+    io::stdin().read_to_end(&mut ciphertext)?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    let mut group = load_conversation_group(&provider, conversation_id)?;
+    let plaintext = decrypt_application_message(&mut group, &provider, &ciphertext)?;
+    println!(
+        "{}",
+        serde_json::to_string(&HexOutput {
+            value_hex: hex::encode(plaintext)
+        })?
+    );
+    Ok(())
 }
 
 fn create_key_package_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
@@ -82,7 +135,38 @@ fn invite_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let agent_identity = &arguments[3];
     let database_path = Path::new(&arguments[4]);
     let conversation_id = parse_conversation_id(&arguments[5])?;
-    let key_package = hex::decode(&arguments[6])?;
+    invite(
+        installation_id,
+        agent_identity,
+        database_path,
+        conversation_id,
+        hex::decode(&arguments[6])?,
+    )
+}
+
+fn invite_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let conversation_id = parse_conversation_id(&arguments[5])?;
+    let mut key_package = Vec::new();
+    io::stdin().read_to_end(&mut key_package)?;
+    invite(
+        installation_id,
+        agent_identity,
+        database_path,
+        conversation_id,
+        key_package,
+    )
+}
+
+fn invite(
+    installation_id: &str,
+    agent_identity: &str,
+    database_path: &Path,
+    conversation_id: u64,
+    key_package: Vec<u8>,
+) -> Result<(), Box<dyn Error>> {
     let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
     let identity = load_identity(
         &provider,
@@ -90,17 +174,54 @@ fn invite_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
         installation_id,
         agent_identity.as_bytes(),
     )?;
-    let (group, welcome) = create_group_with_member(
-        &provider,
-        &identity,
-        conversation_group_id(conversation_id),
-        &key_package,
-    )?;
+    let (group_id, welcome, commit, group_created) =
+        match load_conversation_group(&provider, conversation_id) {
+            Ok(mut group) => {
+                let (commit, welcome) =
+                    add_member_to_group(&provider, &identity, &mut group, &key_package)?;
+                (
+                    group.group_id().as_slice().to_vec(),
+                    welcome,
+                    Some(commit),
+                    false,
+                )
+            }
+            Err(GroupError::GroupNotFound) => {
+                let (group, welcome) = create_group_with_member(
+                    &provider,
+                    &identity,
+                    conversation_group_id(conversation_id),
+                    &key_package,
+                )?;
+                (group.group_id().as_slice().to_vec(), welcome, None, true)
+            }
+            Err(error) => return Err(error.into()),
+        };
     println!(
         "{}",
         serde_json::to_string(&GroupOutput {
-            group_id_hex: hex::encode(group.group_id().as_slice()),
+            group_id_hex: hex::encode(group_id),
             welcome_hex: hex::encode(welcome),
+            commit_hex: commit.map(hex::encode),
+            group_created,
+        })?
+    );
+    Ok(())
+}
+
+fn process_commit_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let mut commit = Vec::new();
+    io::stdin().read_to_end(&mut commit)?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    let mut group = load_conversation_group(&provider, conversation_id)?;
+    process_commit_message(&mut group, &provider, &commit)?;
+    println!(
+        "{}",
+        serde_json::to_string(&HexOutput {
+            value_hex: hex::encode(group.group_id().as_slice())
         })?
     );
     Ok(())
@@ -110,7 +231,29 @@ fn join_welcome_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let installation_id = &arguments[2];
     let database_path = Path::new(&arguments[3]);
     let conversation_id = parse_conversation_id(&arguments[4])?;
-    let welcome = hex::decode(&arguments[5])?;
+    join_welcome(
+        installation_id,
+        database_path,
+        conversation_id,
+        hex::decode(&arguments[5])?,
+    )
+}
+
+fn join_welcome_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let mut welcome = Vec::new();
+    io::stdin().read_to_end(&mut welcome)?;
+    join_welcome(installation_id, database_path, conversation_id, welcome)
+}
+
+fn join_welcome(
+    installation_id: &str,
+    database_path: &Path,
+    conversation_id: u64,
+    welcome: Vec<u8>,
+) -> Result<(), Box<dyn Error>> {
     let (provider, _) = open_existing_provider(installation_id, database_path)?;
     let group =
         join_group_from_welcome(&provider, &conversation_group_id(conversation_id), &welcome)?;

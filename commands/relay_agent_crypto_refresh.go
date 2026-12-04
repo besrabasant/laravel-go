@@ -54,7 +54,18 @@ func (command *RelayAgentCryptoRefresh) Run(ctx context.Context, c *console.Cons
 	if err := mcpproxy.ReplaceKeyPackage(ctx, baseURL, token, identity.keyPackage); err != nil {
 		return err
 	}
+	bridgePath, err := installAgentBridge()
+	if err != nil {
+		return fmt.Errorf("install updated secure agent bridge: %w", err)
+	}
+	if _, err := enrollclient.ConfigureWithStore(command.client, baseURL, token, bridgePath, installationID, enrollclient.SystemCredentialStore{}); err != nil {
+		return fmt.Errorf("update secure agent MCP configuration: %w", err)
+	}
+	if err := enrollclient.InstallSkill(command.client); err != nil {
+		return fmt.Errorf("update agent inbox instructions: %w", err)
+	}
 	c.Successf("Published a post-quantum MLS KeyPackage for %s.", command.client)
+	c.Line("Updated the local bridge and MCP configuration. Reload the MCP server in the running agent session.")
 	c.Linef("MLS identity fingerprint: %s", identity.fingerprint)
 	return nil
 }

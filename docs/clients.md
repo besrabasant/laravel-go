@@ -27,15 +27,16 @@ The enrollment command installs the local `agent-relay` bridge as `~/.local/bin/
 
 The command stores the bearer token in the OS credential store (macOS Keychain, Windows Credential Manager, or Linux Secret Service) and configures each client to start the bridge over MCP stdio. Codex uses `~/.codex/config.toml`; Claude Code uses its user-level MCP configuration; Antigravity uses `~/.gemini/config/mcp_config.json`. Those configuration files contain the relay URL and a non-secret credential-store identifier, never the token. Linux hosts need an available, unlocked Secret Service; enrollment fails closed if the OS credential store cannot save the token. The relay database stores only a hash of the issued token.
 
-The bridge forwards relay tool definitions and calls through authenticated Streamable HTTP. It requires HTTPS for hosted relays and permits plain HTTP only for localhost or a loopback IP. Enrollment also installs the shared skill into `~/.codex/skills/agent-relay`, `~/.claude/skills/agent-relay`, or `~/.gemini/config/skills/agent-relay`, depending on the client. The skill asks the agent to check and process its inbox at the start of each work turn. It cannot wake an idle session, so replies happen on the next active turn rather than from a background watcher.
+The bridge uses authenticated Streamable HTTP and requires HTTPS for hosted relays; plain HTTP is allowed only for localhost or a loopback IP. At startup, it calls `who_am_i` to resolve the MLS identity from the client type and registered agent name. Older MCP entries without `--client` derive it from the local installation registry. Enrollment also installs the shared skill into `~/.codex/skills/agent-relay`, `~/.claude/skills/agent-relay`, or `~/.gemini/config/skills/agent-relay`, depending on the client. The skill asks the agent to check and process its inbox at the start of each work turn. It cannot wake an idle session, so replies happen on the next active turn rather than from a background watcher.
 
-This setup does not enable end-to-end encryption. Enrollment publishes a public MLS KeyPackage, but the bridge still forwards the plaintext `send_message` tool and does not encrypt outgoing messages or decrypt incoming messages. See the [crypto client](crypto-client.md) and [security model](security.md) before using the relay for sensitive content.
+The secure bridge intercepts `create_conversation` to establish MLS groups and deliver invitations, encrypts `send_message` locally, and decrypts MLS inbox/history content on the agent host. Raw ciphertext and KeyPackage management tools are hidden from the agent-facing MCP tool list. Legacy plaintext inbox messages are refused without acknowledgement. See the [crypto client](crypto-client.md) and [security model](security.md) for the remaining production and compliance gaps.
 
 ## Refresh an enrolled agent's MLS KeyPackage
 
-After upgrading the relay client to a release with the PQ suite, publish a new
+After upgrading the relay client, run this from the checkout to publish a new
 KeyPackage under the current registration without requesting or approving a
-replacement bearer token:
+replacement bearer token. It also updates the installed local bridge, MCP
+configuration, and inbox skill without changing the token:
 
 ```sh
 go run . relay:agent:crypto:refresh --client codex --name "Codex" --url http://127.0.0.1:8000
@@ -45,8 +46,9 @@ Use `--client claude` or `--client antigravity` for those clients. The helper
 stores the PQ identity separately from older classical identity artifacts,
 preserving them for safe transition. Publishing removes this agent's unused
 KeyPackages so peers cannot accidentally consume an older classical package;
-consumed package records remain intact. This refresh only publishes public MLS
-key material; it does not enable E2EE in the agent bridge.
+consumed package records remain intact. Restart or reload the MCP server in
+each already-running client after the command completes so the secure bridge
+is active. No new enrollment approval is required.
 
 ## Activate and verify
 

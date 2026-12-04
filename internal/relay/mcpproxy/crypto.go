@@ -1,0 +1,449 @@
+package mcpproxy
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strconv"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type lifecycleMessageKind uint8
+
+const (
+	lifecycleWelcome lifecycleMessageKind = iota + 1
+	lifecycleCommit
+)
+
+func (kind lifecycleMessageKind) prefix() []byte {
+	switch kind {
+	case lifecycleWelcome:
+		return []byte("ARW1")
+	case lifecycleCommit:
+		return []byte("ARC1")
+	default:
+		return nil
+	}
+}
+
+type MLSClient interface {
+	Encrypt(context.Context, int64, []byte) ([]byte, error)
+	Decrypt(context.Context, int64, []byte) ([]byte, error)
+	Invite(context.Context, int64, []byte) (welcome, commit []byte, groupCreated bool, err error)
+	JoinWelcome(context.Context, int64, []byte) error
+	ProcessCommit(context.Context, int64, []byte) error
+}
+
+type CryptoHelper struct {
+	Path           string
+	InstallationID string
+	AgentIdentity  string
+	DatabasePath   string
+}
+
+func (helper CryptoHelper) Encrypt(ctx context.Context, conversationID int64, plaintext []byte) ([]byte, error) {
+	return helper.run(ctx, []string{"encrypt-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10)}, plaintext)
+}
+
+func (helper CryptoHelper) Decrypt(ctx context.Context, conversationID int64, ciphertext []byte) ([]byte, error) {
+	return helper.run(ctx, []string{"decrypt-stdin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10)}, ciphertext)
+}
+
+func (helper CryptoHelper) Invite(ctx context.Context, conversationID int64, keyPackage []byte) (welcome, commit []byte, groupCreated bool, err error) {
+	arguments := []string{"invite-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10)}
+	output, err := helper.runRaw(ctx, arguments, keyPackage)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	var result struct {
+		WelcomeHex   string `json:"welcome_hex"`
+		CommitHex    string `json:"commit_hex"`
+		GroupCreated bool   `json:"group_created"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		return nil, nil, false, fmt.Errorf("decode local MLS invitation: %w", err)
+	}
+	decodedWelcome, err := hex.DecodeString(result.WelcomeHex)
+	if err != nil || len(decodedWelcome) == 0 {
+		return nil, nil, false, errors.New("local MLS helper returned an invalid Welcome")
+	}
+	if result.CommitHex != "" {
+		commit, err = hex.DecodeString(result.CommitHex)
+		if err != nil || len(commit) == 0 {
+			return nil, nil, false, errors.New("local MLS helper returned an invalid Commit")
+		}
+	}
+	return decodedWelcome, commit, result.GroupCreated, nil
+}
+
+func (helper CryptoHelper) JoinWelcome(ctx context.Context, conversationID int64, welcome []byte) error {
+	arguments := []string{"join-welcome-stdin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10)}
+	_, err := helper.runRaw(ctx, arguments, welcome)
+	return err
+}
+
+func (helper CryptoHelper) ProcessCommit(ctx context.Context, conversationID int64, commit []byte) error {
+	arguments := []string{"process-commit-stdin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10)}
+	_, err := helper.runRaw(ctx, arguments, commit)
+	return err
+}
+
+func (helper CryptoHelper) run(ctx context.Context, arguments []string, input []byte) ([]byte, error) {
+	output, err := helper.runRaw(ctx, arguments, input)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		ValueHex string `json:"value_hex"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		return nil, fmt.Errorf("decode local MLS operation result: %w", err)
+	}
+	value, err := hex.DecodeString(result.ValueHex)
+	if err != nil || len(value) == 0 {
+		return nil, errors.New("local MLS helper returned invalid data")
+	}
+	return value, nil
+}
+
+func (helper CryptoHelper) runRaw(ctx context.Context, arguments []string, input []byte) ([]byte, error) {
+	if helper.Path == "" || helper.InstallationID == "" || helper.DatabasePath == "" {
+		return nil, errors.New("MLS helper configuration is incomplete")
+	}
+	command := exec.CommandContext(ctx, helper.Path, arguments...)
+	command.Stdin = bytes.NewReader(input)
+	output, err := command.Output()
+	if err != nil {
+		return nil, fmt.Errorf("local MLS operation failed: %w", err)
+	}
+	return output, nil
+}
+
+type encryptedSendInput struct {
+	ConversationID int64  `json:"conversation_id"`
+	IdempotencyKey string `json:"idempotency_key"`
+	Body           string `json:"body"`
+}
+
+func sendEncryptedMessage(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	encoded, err := json.Marshal(request.Params.Arguments)
+	if err != nil {
+		return nil, fmt.Errorf("encode message request: %w", err)
+	}
+	var input encryptedSendInput
+	if err := json.Unmarshal(encoded, &input); err != nil {
+		return nil, fmt.Errorf("decode message request: %w", err)
+	}
+	if input.ConversationID <= 0 || strings.TrimSpace(input.IdempotencyKey) == "" || input.Body == "" {
+		return nil, errors.New("conversation_id, idempotency_key, and body are required")
+	}
+	ciphertext, err := crypto.Encrypt(ctx, input.ConversationID, []byte(input.Body))
+	if err != nil {
+		return nil, fmt.Errorf("encrypt message locally: %w", err)
+	}
+	return remote.CallTool(ctx, &mcp.CallToolParams{
+		Name: "send_encrypted_message",
+		Arguments: map[string]any{
+			"conversation_id": input.ConversationID,
+			"idempotency_key": input.IdempotencyKey,
+			"ciphertext":      base64.StdEncoding.EncodeToString(ciphertext),
+		},
+	})
+}
+
+func createSecureConversation(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
+		Name:           request.Params.Name,
+		Arguments:      request.Params.Arguments,
+		Meta:           request.Params.Meta,
+		InputResponses: request.Params.InputResponses,
+		RequestState:   request.Params.RequestState,
+	})
+	if err != nil || result.IsError {
+		return result, err
+	}
+	encoded, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		return toolFailure(result, fmt.Errorf("decode created conversation: %w", err)), nil
+	}
+	var conversation struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(encoded, &conversation); err != nil || conversation.ID <= 0 {
+		return toolFailure(result, errors.New("relay returned an invalid conversation ID")), nil
+	}
+	var input struct {
+		AgentIDs []int64 `json:"agent_ids"`
+	}
+	inputBytes, err := json.Marshal(request.Params.Arguments)
+	if err != nil || json.Unmarshal(inputBytes, &input) != nil {
+		return toolFailure(result, errors.New("invalid conversation members")), nil
+	}
+	if len(input.AgentIDs) == 0 {
+		return toolFailure(result, errors.New("secure conversation requires at least one other agent")), nil
+	}
+	for _, agentID := range input.AgentIDs {
+		if agentID <= 0 {
+			return toolFailure(result, errors.New("secure conversation contains an invalid agent ID")), nil
+		}
+		keyPackage, err := consumeKeyPackage(ctx, remote, conversation.ID, agentID)
+		if err != nil {
+			return toolFailure(result, fmt.Errorf("retrieve recipient MLS KeyPackage: %w", err)), nil
+		}
+		welcome, commit, groupCreated, err := crypto.Invite(ctx, conversation.ID, keyPackage)
+		if err != nil {
+			return toolFailure(result, fmt.Errorf("create MLS group invitation: %w", err)), nil
+		}
+		if !groupCreated {
+			if len(commit) == 0 {
+				return toolFailure(result, errors.New("local MLS helper omitted the group Commit")), nil
+			}
+			commitEnvelope := lifecycleEnvelope(lifecycleCommit, agentID, commit)
+			if err := sendWelcome(ctx, remote, conversation.ID, agentID, commitEnvelope); err != nil {
+				return toolFailure(result, fmt.Errorf("deliver MLS group Commit: %w", err)), nil
+			}
+		}
+		ciphertext := lifecycleEnvelope(lifecycleWelcome, agentID, welcome)
+		if err := sendWelcome(ctx, remote, conversation.ID, agentID, ciphertext); err != nil {
+			return toolFailure(result, fmt.Errorf("deliver MLS group invitation: %w", err)), nil
+		}
+	}
+	return result, nil
+}
+
+func lifecycleEnvelope(kind lifecycleMessageKind, targetAgentID int64, payload []byte) []byte {
+	prefix := kind.prefix()
+	if len(prefix) != 4 || targetAgentID <= 0 || len(payload) == 0 {
+		return nil
+	}
+	envelope := make([]byte, 12, 12+len(payload))
+	copy(envelope, prefix)
+	for index := range 8 {
+		envelope[4+index] = byte(uint64(targetAgentID) >> (56 - 8*index))
+	}
+	return append(envelope, payload...)
+}
+
+func lifecycleTarget(envelope []byte) (int64, []byte, bool) {
+	if len(envelope) < 13 {
+		return 0, nil, false
+	}
+	var target uint64
+	for _, value := range envelope[4:12] {
+		target = target<<8 | uint64(value)
+	}
+	if target == 0 {
+		return 0, nil, false
+	}
+	return int64(target), envelope[12:], true
+}
+
+func consumeKeyPackage(ctx context.Context, remote *mcp.ClientSession, conversationID, agentID int64) ([]byte, error) {
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "consume_key_package",
+		Arguments: map[string]any{"conversation_id": conversationID, "agent_id": agentID},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if result.IsError {
+		return nil, errors.New("relay refused the recipient KeyPackage request")
+	}
+	encoded, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		return nil, fmt.Errorf("decode recipient KeyPackage: %w", err)
+	}
+	var output struct {
+		KeyPackage string `json:"key_package"`
+	}
+	if err := json.Unmarshal(encoded, &output); err != nil {
+		return nil, fmt.Errorf("decode recipient KeyPackage: %w", err)
+	}
+	keyPackage, err := base64.StdEncoding.DecodeString(output.KeyPackage)
+	if err != nil || len(keyPackage) == 0 {
+		return nil, errors.New("relay returned an invalid recipient KeyPackage")
+	}
+	return keyPackage, nil
+}
+
+func sendWelcome(ctx context.Context, remote *mcp.ClientSession, conversationID, agentID int64, welcome []byte) error {
+	digest := sha256.Sum256(welcome)
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
+		Name: "send_encrypted_message",
+		Arguments: map[string]any{
+			"conversation_id": conversationID,
+			"idempotency_key": fmt.Sprintf("welcome-%d-%x", agentID, digest[:16]),
+			"ciphertext":      base64.StdEncoding.EncodeToString(welcome),
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if result.IsError {
+		return errors.New("relay rejected the MLS Welcome")
+	}
+	return nil
+}
+
+func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
+		Name:           request.Params.Name,
+		Arguments:      request.Params.Arguments,
+		Meta:           request.Params.Meta,
+		InputResponses: request.Params.InputResponses,
+		RequestState:   request.Params.RequestState,
+	})
+	if err != nil || result.IsError || result.StructuredContent == nil {
+		return result, err
+	}
+	encoded, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		return nil, fmt.Errorf("encode relay message response: %w", err)
+	}
+	var output map[string]any
+	if err := json.Unmarshal(encoded, &output); err != nil {
+		return nil, fmt.Errorf("decode relay message response: %w", err)
+	}
+	messages, ok := output["messages"].([]any)
+	if !ok {
+		return nil, errors.New("relay message response has no message list")
+	}
+	visibleMessages := make([]any, 0, len(messages))
+	for _, raw := range messages {
+		message, ok := raw.(map[string]any)
+		if !ok {
+			return nil, errors.New("relay returned an invalid message")
+		}
+		version, _ := message["protocol_version"].(string)
+		if version != "mls-v1" {
+			return toolFailure(result, errors.New("secure bridge refused a legacy plaintext message; it was not acknowledged")), nil
+		}
+		encodedCiphertext, _ := message["ciphertext"].(string)
+		ciphertext, err := base64.StdEncoding.DecodeString(encodedCiphertext)
+		if err != nil || len(ciphertext) == 0 {
+			return toolFailure(result, errors.New("secure bridge refused an invalid encrypted message")), nil
+		}
+		conversationID, ok := jsonInteger(message["conversation_id"])
+		if !ok || conversationID <= 0 {
+			return toolFailure(result, errors.New("secure bridge refused a message with an invalid conversation ID")), nil
+		}
+		isWelcome := bytes.HasPrefix(ciphertext, lifecycleWelcome.prefix())
+		isCommit := bytes.HasPrefix(ciphertext, lifecycleCommit.prefix())
+		if isWelcome || isCommit {
+			messageID, valid := jsonInteger(message["id"])
+			if !valid || messageID <= 0 {
+				return toolFailure(result, errors.New("secure bridge refused a Welcome without a valid message ID")), nil
+			}
+			if request.Params.Name == "read_inbox" {
+				targetAgentID, payload, valid := lifecycleTarget(ciphertext)
+				if !valid {
+					return toolFailure(result, errors.New("secure bridge refused an invalid MLS lifecycle message")), nil
+				}
+				ownAgentID, err := authenticatedAgentID(ctx, remote)
+				if err != nil {
+					return toolFailure(result, fmt.Errorf("identify this relay agent: %w", err)), nil
+				}
+				if isWelcome && ownAgentID == targetAgentID {
+					if err := crypto.JoinWelcome(ctx, conversationID, payload); err != nil {
+						return toolFailure(result, fmt.Errorf("join MLS conversation locally: %w", err)), nil
+					}
+				} else if isCommit && ownAgentID != targetAgentID {
+					if err := crypto.ProcessCommit(ctx, conversationID, payload); err != nil {
+						return toolFailure(result, fmt.Errorf("apply MLS group Commit locally: %w", err)), nil
+					}
+				}
+			}
+			if request.Params.Name == "read_inbox" {
+				if err := acknowledgeMessage(ctx, remote, messageID); err != nil {
+					return toolFailure(result, fmt.Errorf("acknowledge processed MLS lifecycle message: %w", err)), nil
+				}
+			}
+			continue
+		}
+		plaintext, err := crypto.Decrypt(ctx, conversationID, ciphertext)
+		if err != nil {
+			return toolFailure(result, fmt.Errorf("decrypt relay message locally: %w", err)), nil
+		}
+		message["body"] = string(plaintext)
+		delete(message, "ciphertext")
+		message["protocol_version"] = "mls-v1-decrypted"
+		visibleMessages = append(visibleMessages, message)
+	}
+	output["messages"] = visibleMessages
+	result.StructuredContent = output
+	content, err := json.Marshal(output)
+	if err != nil {
+		return nil, fmt.Errorf("encode decrypted relay messages: %w", err)
+	}
+	result.Content = []mcp.Content{&mcp.TextContent{Text: string(content)}}
+	return result, nil
+}
+
+func acknowledgeMessage(ctx context.Context, remote *mcp.ClientSession, messageID int64) error {
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "acknowledge_message",
+		Arguments: map[string]any{"message_id": messageID},
+	})
+	if err != nil {
+		return err
+	}
+	if result.IsError {
+		return errors.New("relay refused to acknowledge processed message")
+	}
+	return nil
+}
+
+func authenticatedAgentID(ctx context.Context, remote *mcp.ClientSession) (int64, error) {
+	id, _, err := authenticatedAgent(ctx, remote)
+	return id, err
+}
+
+func authenticatedAgentName(ctx context.Context, remote *mcp.ClientSession) (string, error) {
+	_, name, err := authenticatedAgent(ctx, remote)
+	return name, err
+}
+
+func authenticatedAgent(ctx context.Context, remote *mcp.ClientSession) (int64, string, error) {
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: "who_am_i", Arguments: map[string]any{}})
+	if err != nil {
+		return 0, "", err
+	}
+	if result.IsError {
+		return 0, "", errors.New("relay refused the authenticated identity request")
+	}
+	encoded, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		return 0, "", err
+	}
+	var identity struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(encoded, &identity); err != nil || identity.ID <= 0 || strings.TrimSpace(identity.Name) == "" {
+		return 0, "", errors.New("relay returned an invalid authenticated identity")
+	}
+	return identity.ID, identity.Name, nil
+}
+
+func toolFailure(result *mcp.CallToolResult, err error) *mcp.CallToolResult {
+	result.StructuredContent = nil
+	result.Content = nil
+	result.SetError(err)
+	return result
+}
+
+func jsonInteger(value any) (int64, bool) {
+	number, ok := value.(float64)
+	if !ok || number != float64(int64(number)) {
+		return 0, false
+	}
+	return int64(number), true
+}

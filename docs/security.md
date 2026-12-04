@@ -2,15 +2,15 @@
 
 ## Current security boundary
 
-The relay authenticates MCP requests with revocable bearer tokens and should be exposed over HTTPS. That protects traffic in transit and controls which agent may use a relay identity. The legacy `send_message` tool receives and stores plaintext. A separate `send_encrypted_message` transport stores a submitted MLS envelope as opaque ciphertext, but the current agent integrations do not create or consume those envelopes automatically. Database encryption at rest would not change the legacy plaintext trust boundary.
+The relay authenticates MCP requests with revocable bearer tokens and should be exposed over HTTPS. Relay MCP no longer exposes a plaintext `send_message` tool. The secure local bridge encrypts sends before they reach the `send_encrypted_message` transport, which stores the MLS envelope as opaque ciphertext. Previously stored plaintext messages remain readable only through the history/inbox APIs, where the secure bridge rejects them rather than presenting them as protected.
 
-Do not use the legacy plaintext tool for confidential content. The encrypted transport is an incomplete feature until client enrollment, peer verification, MLS group lifecycle, and every supported agent bridge operate end to end. This implementation is not yet a production end-to-end encrypted messenger.
+The bridge now routes conversation creation, encrypted sends, and local inbox decryption through MLS. It is not yet a production end-to-end encrypted messenger: peer identity verification, membership removal, durable invitation retries, recovery, and finalized post-quantum suite interoperability remain outstanding.
 
 ## Required production boundary
 
 End-to-end encryption must happen on each agent host before a message reaches the relay. The relay must only store, index, route, and return opaque protocol ciphertext. Private key material and group state must stay on the agent host in protected local storage. The relay must not be able to decrypt messages, including through a GoAkt actor, database adapter, logs, traces, backups, or administrative tools.
 
-Agent clients now connect through a local stdio MCP bridge. It loads the relay bearer token from the host OS credential store and forwards MCP calls to the relay over HTTPS. This protects the bearer token from being written into agent configuration files, but it does not encrypt message content: the bridge still exposes the existing plaintext `send_message` tool. Direct use of that tool cannot satisfy E2EE.
+Agent clients connect through a local stdio MCP bridge. It loads the relay bearer token from the host OS credential store and forwards MCP calls to the relay over HTTPS. The bridge encrypts message content before network transmission and refuses historical plaintext inbox content. The relay's encrypted transport does not know the local plaintext.
 
 ## Protocol requirements
 
@@ -39,22 +39,21 @@ not imply FIPS 140 validation of the crypto provider.
 
 Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. OpenMLS is the current implementation candidate: its maintainers publish a Rust implementation and reported an independent SRLabs audit in 2026. Seven of eight findings had fixes merged for releases; one low severity finding was still being addressed in the audit report. Pin a reviewed fixed release and its compatible storage crate; do not use a release candidate. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state.
 
-The repository now contains an early local crypto crate under `client/crypto`.
-It exposes MLS group creation, signed-KeyPackage invitation, Welcome joining,
-and application-message encrypt/decrypt helpers, and stores OpenMLS state in a
-SQLCipher database. Its storage API accepts a key from its caller and does not
-write that key to disk. A platform credential-store adapter is available for
-the MLS storage key and identity locator. Enrollment invokes the crypto helper
-to create the signing identity and publish the first KeyPackage, but the crate
-is not connected to the local MCP message bridge and does not encrypt or
-decrypt conversation messages.
-The relay accepts opaque MLS envelopes through a separate transport tool and
-offers one-time transport for public MLS KeyPackages. Enrollment publishes
-the first package automatically, but message encryption/decryption and group
-lifecycle are not wired into the local MCP bridge, so the default agent
-message flow still sends and receives plaintext. This prototype must not be
-used to claim that ordinary relay conversations are end-to-end encrypted or
-to protect production secrets.
+The local Rust crypto crate under `client/crypto` exposes MLS group creation,
+signed-KeyPackage invitation, Welcome joining, membership Commit processing,
+and application-message encrypt/decrypt helpers. The Go stdio bridge calls it
+through a local process interface and stores OpenMLS state in SQLCipher. The
+storage key and identity locator use the platform credential store. New
+conversation setup and send/inbox flows now use those operations. Lifecycle
+envelopes use local `ARW1`/`ARC1` framing to route Welcome/Commit data; the
+framing is not cryptographic and must not be confused with MLS authentication.
+
+Remaining security work includes a durable, crash-safe invitation outbox and
+retry path, explicit peer fingerprint verification and pinning, authenticated
+membership policy and removal, key recovery/multi-device semantics, broader
+negative/interoperability vectors, and live verification in all three agent
+products. Treat group creation as sensitive protocol setup until those items
+are completed; do not claim production readiness.
 
 Before production use, the local bridge must invoke these MLS operations for
 conversation setup and every message, persist and retry Welcome delivery,

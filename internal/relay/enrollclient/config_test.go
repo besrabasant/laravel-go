@@ -70,8 +70,11 @@ func TestConfigureAntigravityStoresCredentialOutsideMCPConfig(t *testing.T) {
 		t.Fatal("existing MCP server was removed")
 	}
 	entry := config.Servers[serverName]
-	if entry.Command != "/opt/agent-relay" || entry.URL != "" || len(entry.Args) != 5 {
+	if entry.Command != "/opt/agent-relay" || entry.URL != "" || len(entry.Args) != 7 {
 		t.Fatalf("MCP bridge config = %+v", entry)
+	}
+	if entry.Args[5] != "--client" || entry.Args[6] != "antigravity" {
+		t.Fatalf("client type was not configured in bridge args: %v", entry.Args)
 	}
 	if strings.Contains(string(data), "secret-value") {
 		t.Fatal("bearer token was written to the MCP config")

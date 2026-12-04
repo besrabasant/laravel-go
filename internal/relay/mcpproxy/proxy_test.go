@@ -1,7 +1,10 @@
 package mcpproxy
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -9,6 +12,57 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+type fakeMLSClient struct{}
+
+type lifecycleMLSClient struct {
+	joined  int
+	commits int
+}
+
+func (fakeMLSClient) Encrypt(_ context.Context, _ int64, plaintext []byte) ([]byte, error) {
+	return append([]byte("encrypted:"), plaintext...), nil
+}
+
+func (fakeMLSClient) Decrypt(_ context.Context, _ int64, ciphertext []byte) ([]byte, error) {
+	return []byte("decrypted:" + string(ciphertext)), nil
+}
+
+func (fakeMLSClient) Invite(_ context.Context, _ int64, _ []byte) ([]byte, []byte, bool, error) {
+	return []byte("welcome"), []byte("commit"), false, nil
+}
+
+func (fakeMLSClient) JoinWelcome(context.Context, int64, []byte) error { return nil }
+
+func (fakeMLSClient) ProcessCommit(context.Context, int64, []byte) error { return nil }
+
+func (client *lifecycleMLSClient) Encrypt(_ context.Context, _ int64, plaintext []byte) ([]byte, error) {
+	return append([]byte("encrypted:"), plaintext...), nil
+}
+
+func (client *lifecycleMLSClient) Decrypt(_ context.Context, _ int64, ciphertext []byte) ([]byte, error) {
+	return append([]byte("clear:"), ciphertext...), nil
+}
+
+func (*lifecycleMLSClient) Invite(_ context.Context, _ int64, _ []byte) ([]byte, []byte, bool, error) {
+	return []byte("welcome"), nil, true, nil
+}
+
+func (client *lifecycleMLSClient) JoinWelcome(_ context.Context, _ int64, welcome []byte) error {
+	if string(welcome) != "welcome" {
+		return errors.New("unexpected welcome")
+	}
+	client.joined++
+	return nil
+}
+
+func (client *lifecycleMLSClient) ProcessCommit(_ context.Context, _ int64, commit []byte) error {
+	if string(commit) != "commit" {
+		return errors.New("unexpected commit")
+	}
+	client.commits++
+	return nil
+}
 
 type echoInput struct {
 	Value string `json:"value"`
@@ -146,5 +200,275 @@ func TestReplaceKeyPackageUsesAuthenticatedRelayTool(t *testing.T) {
 	}
 	if replaced != "cHFfa2V5X3BhY2thZ2U=" {
 		t.Fatalf("replacement package = %q", replaced)
+	}
+}
+
+func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
+	type sendInput struct {
+		ConversationID int64  `json:"conversation_id"`
+		IdempotencyKey string `json:"idempotency_key"`
+		Ciphertext     string `json:"ciphertext"`
+		Body           string `json:"body"`
+	}
+	type encryptedSendInput struct {
+		ConversationID int64  `json:"conversation_id"`
+		IdempotencyKey string `json:"idempotency_key"`
+		Ciphertext     string `json:"ciphertext"`
+	}
+	var received sendInput
+	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	mcp.AddTool[encryptedSendInput, map[string]bool](backend, &mcp.Tool{Name: "send_encrypted_message"}, func(_ context.Context, _ *mcp.CallToolRequest, input encryptedSendInput) (*mcp.CallToolResult, map[string]bool, error) {
+		received = sendInput{ConversationID: input.ConversationID, IdempotencyKey: input.IdempotencyKey, Ciphertext: input.Ciphertext}
+		return nil, map[string]bool{"sent": true}, nil
+	})
+	mcp.AddTool[sendInput, map[string]bool](backend, &mcp.Tool{Name: "send_message"}, func(_ context.Context, _ *mcp.CallToolRequest, input sendInput) (*mcp.CallToolResult, map[string]bool, error) {
+		received = input
+		return nil, map[string]bool{"sent": true}, nil
+	})
+	remoteTransport, remoteServerTransport := mcp.NewInMemoryTransports()
+	remoteServer, err := backend.Connect(context.Background(), remoteServerTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remoteServer.Close()
+	remoteClient := mcp.NewClient(&mcp.Implementation{Name: "test-bridge", Version: "test"}, nil)
+	remote, err := remoteClient.Connect(context.Background(), remoteTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	bridge, err := NewSecureForwardingServer(context.Background(), remote, fakeMLSClient{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	server, err := bridge.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-agent", Version: "test"}, nil)
+	session, err := client.Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	listed, err := session.ListTools(context.Background(), &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range listed.Tools {
+		switch tool.Name {
+		case "send_encrypted_message", "publish_key_package", "replace_key_package", "consume_key_package":
+			t.Fatalf("secure bridge exposed a raw crypto tool: %s", tool.Name)
+		}
+	}
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "send_message", Arguments: map[string]any{
+		"conversation_id": int64(9), "idempotency_key": "retry-key", "body": "secret body",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		var message string
+		if len(result.Content) > 0 {
+			if content, ok := result.Content[0].(*mcp.TextContent); ok {
+				message = content.Text
+			}
+		}
+		t.Fatalf("secure send failed: %s", message)
+	}
+	if received.Body != "" || received.ConversationID != 9 || received.IdempotencyKey != "retry-key" {
+		t.Fatalf("relay received plaintext or lost message metadata: %+v", received)
+	}
+	if decoded, err := base64.StdEncoding.DecodeString(received.Ciphertext); err != nil || string(decoded) != "encrypted:secret body" {
+		t.Fatalf("relay ciphertext = %q, decode error = %v", received.Ciphertext, err)
+	}
+}
+
+func TestSecureConversationCreationPublishesMLSWelcomeAutomatically(t *testing.T) {
+	type conversationInput struct {
+		Kind     string  `json:"kind"`
+		Name     string  `json:"name,omitempty"`
+		AgentIDs []int64 `json:"agent_ids"`
+	}
+	type keyPackageInput struct {
+		ConversationID int64 `json:"conversation_id"`
+		AgentID        int64 `json:"agent_id"`
+	}
+	type encryptedMessageInput struct {
+		ConversationID int64  `json:"conversation_id"`
+		IdempotencyKey string `json:"idempotency_key"`
+		Ciphertext     string `json:"ciphertext"`
+	}
+	var sent encryptedMessageInput
+	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	mcp.AddTool[conversationInput, map[string]int64](backend, &mcp.Tool{Name: "create_conversation"}, func(_ context.Context, _ *mcp.CallToolRequest, input conversationInput) (*mcp.CallToolResult, map[string]int64, error) {
+		if len(input.AgentIDs) != 1 || input.AgentIDs[0] != 8 {
+			return nil, nil, errors.New("unexpected conversation membership")
+		}
+		return nil, map[string]int64{"id": 9}, nil
+	})
+	mcp.AddTool[keyPackageInput, map[string]string](backend, &mcp.Tool{Name: "consume_key_package"}, func(_ context.Context, _ *mcp.CallToolRequest, input keyPackageInput) (*mcp.CallToolResult, map[string]string, error) {
+		if input.ConversationID != 9 || input.AgentID != 8 {
+			return nil, nil, errors.New("unexpected KeyPackage request")
+		}
+		return nil, map[string]string{"key_package": base64.StdEncoding.EncodeToString([]byte("signed-key-package"))}, nil
+	})
+	mcp.AddTool[encryptedMessageInput, map[string]bool](backend, &mcp.Tool{Name: "send_encrypted_message"}, func(_ context.Context, _ *mcp.CallToolRequest, input encryptedMessageInput) (*mcp.CallToolResult, map[string]bool, error) {
+		sent = input
+		return nil, map[string]bool{"sent": true}, nil
+	})
+	remoteTransport, remoteServerTransport := mcp.NewInMemoryTransports()
+	remoteServer, err := backend.Connect(context.Background(), remoteServerTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remoteServer.Close()
+	remote, err := mcp.NewClient(&mcp.Implementation{Name: "bridge", Version: "test"}, nil).Connect(context.Background(), remoteTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	bridge, err := NewSecureForwardingServer(context.Background(), remote, &lifecycleMLSClient{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	server, err := bridge.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "agent", Version: "test"}, nil).Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "create_conversation", Arguments: map[string]any{
+		"kind": "direct", "agent_ids": []any{int64(8)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("secure create conversation failed: %+v", result.Content)
+	}
+	if sent.ConversationID != 9 || sent.IdempotencyKey == "" {
+		t.Fatalf("MLS Welcome was not sent with a stable idempotency key: %+v", sent)
+	}
+	ciphertext, err := base64.StdEncoding.DecodeString(sent.Ciphertext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, payload, ok := lifecycleTarget(ciphertext)
+	if !ok || target != 8 || string(payload) != "welcome" || !bytes.HasPrefix(ciphertext, lifecycleWelcome.prefix()) {
+		t.Fatalf("sent ciphertext is not a targeted MLS Welcome: %x", ciphertext)
+	}
+}
+
+func TestSecureBridgeRefusesLegacyPlaintextInboxMessages(t *testing.T) {
+	type inboxMessage struct {
+		ConversationID  int64  `json:"conversation_id"`
+		ProtocolVersion string `json:"protocol_version"`
+		Body            string `json:"body,omitempty"`
+	}
+	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	mcp.AddTool[map[string]any, map[string]any](backend, &mcp.Tool{Name: "read_inbox"}, func(_ context.Context, _ *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, map[string]any, error) {
+		return nil, map[string]any{"messages": []inboxMessage{{ConversationID: 9, ProtocolVersion: "plaintext", Body: "legacy secret"}}}, nil
+	})
+	remoteTransport, remoteServerTransport := mcp.NewInMemoryTransports()
+	remoteServer, err := backend.Connect(context.Background(), remoteServerTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remoteServer.Close()
+	remote, err := mcp.NewClient(&mcp.Implementation{Name: "bridge", Version: "test"}, nil).Connect(context.Background(), remoteTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	bridge, err := NewSecureForwardingServer(context.Background(), remote, fakeMLSClient{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	server, err := bridge.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "agent", Version: "test"}, nil).Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "read_inbox", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError || len(result.Content) == 0 {
+		t.Fatalf("secure bridge did not report the plaintext rejection: %+v", result)
+	}
+}
+
+func TestSecureBridgeProcessesGroupCommitsAndWelcomesBeforeAcknowledging(t *testing.T) {
+	var acknowledged []int64
+	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	mcp.AddTool[map[string]any, map[string]any](backend, &mcp.Tool{Name: "read_inbox"}, func(_ context.Context, _ *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, map[string]any, error) {
+		messages := []map[string]any{
+			{"id": int64(1), "conversation_id": int64(9), "protocol_version": "mls-v1", "ciphertext": base64.StdEncoding.EncodeToString(lifecycleEnvelope(lifecycleCommit, 8, []byte("commit")))},
+			{"id": int64(2), "conversation_id": int64(9), "protocol_version": "mls-v1", "ciphertext": base64.StdEncoding.EncodeToString(lifecycleEnvelope(lifecycleWelcome, 8, []byte("welcome")))},
+			{"id": int64(3), "conversation_id": int64(9), "protocol_version": "mls-v1", "ciphertext": base64.StdEncoding.EncodeToString(lifecycleEnvelope(lifecycleWelcome, 7, []byte("welcome")))},
+		}
+		return nil, map[string]any{"messages": messages}, nil
+	})
+	mcp.AddTool[map[string]any, map[string]any](backend, &mcp.Tool{Name: "who_am_i"}, func(_ context.Context, _ *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, map[string]any, error) {
+		return nil, map[string]any{"id": int64(7), "name": "Codex"}, nil
+	})
+	mcp.AddTool[map[string]any, map[string]any](backend, &mcp.Tool{Name: "acknowledge_message"}, func(_ context.Context, _ *mcp.CallToolRequest, input map[string]any) (*mcp.CallToolResult, map[string]any, error) {
+		acknowledged = append(acknowledged, int64(input["message_id"].(float64)))
+		return nil, map[string]any{"acknowledged": true}, nil
+	})
+	remoteTransport, remoteServerTransport := mcp.NewInMemoryTransports()
+	remoteServer, err := backend.Connect(context.Background(), remoteServerTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remoteServer.Close()
+	remote, err := mcp.NewClient(&mcp.Implementation{Name: "bridge", Version: "test"}, nil).Connect(context.Background(), remoteTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	crypto := &lifecycleMLSClient{}
+	bridge, err := NewSecureForwardingServer(context.Background(), remote, crypto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	server, err := bridge.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "agent", Version: "test"}, nil).Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "read_inbox", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError || crypto.commits != 1 || crypto.joined != 1 {
+		t.Fatalf("processed lifecycle result=%+v commits=%d welcomes=%d", result, crypto.commits, crypto.joined)
+	}
+	if len(acknowledged) != 3 || acknowledged[0] != 1 || acknowledged[1] != 2 || acknowledged[2] != 3 {
+		t.Fatalf("acknowledged messages = %v", acknowledged)
+	}
+	output, ok := result.StructuredContent.(map[string]any)
+	if !ok || len(output["messages"].([]any)) != 0 {
+		t.Fatalf("lifecycle messages were exposed as conversation content: %#v", result.StructuredContent)
 	}
 }

@@ -473,7 +473,7 @@ func TestMCPExposesAuthenticatedRelayTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	authed.PostBody("/mcp", "application/json", toolList).AssertOK().AssertSee("read_conversation").AssertSee("send_encrypted_message")
+	authed.PostBody("/mcp", "application/json", toolList).AssertOK().AssertSee("read_conversation").AssertSee("send_encrypted_message").AssertDontSee("send_message")
 
 	callTool, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",

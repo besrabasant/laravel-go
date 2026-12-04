@@ -88,6 +88,7 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 			if err != nil {
 				return err
 			}
+			agentIdentity := command.client + ":" + command.name
 			installationID, err = enrollclient.ConfigureWithStore(command.client, baseURL, result.Token.Secret, bridgePath, installationID, enrollclient.SystemCredentialStore{})
 			if err != nil {
 				return err
@@ -95,7 +96,7 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 			if err := enrollclient.InstallSkill(command.client); err != nil {
 				return err
 			}
-			fingerprint, err := initializeAgentMLS(ctx, cryptoHelperPath, installationID, command.client+":"+command.name)
+			fingerprint, err := initializeAgentMLS(ctx, cryptoHelperPath, installationID, agentIdentity)
 			if err != nil {
 				return fmt.Errorf("relay access is configured, but MLS identity setup failed: %w", err)
 			}

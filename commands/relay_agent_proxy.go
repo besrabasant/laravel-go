@@ -12,7 +12,7 @@ import (
 )
 
 type RelayAgentProxy struct {
-	relayURL, installationID string
+	relayURL, installationID, client string
 }
 
 func (*RelayAgentProxy) Name() string { return "relay:agent:proxy" }
@@ -22,15 +22,36 @@ func (*RelayAgentProxy) Description() string {
 func (command *RelayAgentProxy) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&command.relayURL, "url", "", "Relay base URL")
 	flags.StringVar(&command.installationID, "installation-id", "", "OS credential-store account identifier")
+	flags.StringVar(&command.client, "client", "", "Agent client: codex, claude, or antigravity")
 }
 
 func (command *RelayAgentProxy) Run(ctx context.Context, _ *console.Console) error {
 	if command.relayURL == "" || command.installationID == "" {
 		return errors.New("--url and --installation-id are required")
 	}
+	client := command.client
+	if client == "" {
+		var err error
+		client, err = enrollclient.ClientForInstallationID(command.installationID)
+		if err != nil {
+			return err
+		}
+	}
 	token, err := enrollclient.LoadToken(enrollclient.SystemCredentialStore{}, command.installationID)
 	if err != nil {
 		return err
 	}
-	return mcpproxy.Run(ctx, command.relayURL, token)
+	helperPath, err := installAgentCryptoHelper()
+	if err != nil {
+		return err
+	}
+	databasePath, err := enrollclient.MLSDatabasePath(command.installationID)
+	if err != nil {
+		return err
+	}
+	return mcpproxy.RunSecure(ctx, command.relayURL, token, client, mcpproxy.CryptoHelper{
+		Path:           helperPath,
+		InstallationID: command.installationID,
+		DatabasePath:   databasePath,
+	})
 }
