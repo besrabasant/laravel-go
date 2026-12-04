@@ -17,6 +17,21 @@ import (
 
 type fakeMLSClient struct{}
 
+func TestLocalMLSFailureIncludesDiagnosticAndRedactsLocalPaths(t *testing.T) {
+	helper := CryptoHelper{
+		DatabasePath:   "/home/user/.local/share/agent-relay/mls/install.sqlite3",
+		InstallationID: "install-private-id",
+	}
+	err := localMLSFailure(errors.New("exit status 1"), "database error at /home/user/.local/share/agent-relay/mls/install.sqlite3 for install-private-id", helper)
+	message := err.Error()
+	if !strings.Contains(message, "database error") {
+		t.Fatalf("failure did not preserve helper diagnostic: %q", message)
+	}
+	if strings.Contains(message, helper.DatabasePath) || strings.Contains(message, helper.InstallationID) {
+		t.Fatalf("failure exposed private MLS paths or installation ID: %q", message)
+	}
+}
+
 type lifecycleMLSClient struct {
 	joined  int
 	commits int

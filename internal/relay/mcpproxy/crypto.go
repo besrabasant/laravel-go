@@ -224,9 +224,23 @@ func (helper CryptoHelper) runRaw(ctx context.Context, arguments []string, input
 	command.Stdin = bytes.NewReader(input)
 	output, err := command.Output()
 	if err != nil {
+		var exitError *exec.ExitError
+		if errors.As(err, &exitError) && len(exitError.Stderr) > 0 {
+			return nil, localMLSFailure(err, string(exitError.Stderr), helper)
+		}
 		return nil, fmt.Errorf("local MLS operation failed: %w", err)
 	}
 	return output, nil
+}
+
+func localMLSFailure(err error, stderr string, helper CryptoHelper) error {
+	stderr = strings.TrimSpace(stderr)
+	stderr = strings.ReplaceAll(stderr, helper.DatabasePath, "<MLS database>")
+	stderr = strings.ReplaceAll(stderr, helper.InstallationID, "<installation>")
+	if stderr == "" {
+		return fmt.Errorf("local MLS operation failed: %w", err)
+	}
+	return fmt.Errorf("local MLS operation failed: %w: %s", err, stderr)
 }
 
 type encryptedSendInput struct {
