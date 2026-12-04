@@ -27,6 +27,8 @@ pub enum GroupError {
     ReceiptConflict,
     #[error("recipient MLS credential does not match the relay agent identity")]
     InvalidRecipientIdentity,
+    #[error("recipient MLS KeyPackage uses an unsupported ciphersuite")]
+    UnsupportedCiphersuite,
 }
 
 #[derive(Clone, Copy)]
@@ -217,6 +219,9 @@ fn validate_recipient_identity(
         .map_err(|error| GroupError::KeyPackage(error.to_string()))?
         .validate(provider.crypto(), ProtocolVersion::Mls10)
         .map_err(|error| GroupError::KeyPackage(error.to_string()))?;
+    if key_package.ciphersuite() != PQ_CIPHERSUITE {
+        return Err(GroupError::UnsupportedCiphersuite);
+    }
     let credential = key_package.leaf_node().credential();
     if credential.credential_type() != CredentialType::Basic {
         return Err(GroupError::InvalidRecipientIdentity);

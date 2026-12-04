@@ -36,7 +36,7 @@ fn credential(
 ) -> (CredentialWithKey, SignatureKeyPair) {
     let credential = BasicCredential::new(identity.to_vec());
     let signer =
-        SignatureKeyPair::new(Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87.into())
+        SignatureKeyPair::new(Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87.into())
             .expect("create signing key");
     signer.store(provider.storage()).expect("store signing key");
     (
@@ -55,7 +55,7 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
     let mallory_directory = tempfile::tempdir().expect("create outsider storage directory");
     let carol_directory = tempfile::tempdir().expect("create Carol storage directory");
     let group_config = MlsGroupCreateConfig::builder()
-        .ciphersuite(Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87)
+        .ciphersuite(Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87)
         .use_ratchet_tree_extension(true)
         .build();
     let alice_provider =

@@ -4,7 +4,7 @@
 
 The relay authenticates MCP requests with revocable bearer tokens and should be exposed over HTTPS. Relay MCP no longer exposes a plaintext `send_message` tool. The secure local bridge encrypts sends before they reach the `send_encrypted_message` transport, which stores the MLS envelope as opaque ciphertext. Previously stored plaintext messages remain readable only through the history/inbox APIs, where the secure bridge rejects them rather than presenting them as protected.
 
-The bridge now routes conversation creation, encrypted sends, and local inbox decryption through MLS. It is not yet a production end-to-end encrypted messenger: peer identity verification, membership removal, durable invitation retries, recovery, and finalized post-quantum suite interoperability remain outstanding.
+The bridge now routes conversation creation, encrypted sends, and local inbox decryption through MLS. It is not yet a production end-to-end encrypted messenger: explicit peer identity verification, membership removal, recovery after a recipient's KeyPackage expires, and finalized post-quantum suite interoperability remain outstanding.
 
 ## Required production boundary
 
@@ -21,19 +21,21 @@ Do not implement a custom key exchange, ratchet, group-key distribution scheme, 
 ## Post-quantum status
 
 New local MLS identities and KeyPackages select OpenMLS's
-`MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87` suite: ML-KEM-1024, ML-DSA-87,
-AES-256-GCM, and SHA-512. ML-KEM and ML-DSA are standardized by [NIST FIPS
+`MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87` suite: ML-KEM-1024, ML-DSA-87,
+AES-256-GCM, and SHA-384. ML-KEM and ML-DSA are standardized by [NIST FIPS
 203](https://csrc.nist.gov/pubs/fips/203/final) and [FIPS
 204](https://csrc.nist.gov/pubs/fips/204/final). However, the MLS suite
 definition remains the [IETF MLS PQ ciphersuites Internet-Draft](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/),
-and OpenMLS exposes it behind its draft feature. Its wire code points can
-change before publication as an RFC. This implementation therefore has a PQ
-crypto path, but it is **not yet interoperable or standards-final enough to
-claim production post-quantum compliance**. All participating agents must use
-a compatible implementation and draft revision. Do not silently fall back to
-the classical suite. Adopt the finalized MLS suite registration and verify
-independent implementations before making a compliance claim. This also does
-not imply FIPS 140 validation of the crypto provider.
+and OpenMLS exposes it behind its draft feature. The current OpenMLS suite uses
+provisional code point `0x0907`; draft -08 requests `0x0022` for the matching
+SHA-384 suite. The algorithm parameters now match the draft, but the wire code
+point does not. This implementation therefore has a PQ crypto path, but it is
+**not yet interoperable or standards-final enough to claim production
+post-quantum compliance**. All participating agents must use a compatible
+implementation and draft revision. Do not silently fall back to the classical
+suite. Adopt the finalized MLS suite registration and verify independent
+implementations before making a compliance claim. This also does not imply
+FIPS 140 validation of the crypto provider.
 
 ## Implementation direction
 
@@ -54,10 +56,10 @@ idempotency keys. The client persists a request ID before KeyPackage
 consumption and replays it after restart; it verifies each signed package's
 basic credential against the intended agent name before adding that member.
 Offline recovery after package expiry still needs a defined protocol.
-Remaining security work includes explicit peer fingerprint verification and pinning, authenticated membership policy and
-removal, key recovery/multi-device semantics, broader
-negative/interoperability vectors, and live verification in all three agent
-products. Do not claim production readiness.
+Remaining security work includes explicit peer fingerprint verification and
+pinning, authenticated membership policy and removal, key recovery/multi-device
+semantics, broader negative/interoperability vectors, and live verification in
+all three agent products. Do not claim production readiness.
 
 Before production use, finish peer identity verification and membership
 authorization/removal, recover all crash points across the relay/local storage

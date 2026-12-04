@@ -3,7 +3,7 @@
 `client/crypto` is an early Rust crate for MLS-backed agent messaging. It pins
 OpenMLS and its SQLite storage provider and uses SQLCipher to protect persisted
 MLS state at rest. New identities and signed KeyPackages select the pure-PQ
-ML-KEM-1024 + ML-DSA-87 suite, with AES-256-GCM and SHA-512. OpenMLS gates this
+ML-KEM-1024 + ML-DSA-87 suite, with AES-256-GCM and SHA-384. OpenMLS gates this
 suite behind the IETF draft feature; see the [post-quantum status](security.md#post-quantum-status)
 before treating it as production compliant. It can create an MLS group, add a
 member from a signed KeyPackage, produce a Welcome, join from that Welcome,

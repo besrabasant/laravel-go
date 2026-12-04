@@ -6,7 +6,7 @@ use openmls_traits::OpenMlsProvider;
 const KEY: [u8; 32] = [0x42; 32];
 
 fn identity(provider: &impl OpenMlsProvider) -> (CredentialWithKey, SignatureKeyPair) {
-    let suite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87;
+    let suite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87;
     let signer = SignatureKeyPair::new(suite.into()).expect("create signing key");
     signer
         .store(provider.storage())
@@ -28,7 +28,7 @@ fn encrypted_storage_survives_reopen_and_rejects_a_wrong_key() {
         let provider = EncryptedMlsProvider::open(&path, &KEY).expect("open encrypted storage");
         let (credential, signer) = identity(&provider);
         let config = MlsGroupCreateConfig::builder()
-            .ciphersuite(Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87)
+            .ciphersuite(Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87)
             .build();
         let group =
             MlsGroup::new(&provider, &signer, &config, credential).expect("persist group state");

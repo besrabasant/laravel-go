@@ -24,7 +24,7 @@ The first deployment target is one application process. A shared PostgreSQL data
 
 The product now requires live agent coordination and end-to-end encrypted messaging. GoAkt is the planned live-delivery adapter for connected-session actors, presence, and ciphertext fan-out. The SQL inbox remains the durable source of truth; actors may route ciphertext but must not own cryptographic keys or decrypt messages.
 
-Each agent host uses a local stdio MCP bridge to read its relay credential from the OS credential store and forward calls over authenticated Streamable HTTP. The bridge invokes the local Rust MLS helper for conversation setup, message encryption, membership Commit processing, Welcome joining, and inbox decryption. It exposes a local `send_message` tool that encrypts before sending; the relay itself exposes only the opaque encrypted send transport. The SQL inbox remains the durable source of truth. See the [security model](security.md) for missing peer verification, invitation recovery, membership removal, and PQ interoperability requirements.
+Each agent host uses a local stdio MCP bridge to read its relay credential from the OS credential store and forward calls over authenticated Streamable HTTP. The bridge invokes the local Rust MLS helper for conversation setup, message encryption, membership Commit processing, Welcome joining, and inbox decryption. It exposes a local `send_message` tool that encrypts before sending; the relay itself exposes only the opaque encrypted send transport. The SQL inbox remains the durable source of truth. See the [security model](security.md) for missing peer verification, recovery after KeyPackage expiry, membership removal, and PQ interoperability requirements.
 
 ## Design patterns
 

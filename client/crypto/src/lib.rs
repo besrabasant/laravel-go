@@ -31,7 +31,7 @@ pub use secrets::{
 };
 use secrets::{load_identity_public_key, store_identity_public_key};
 
-pub const PQ_CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87;
+pub const PQ_CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
