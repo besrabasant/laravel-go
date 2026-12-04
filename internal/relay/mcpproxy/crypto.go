@@ -529,7 +529,7 @@ func consumeKeyPackage(ctx context.Context, remote *mcp.ClientSession, conversat
 		return nil, err
 	}
 	if result.IsError {
-		return nil, errors.New("relay refused the recipient KeyPackage request")
+		return nil, remoteToolError(result, "relay refused the recipient KeyPackage request")
 	}
 	encoded, err := json.Marshal(result.StructuredContent)
 	if err != nil {
@@ -546,6 +546,15 @@ func consumeKeyPackage(ctx context.Context, remote *mcp.ClientSession, conversat
 		return nil, errors.New("relay returned an invalid recipient KeyPackage")
 	}
 	return keyPackage, nil
+}
+
+func remoteToolError(result *mcp.CallToolResult, fallback string) error {
+	for _, content := range result.Content {
+		if text, ok := content.(*mcp.TextContent); ok && strings.TrimSpace(text.Text) != "" {
+			return fmt.Errorf("%s: %s", fallback, strings.TrimSpace(text.Text))
+		}
+	}
+	return errors.New(fallback)
 }
 
 func recoverPendingInvitations(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) error {

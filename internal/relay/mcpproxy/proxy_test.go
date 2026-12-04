@@ -32,6 +32,13 @@ func TestLocalMLSFailureIncludesDiagnosticAndRedactsLocalPaths(t *testing.T) {
 	}
 }
 
+func TestRemoteToolErrorPreservesSafeDiagnostic(t *testing.T) {
+	err := remoteToolError(&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "agent is not a member"}}}, "KeyPackage request failed")
+	if err == nil || !strings.Contains(err.Error(), "agent is not a member") {
+		t.Fatalf("remote tool diagnostic = %v, want the relay explanation", err)
+	}
+}
+
 type lifecycleMLSClient struct {
 	joined  int
 	commits int
