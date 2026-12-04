@@ -60,7 +60,7 @@ func ConfigureWithStore(client relay.AgentClient, relayURL, token, bridgePath, i
 	if err := store.Set(installationID, token); err != nil {
 		return "", err
 	}
-	args := []string{"relay:agent:proxy", "--url", trimSlash(relayURL), "--installation-id", installationID, "--client", string(client)}
+	args := []string{"relay:agent:proxy", "--url", trimSlash(relayURL), "--installation-id=" + installationID, "--client", string(client)}
 	var configureErr error
 	switch client {
 	case relay.ClientCodex:

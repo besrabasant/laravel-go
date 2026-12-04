@@ -44,11 +44,11 @@ func TestConfigureAntigravityStoresCredentialOutsideMCPConfig(t *testing.T) {
 	}
 	store := memoryCredentialStore{}
 
-	id, err := ConfigureWithStore("antigravity", "https://relay.example.test", "secret-value", "/opt/agent-relay", "install-01", store)
+	id, err := ConfigureWithStore("antigravity", "https://relay.example.test", "secret-value", "/opt/agent-relay", "-install-01", store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id != "install-01" {
+	if id != "-install-01" {
 		t.Fatalf("installation ID = %q", id)
 	}
 	if token, err := LoadToken(store, id); err != nil || token != "secret-value" {
@@ -72,10 +72,13 @@ func TestConfigureAntigravityStoresCredentialOutsideMCPConfig(t *testing.T) {
 		t.Fatal("existing MCP server was removed")
 	}
 	entry := config.Servers[serverName]
-	if entry.Command != "/opt/agent-relay" || entry.URL != "" || len(entry.Args) != 7 {
+	if entry.Command != "/opt/agent-relay" || entry.URL != "" || len(entry.Args) != 6 {
 		t.Fatalf("MCP bridge config = %+v", entry)
 	}
-	if entry.Args[5] != "--client" || entry.Args[6] != "antigravity" {
+	if entry.Args[3] != "--installation-id=-install-01" {
+		t.Fatalf("installation ID was not configured as an option value: %v", entry.Args)
+	}
+	if entry.Args[4] != "--client" || entry.Args[5] != "antigravity" {
 		t.Fatalf("client type was not configured in bridge args: %v", entry.Args)
 	}
 	if strings.Contains(string(data), "secret-value") {
