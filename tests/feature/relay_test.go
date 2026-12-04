@@ -326,6 +326,37 @@ func TestApprovedEnrollmentReusesNamedAgentIdentityAndRejectsOtherRequests(t *te
 	}
 }
 
+func TestAgentTokenListingOmitsSecretsAndTracksRevocation(t *testing.T) {
+	client := tests.New(t)
+	service := services.From(client.Context()).Relay
+	agent, first, err := service.CreateAgent(client.Context(), "Codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := service.IssueToken(client.Context(), agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RevokeToken(client.Context(), first.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	tokens, err := service.Tokens(client.Context(), agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tokens) != 2 || tokens[0].ID != second.ID || tokens[0].RevokedAt != nil || tokens[1].ID != first.ID || tokens[1].RevokedAt == nil {
+		t.Fatalf("token metadata = %+v, want newest active and older revoked", tokens)
+	}
+	encoded, err := json.Marshal(tokens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), first.Secret) || strings.Contains(string(encoded), second.Secret) || strings.Contains(string(encoded), "token_hash") {
+		t.Fatalf("token listing exposed a credential: %s", encoded)
+	}
+}
+
 func TestEnrollmentHTTPAPIStartsDeviceFlow(t *testing.T) {
 	client := tests.New(t)
 	response := client.PostJSON("/api/agent-enrollments", map[string]string{"name": "Antigravity", "client": "antigravity"}).

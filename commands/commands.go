@@ -6,6 +6,7 @@ var All = []laravel.Command{
 	&Inspire{},
 	&RelayAgentCreate{},
 	&RelayAgentIssueToken{},
+	&RelayAgentTokens{},
 	&RelayAgentRevokeToken{},
 	&RelayMessagePurge{},
 	&RelayAgentEnroll{},

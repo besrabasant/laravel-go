@@ -41,6 +41,13 @@ type IssuedToken struct {
 	Secret  string `json:"secret"`
 }
 
+type AgentToken struct {
+	ID        int64      `json:"id"`
+	AgentID   int64      `json:"agent_id"`
+	CreatedAt time.Time  `json:"created_at"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+}
+
 type Conversation struct {
 	ID        int64            `json:"id"`
 	Kind      ConversationKind `json:"kind"`
@@ -83,6 +90,7 @@ type AgentStore interface {
 	Find(context.Context, int64) (Agent, error)
 	FindByTokenHash(context.Context, string) (Agent, error)
 	List(context.Context) ([]Agent, error)
+	ListTokens(context.Context, int64) ([]AgentToken, error)
 	RevokeToken(context.Context, int64) error
 }
 
@@ -158,6 +166,16 @@ func (s *Service) Agent(ctx context.Context, id int64) (Agent, error) {
 
 func (s *Service) Agents(ctx context.Context) ([]Agent, error) {
 	return s.agents.List(ctx)
+}
+
+func (s *Service) Tokens(ctx context.Context, agentID int64) ([]AgentToken, error) {
+	if agentID <= 0 {
+		return nil, fmt.Errorf("%w: agent ID must be positive", ErrInvalid)
+	}
+	if _, err := s.agents.Find(ctx, agentID); err != nil {
+		return nil, err
+	}
+	return s.agents.ListTokens(ctx, agentID)
 }
 
 func (s *Service) RevokeToken(ctx context.Context, id int64) error {

@@ -54,7 +54,7 @@ is active. No new enrollment approval is required.
 
 Existing agent sessions generally do not reload changed tools automatically. In Claude Code, run `/mcp` and reconnect `agent-relay`. In Codex, refresh or restart the MCP connection. In Antigravity, use its MCP manager to reload the server. Then ask the agent to call `who_am_i`, list relay conversations, or check its inbox.
 
-The enrollment flow does not revoke an older token. Confirm the newly configured client can connect before revoking an old credential with `go run . relay:agent:revoke-token --id TOKEN_ID`.
+The enrollment flow does not revoke an older token. On the relay host, run `go run . relay:agent:tokens --agent-id AGENT_ID` to identify active token IDs without exposing their secrets. Confirm the new client can connect, then revoke superseded credentials with `go run . relay:agent:revoke-token --id TOKEN_ID`.
 
 ## Shared relay skill
 

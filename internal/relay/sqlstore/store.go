@@ -343,6 +343,18 @@ func (*Store) List(ctx context.Context) ([]relay.Agent, error) {
 	return agents, nil
 }
 
+func (*Store) ListTokens(ctx context.Context, agentID int64) ([]relay.AgentToken, error) {
+	tokens, err := db.Table("relay_agent_tokens").
+		WhereEq("agent_id", agentID).
+		Select("id", "agent_id", "created_at", "revoked_at").
+		OrderByDesc("id").
+		Get[relay.AgentToken](ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list relay agent token metadata: %w", err)
+	}
+	return tokens, nil
+}
+
 func (*Store) RevokeToken(ctx context.Context, id int64) error {
 	now := date.Now(ctx)
 	updated, err := db.Table("relay_agent_tokens").WhereEq("id", id).WhereNull("revoked_at").Update(ctx, db.Values{
