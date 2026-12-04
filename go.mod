@@ -6,6 +6,7 @@ ignore ./node_modules
 
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/pelletier/go-toml/v2 v2.2.4
 	github.com/yuin/goldmark v1.7.13
 	go.laravel.com v0.1.1
 )

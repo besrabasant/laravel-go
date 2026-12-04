@@ -85,6 +85,93 @@ func TestAgentsExchangeMessagesWithAtLeastOnceAcknowledgements(t *testing.T) {
 	}
 }
 
+func TestAgentEnrollmentRequiresApprovalAndIssuesOneTimeToken(t *testing.T) {
+	client := tests.New(t)
+	enrollment := services.From(client.Context()).Enrollment
+	challenge, err := enrollment.Request(client.Context(), "Claude Code", "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := enrollment.Status(client.Context(), challenge.RequestID, challenge.DeviceCode)
+	if err != nil || status.State != relay.EnrollmentPending || status.Token != nil {
+		t.Fatalf("pending enrollment status = (%+v, %v)", status, err)
+	}
+	if _, err := enrollment.Approve(client.Context(), challenge.UserCode); err != nil {
+		t.Fatal(err)
+	}
+	status, err = enrollment.Status(client.Context(), challenge.RequestID, challenge.DeviceCode)
+	if err != nil || status.State != relay.EnrollmentCompleted || status.Token == nil || status.Agent == nil {
+		t.Fatalf("completed enrollment status = (%+v, %v)", status, err)
+	}
+	if authenticated, err := services.From(client.Context()).Relay.Authenticate(client.Context(), status.Token.Secret); err != nil || authenticated.ID != status.Agent.ID {
+		t.Fatalf("enrollment token authentication = (%+v, %v)", authenticated, err)
+	}
+	if _, err := enrollment.Status(client.Context(), challenge.RequestID, "wrong-device-code"); !errors.Is(err, relay.ErrNotFound) {
+		t.Fatalf("wrong device secret error = %v, want not found", err)
+	}
+}
+
+func TestApprovedEnrollmentReusesNamedAgentIdentityAndRejectsOtherRequests(t *testing.T) {
+	client := tests.New(t)
+	enrollment := services.From(client.Context()).Enrollment
+	prior, _, err := services.From(client.Context()).Relay.CreateAgent(client.Context(), "Codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	challenge, err := enrollment.Request(client.Context(), "Codex", "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enrollment.Reject(client.Context(), challenge.UserCode); err != nil {
+		t.Fatal(err)
+	}
+	status, err := enrollment.Status(client.Context(), challenge.RequestID, challenge.DeviceCode)
+	if err != nil || status.State != relay.EnrollmentRejected || status.Token != nil {
+		t.Fatalf("rejected enrollment status = (%+v, %v)", status, err)
+	}
+
+	approved, err := enrollment.Request(client.Context(), "Codex", "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enrollment.Approve(client.Context(), approved.UserCode); err != nil {
+		t.Fatal(err)
+	}
+	status, err = enrollment.Status(client.Context(), approved.RequestID, approved.DeviceCode)
+	if err != nil || status.Agent == nil || status.Agent.ID != prior.ID {
+		t.Fatalf("approved existing identity = (%+v, %v), want agent %d", status, err, prior.ID)
+	}
+}
+
+func TestEnrollmentHTTPAPIStartsDeviceFlow(t *testing.T) {
+	client := tests.New(t)
+	response := client.PostJSON("/api/agent-enrollments", map[string]string{"name": "Antigravity", "client": "antigravity"}).
+		AssertCreated().AssertJSONPathWhere("user_code", func(value string) bool { return value != "" })
+	challenge := response.JSON[struct {
+		RequestID  string `json:"request_id"`
+		DeviceCode string `json:"device_code"`
+	}]()
+	if challenge.RequestID == "" || challenge.DeviceCode == "" {
+		t.Fatalf("enrollment API challenge = (%q, %q), want request and device codes", challenge.RequestID, challenge.DeviceCode)
+	}
+}
+
+func TestNewEnrollmentPrunesOldRegistrationArtifacts(t *testing.T) {
+	client := tests.New(t)
+	enrollment := services.From(client.Context()).Enrollment
+	old, err := enrollment.Request(client.Context(), "Claude Code", "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Travel(25 * time.Hour)
+	if _, err := enrollment.Request(client.Context(), "Antigravity", "antigravity"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enrollment.Status(client.Context(), old.RequestID, old.DeviceCode); !errors.Is(err, relay.ErrNotFound) {
+		t.Fatalf("old enrollment lookup error = %v, want pruned record", err)
+	}
+}
+
 func TestConversationHistoryUsesBackwardPaginationAndChecksMembership(t *testing.T) {
 	client := tests.New(t)
 	service := services.From(client.Context()).Relay

@@ -34,9 +34,9 @@ type Agent struct {
 }
 
 type IssuedToken struct {
-	ID      int64
-	AgentID int64
-	Secret  string
+	ID      int64  `json:"id"`
+	AgentID int64  `json:"agent_id"`
+	Secret  string `json:"secret"`
 }
 
 type Conversation struct {

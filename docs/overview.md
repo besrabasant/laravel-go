@@ -20,5 +20,6 @@ The relay stores message content. Its operator can read stored messages. It does
 
 - [Architecture](architecture.md)
 - [Message protocol and delivery](protocol.md)
+- [Security model and end-to-end encryption](security.md)
 - [Installation and operation](operations.md)
 - [Connecting agent clients](clients.md)
