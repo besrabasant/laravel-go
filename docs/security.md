@@ -50,6 +50,22 @@ stable, reviewed MLS PQ implementation is available and the IETF suite is
 finalized and registered. This also does not imply FIPS 140 validation of the
 crypto provider. See the [OpenMLS PQ compatibility note](https://github.com/openmls/openmls/blob/main/CHANGELOG.md) and the [Go MLS implementation's draft and security status](https://pkg.go.dev/github.com/tmc/mls).
 
+### MLS library selection
+
+The Go `github.com/tmc/mls` implementation was evaluated as an independent
+interop peer, not adopted as the production client. Its draft-06 PQ suite
+accepted an OpenMLS 0.9.2 KeyPackage but rejected the resulting Welcome, so the
+pair is not an interoperable runtime combination. Its package documentation
+also says the implementation has not been audited and its secret byte slices
+are not guaranteed to be zeroized. Replacing the Rust client with it would
+require a new encrypted state-persistence and recovery integration as well as
+re-validating the agent bridge; that added operational and cryptographic risk
+does not resolve the draft/code-point mismatch. OpenMLS remains the local MLS
+implementation while the project waits for a stable release that supports the
+current protocol definition. The Go package remains a candidate independent
+test peer once its draft revision matches. See [library-selection guidance](../AGENTS.md#conventions)
+for the repository's dependency and fork criteria.
+
 ## Implementation direction
 
 Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. The Rust client pins OpenMLS 0.9.2. This includes upstream fixes for [malformed nested-extension denial of service](https://github.com/openmls/openmls/security/advisories/GHSA-gc79-23g3-8g52), [external-commit tree restoration](https://github.com/openmls/openmls/security/advisories/GHSA-94v4-rg25-x625), and [rejected-message ratchet handling](https://github.com/openmls/openmls/security/advisories/GHSA-p276-g3f3-wwgh). Updating the crate does not repair group state that was already affected by the external-commit issue; operators must identify and recreate any such groups before relying on their membership state. Pin reviewed releases and compatible supporting crates; do not use a release candidate. OpenMLS 0.10.0 changes PQ KEM derivation and explicitly breaks PQ group compatibility with 0.9.x; its release candidate is not an acceptable production upgrade. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state.
