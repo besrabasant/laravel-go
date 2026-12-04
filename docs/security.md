@@ -37,11 +37,19 @@ the requested suite. There is also a demonstrated draft-version incompatibility:
 the independent Go implementation `github.com/tmc/mls`
 (`v0.0.0-20261128021524-4740c6381be6`, implementing PQ draft-06) accepted an
 OpenMLS 0.9.2 PQ KeyPackage and produced a Welcome, but rejected that Welcome
-with `malformed update path`. OpenMLS documents that its newer PQ KEM derivation
-is incompatible with 0.9.x; the compatible OpenMLS 0.10.0 is not published as a
-stable crate yet (`0.10.0-rc.1` is a release candidate). We therefore cannot
-upgrade the deployed client to that candidate under this project's release
-policy. Matching a provisional suite ID does not prove wire interoperability.
+with `malformed update path`. OpenMLS 0.10 updates PQ KEM derivation and
+documents that PQ groups, KeyPackages, and group state from 0.9.x cannot be used
+with that version. Crates.io currently publishes `openmls` 0.10.0-rc.1 and
+matching 0.7/0.4 companion release candidates, but no stable 0.10.0 crate. An
+isolated dependency-upgrade check found the new SQLite storage crate requires
+rusqlite 0.41, which conflicts with this project's rusqlite 0.37 because Cargo
+permits only one `libsqlite3-sys` provider. Moving the experiment to rusqlite
+0.41 removed that resolver conflict but exposed 12 compile errors where this
+code binds unsigned IDs/counts to SQLite. This is fixable integration work, but
+a deployed upgrade also requires a coordinated MLS state/KeyPackage transition
+because the versions are incompatible. We therefore did not replace the
+running 0.9 client with a release candidate. Matching a provisional suite ID
+does not prove wire interoperability.
 
 Draft-08 assigns the requested `0x0022` suite ML-KEM-1024, ML-DSA-87,
 AES-256-GCM, and SHA-384. It is one of the draft's final three suites that use
