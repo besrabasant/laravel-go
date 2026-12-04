@@ -72,7 +72,13 @@ a later message. Commit, Welcome, and removal records are persisted atomically
 with local group changes and retried with stable relay idempotency keys.
 Live verification after a client remains offline beyond KeyPackage expiry,
 peer signing-key rotation, multi-device behavior, and broader
-negative/interoperability vectors remain incomplete. The IETF PQ MLS suite is draft-only and uses a provisional
-wire code point, so this implementation is not standards-final, interoperable
-with implementations using a future assigned code point, or post-quantum
+negative/interoperability vectors remain incomplete. A cross-implementation
+probe with `github.com/tmc/mls` draft-06 confirmed that a Go-generated PQ
+KeyPackage can be validated by OpenMLS 0.9.2, but the Go client rejects the
+OpenMLS 0.9.2 Welcome with `malformed update path`. OpenMLS 0.10 updates PQ KEM
+derivation and documents that PQ groups are incompatible with 0.9.x; only
+`0.10.0-rc.1` is currently available from crates.io, and this project does not
+ship release candidates. The IETF PQ MLS suite remains draft-only and uses a
+provisional wire code point. This implementation is not standards-final,
+interoperable across independent MLS implementations, or post-quantum
 compliant.
