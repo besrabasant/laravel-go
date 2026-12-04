@@ -20,7 +20,7 @@ type Services struct {
 
 func New(_ *config.Env, _ *laravel.App) Services {
 	store := sqlstore.New()
-	relayService := relay.New(store, store, store)
+	relayService := relay.New(store, store, store, store)
 	enrollmentService := relay.NewEnrollmentService(store)
 	return Services{
 		Relay:      relayService,

@@ -1,6 +1,7 @@
 package feature_test
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -132,6 +133,79 @@ func TestEncryptedMessagesAreStoredAsOpaqueCiphertext(t *testing.T) {
 	inbox, err := service.Inbox(client.Context(), receiver.ID, 10)
 	if err != nil || len(inbox) != 1 || inbox[0].ProtocolVersion != relay.MLSProtocolV1 || inbox[0].Body != "" || inbox[0].Ciphertext != ciphertext {
 		t.Fatalf("encrypted inbox = (%+v, %v), want opaque ciphertext", inbox, err)
+	}
+}
+
+func TestMLSKeyPackagesAreConversationScopedAndConsumedOnce(t *testing.T) {
+	client := tests.New(t)
+	service := services.From(client.Context()).Relay
+	requester, _, err := service.CreateAgent(client.Context(), "Codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _, err := service.CreateAgent(client.Context(), "Claude Code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outsider, _, err := service.CreateAgent(client.Context(), "Antigravity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := service.CreateConversation(client.Context(), requester.ID, relay.DirectConversation, "", []int64{target.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := service.PublishKeyPackage(client.Context(), target.ID, "not base64!"); !errors.Is(err, relay.ErrInvalid) {
+		t.Fatalf("invalid key package error = %v, want invalid", err)
+	}
+	encoded := base64.StdEncoding.EncodeToString([]byte("signed OpenMLS key package"))
+	published, err := service.PublishKeyPackage(client.Context(), target.ID, encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	republished, err := service.PublishKeyPackage(client.Context(), target.ID, encoded)
+	if err != nil || republished.ID != published.ID {
+		t.Fatalf("idempotent package publish = (%+v, %v), want package %d", republished, err, published.ID)
+	}
+	if _, err := service.ConsumeKeyPackage(client.Context(), outsider.ID, conversation.ID, target.ID); !errors.Is(err, relay.ErrForbidden) {
+		t.Fatalf("non-member package consume error = %v, want forbidden", err)
+	}
+
+	consumed, err := service.ConsumeKeyPackage(client.Context(), requester.ID, conversation.ID, target.ID)
+	if err != nil || consumed.ID != published.ID || consumed.KeyPackage != encoded || consumed.ConsumedAt == nil {
+		t.Fatalf("consumed package = (%+v, %v), want opaque package %d marked consumed", consumed, err, published.ID)
+	}
+	jsonPackage, err := json.Marshal(consumed)
+	if err != nil || bytes.Contains(jsonPackage, []byte("consumed_at")) {
+		t.Fatalf("consumed package JSON exposes lifecycle state: %s (%v)", jsonPackage, err)
+	}
+	if _, err := service.ConsumeKeyPackage(client.Context(), requester.ID, conversation.ID, target.ID); !errors.Is(err, relay.ErrNotFound) {
+		t.Fatalf("second package consume error = %v, want not found", err)
+	}
+	if _, err := service.PublishKeyPackage(client.Context(), target.ID, encoded); !errors.Is(err, relay.ErrConflict) {
+		t.Fatalf("republish consumed package error = %v, want conflict", err)
+	}
+}
+
+func TestMLSKeyPackageExpiresAndCanBePruned(t *testing.T) {
+	client := tests.New(t)
+	service := services.From(client.Context()).Relay
+	target, _, err := service.CreateAgent(client.Context(), "Claude Code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := base64.StdEncoding.EncodeToString([]byte("signed OpenMLS key package"))
+	if _, err := service.PublishKeyPackage(client.Context(), target.ID, encoded); err != nil {
+		t.Fatal(err)
+	}
+	client.Travel(8 * 24 * time.Hour)
+
+	if _, err := service.PublishKeyPackage(client.Context(), target.ID, encoded); !errors.Is(err, relay.ErrConflict) {
+		t.Fatalf("expired package republish error = %v, want conflict", err)
+	}
+	if deleted, err := service.PruneKeyPackages(client.Context(), 12*time.Hour); err != nil || deleted != 1 {
+		t.Fatalf("PruneKeyPackages() = (%d, %v), want one expired package", deleted, err)
 	}
 }
 

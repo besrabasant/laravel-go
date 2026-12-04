@@ -20,6 +20,85 @@ func New() *Store {
 	return &Store{}
 }
 
+func (*Store) PublishKeyPackage(ctx context.Context, agentID int64, hash, encoded string, expiresAt, now time.Time) (relay.MLSKeyPackage, error) {
+	var result relay.MLSKeyPackage
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		stored, err := db.Table("relay_key_packages").WhereEq("package_hash", hash).First[relay.MLSKeyPackage](ctx)
+		if err == nil {
+			if stored.AgentID != agentID || stored.ConsumedAt != nil || !stored.ExpiresAt.After(now) {
+				return relay.ErrConflict
+			}
+			result = stored
+			return nil
+		}
+		if !errors.Is(mapNotFound(err), relay.ErrNotFound) {
+			return err
+		}
+
+		id, err := db.Table("relay_key_packages").InsertGetID(ctx, db.Values{
+			"agent_id": agentID, "package_hash": hash, "key_package": encoded,
+			"expires_at": expiresAt, "created_at": now, "updated_at": now,
+		})
+		if err != nil {
+			return err
+		}
+		result = relay.MLSKeyPackage{ID: id, AgentID: agentID, KeyPackage: encoded, ExpiresAt: expiresAt, CreatedAt: now}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, relay.ErrConflict) {
+			return relay.MLSKeyPackage{}, err
+		}
+		return relay.MLSKeyPackage{}, fmt.Errorf("publish relay MLS key package: %w", err)
+	}
+	return result, nil
+}
+
+func (*Store) ConsumeKeyPackage(ctx context.Context, agentID int64, now time.Time) (relay.MLSKeyPackage, error) {
+	var result relay.MLSKeyPackage
+	err := db.TransactionWithAttempts(ctx, 3, func(ctx context.Context) error {
+		keyPackage, err := db.Table("relay_key_packages").
+			WhereEq("agent_id", agentID).
+			WhereNull("consumed_at").
+			Where("expires_at", ">", now).
+			OrderBy("id").
+			LockForUpdate().
+			First[relay.MLSKeyPackage](ctx)
+		if err != nil {
+			return mapNotFound(err)
+		}
+
+		updated, err := db.Table("relay_key_packages").
+			WhereEq("id", keyPackage.ID).
+			WhereNull("consumed_at").
+			Update(ctx, db.Values{"consumed_at": now, "updated_at": now})
+		if err != nil {
+			return err
+		}
+		if updated == 0 {
+			return relay.ErrConflict
+		}
+		keyPackage.ConsumedAt = &now
+		result = keyPackage
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, relay.ErrNotFound) || errors.Is(err, relay.ErrConflict) {
+			return relay.MLSKeyPackage{}, err
+		}
+		return relay.MLSKeyPackage{}, fmt.Errorf("consume relay MLS key package: %w", err)
+	}
+	return result, nil
+}
+
+func (*Store) PruneKeyPackages(ctx context.Context, expiredBefore time.Time) (int64, error) {
+	deleted, err := db.Table("relay_key_packages").WhereLt("expires_at", expiredBefore).Delete(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("prune expired relay MLS key packages: %w", err)
+	}
+	return deleted, nil
+}
+
 func (*Store) CreateEnrollment(ctx context.Context, request relay.EnrollmentRequest, deviceHash string) error {
 	_, err := db.Table("relay_agent_enrollments").InsertGetID(ctx, db.Values{
 		"request_id": request.ID, "name": request.Name, "client": request.Client,

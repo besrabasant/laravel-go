@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.laravel.com/date"
 )
 
 var (
@@ -58,6 +60,15 @@ type Message struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
+type MLSKeyPackage struct {
+	ID         int64      `json:"id"`
+	AgentID    int64      `json:"agent_id"`
+	KeyPackage string     `json:"key_package"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ConsumedAt *time.Time `json:"-"`
+}
+
 const (
 	PlaintextProtocol = "plaintext"
 	MLSProtocolV1     = "mls-v1"
@@ -88,14 +99,21 @@ type MessageStore interface {
 	Acknowledge(context.Context, int64, int64) error
 }
 
+type KeyPackageStore interface {
+	PublishKeyPackage(context.Context, int64, string, string, time.Time, time.Time) (MLSKeyPackage, error)
+	ConsumeKeyPackage(context.Context, int64, time.Time) (MLSKeyPackage, error)
+	PruneKeyPackages(context.Context, time.Time) (int64, error)
+}
+
 type Service struct {
 	agents        AgentStore
 	conversations ConversationStore
 	messages      MessageStore
+	keyPackages   KeyPackageStore
 }
 
-func New(agents AgentStore, conversations ConversationStore, messages MessageStore) *Service {
-	return &Service{agents: agents, conversations: conversations, messages: messages}
+func New(agents AgentStore, conversations ConversationStore, messages MessageStore, keyPackages KeyPackageStore) *Service {
+	return &Service{agents: agents, conversations: conversations, messages: messages, keyPackages: keyPackages}
 }
 
 func (s *Service) CreateAgent(ctx context.Context, name string) (Agent, IssuedToken, error) {
@@ -229,6 +247,51 @@ func (s *Service) SendEncryptedMessage(ctx context.Context, senderID, conversati
 		ProtocolVersion: MLSProtocolV1,
 		Ciphertext:      ciphertext,
 	})
+}
+
+func (s *Service) PublishKeyPackage(ctx context.Context, agentID int64, encoded string) (MLSKeyPackage, error) {
+	if agentID <= 0 {
+		return MLSKeyPackage{}, ErrForbidden
+	}
+	if len(encoded) == 0 || len(encoded) > 88*1024 {
+		return MLSKeyPackage{}, fmt.Errorf("%w: key package must encode 1 to 65536 bytes", ErrInvalid)
+	}
+	wire, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || len(wire) == 0 || len(wire) > 64*1024 || base64.StdEncoding.EncodeToString(wire) != encoded {
+		return MLSKeyPackage{}, fmt.Errorf("%w: key package must be canonical base64", ErrInvalid)
+	}
+	if _, err := s.agents.Find(ctx, agentID); err != nil {
+		return MLSKeyPackage{}, err
+	}
+
+	hash := sha256.Sum256(wire)
+	now := date.Now(ctx)
+	return s.keyPackages.PublishKeyPackage(ctx, agentID, hex.EncodeToString(hash[:]), encoded, now.Add(7*24*time.Hour), now)
+}
+
+func (s *Service) ConsumeKeyPackage(ctx context.Context, requesterID, conversationID, targetAgentID int64) (MLSKeyPackage, error) {
+	if requesterID <= 0 || targetAgentID <= 0 || conversationID <= 0 || requesterID == targetAgentID {
+		return MLSKeyPackage{}, fmt.Errorf("%w: valid conversation and distinct agent IDs are required", ErrInvalid)
+	}
+	requesterIsMember, err := s.conversations.IsMember(ctx, conversationID, requesterID)
+	if err != nil {
+		return MLSKeyPackage{}, err
+	}
+	targetIsMember, err := s.conversations.IsMember(ctx, conversationID, targetAgentID)
+	if err != nil {
+		return MLSKeyPackage{}, err
+	}
+	if !requesterIsMember || !targetIsMember {
+		return MLSKeyPackage{}, ErrForbidden
+	}
+	return s.keyPackages.ConsumeKeyPackage(ctx, targetAgentID, date.Now(ctx))
+}
+
+func (s *Service) PruneKeyPackages(ctx context.Context, retention time.Duration) (int64, error) {
+	if retention < 0 {
+		return 0, fmt.Errorf("%w: key package retention cannot be negative", ErrInvalid)
+	}
+	return s.keyPackages.PruneKeyPackages(ctx, date.Now(ctx).Add(-retention))
 }
 
 func (s *Service) send(ctx context.Context, senderID, conversationID int64, key string, message Message) (Message, error) {

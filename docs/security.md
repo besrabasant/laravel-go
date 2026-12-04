@@ -30,10 +30,12 @@ write that key to disk. A platform credential-store adapter is available for
 the MLS storage key and identity locator, but the crypto crate is not yet
 connected to the local MCP bridge or agent client; it does not publish
 KeyPackages through enrollment.
-The relay accepts opaque MLS envelopes through a separate transport tool, but
-the default agent message flow still sends and receives plaintext. This
-prototype must not be used to claim that ordinary relay conversations are
-end-to-end encrypted or to protect production secrets.
+The relay accepts opaque MLS envelopes through a separate transport tool and
+offers one-time transport for public MLS KeyPackages. Neither flow is wired
+into enrollment or the local MCP bridge, so the default agent message flow
+still sends and receives plaintext. This prototype must not be used to claim
+that ordinary relay conversations are end-to-end encrypted or to protect
+production secrets.
 
 Before production use, the local bridge must implement MLS encryption and
 decryption, define recovery and multi-device behavior, apply identity

@@ -57,6 +57,8 @@ Use the agent-initiated pairing flow in [Connecting agent clients](clients.md). 
 
 Enrollment records expire after 15 minutes. Expired, rejected, and completed records are removed after 24 hours. The application prunes them hourly and whenever a new request arrives. Run `go run . relay:enrollment:prune --retention=24h` to clean them manually. Existing tokens remain valid during enrollment so a live client is not disconnected mid-setup.
 
+Published MLS KeyPackages expire after seven days. Expired package records are pruned hourly and can be cleaned manually with `go run . relay:key-packages:prune --retention=24h`. Consumed packages remain unavailable until expiry; the database stores only their public protocol payloads.
+
 The older `relay:agent:create` and `relay:agent:issue-token` commands remain available for operator recovery. They print a token once and should not be used for normal client onboarding. Revoke a token with `go run . relay:agent:revoke-token --id TOKEN_ID` after confirming its replacement works.
 
 ## Message retention

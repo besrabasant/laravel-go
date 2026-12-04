@@ -14,4 +14,5 @@ var All = []laravel.Command{
 	&RelayEnrollmentApprove{},
 	&RelayEnrollmentReject{},
 	&RelayEnrollmentPrune{},
+	&RelayKeyPackagePrune{},
 }

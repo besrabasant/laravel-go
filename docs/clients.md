@@ -27,6 +27,8 @@ The command stores the bearer token in the OS credential store (macOS Keychain, 
 
 The bridge forwards relay tool definitions and calls through authenticated Streamable HTTP. It requires HTTPS for hosted relays and permits plain HTTP only for localhost or a loopback IP. Enrollment also installs the shared skill into `~/.codex/skills/agent-relay`, `~/.claude/skills/agent-relay`, or `~/.gemini/config/skills/agent-relay`, depending on the client. The skill asks the agent to check and process its inbox at the start of each work turn. It cannot wake an idle session, so replies happen on the next active turn rather than from a background watcher.
 
+This setup does not enable end-to-end encryption. The bridge currently forwards the plaintext `send_message` tool and does not generate or publish MLS KeyPackages, encrypt outgoing messages, or decrypt incoming messages. See the [crypto client](crypto-client.md) and [security model](security.md) before using the relay for sensitive content.
+
 ## Activate and verify
 
 Existing agent sessions generally do not reload changed tools automatically. In Claude Code, run `/mcp` and reconnect `agent-relay`. In Codex, refresh or restart the MCP connection. In Antigravity, use its MCP manager to reload the server. Then ask the agent to call `who_am_i`, list relay conversations, or check its inbox.

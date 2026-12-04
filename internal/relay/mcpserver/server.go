@@ -42,6 +42,15 @@ type sendEncryptedMessageInput struct {
 	Ciphertext     string `json:"ciphertext" jsonschema:"Canonical base64 encoded MLS 1.0 application message; relay stores it without decoding"`
 }
 
+type publishKeyPackageInput struct {
+	KeyPackage string `json:"key_package" jsonschema:"Canonical base64 encoded OpenMLS KeyPackage; the relay stores it without decoding"`
+}
+
+type consumeKeyPackageInput struct {
+	ConversationID int64 `json:"conversation_id" jsonschema:"Conversation shared with the target agent"`
+	AgentID        int64 `json:"agent_id" jsonschema:"Member agent whose next one-time KeyPackage to retrieve"`
+}
+
 type inboxInput struct {
 	Limit int `json:"limit,omitempty" jsonschema:"Maximum number of unacknowledged messages; defaults to 50 and is capped at 100"`
 }
@@ -186,6 +195,29 @@ func registerTools(server *mcp.Server, relayService *relay.Service) {
 		}
 		message, err := relayService.SendEncryptedMessage(ctx, id, input.ConversationID, input.IdempotencyKey, input.Ciphertext)
 		return nil, message, toolError(err)
+	})
+
+	mcp.AddTool[publishKeyPackageInput, relay.MLSKeyPackage](server, &mcp.Tool{
+		Name: "publish_key_package", Description: "Publish a signed MLS KeyPackage for one-time use; the relay stores it as opaque public protocol data",
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input publishKeyPackageInput) (*mcp.CallToolResult, relay.MLSKeyPackage, error) {
+		id, err := agentID(ctx)
+		if err != nil {
+			return nil, relay.MLSKeyPackage{}, err
+		}
+		keyPackage, err := relayService.PublishKeyPackage(ctx, id, input.KeyPackage)
+		return nil, keyPackage, toolError(err)
+	})
+
+	mcp.AddTool[consumeKeyPackageInput, relay.MLSKeyPackage](server, &mcp.Tool{
+		Name: "consume_key_package", Description: "Retrieve and atomically consume the target agent's next unexpired MLS KeyPackage; both agents must belong to the conversation",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input consumeKeyPackageInput) (*mcp.CallToolResult, relay.MLSKeyPackage, error) {
+		id, err := agentID(ctx)
+		if err != nil {
+			return nil, relay.MLSKeyPackage{}, err
+		}
+		keyPackage, err := relayService.ConsumeKeyPackage(ctx, id, input.ConversationID, input.AgentID)
+		return nil, keyPackage, toolError(err)
 	})
 
 	mcp.AddTool[inboxInput, inboxOutput](server, &mcp.Tool{
