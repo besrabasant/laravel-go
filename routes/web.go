@@ -8,12 +8,16 @@ import (
 	"go.laravel.com/web"
 
 	docsHandler "app/handlers/docs"
+	"app/handlers/relaydashboard"
 	"app/handlers/welcome"
 	"app/services"
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/", welcome.Show)
+	if cfg.App.Env == config.Local || cfg.App.Env == config.Testing {
+		route.Get("/relay", relaydashboard.Show).Middleware(web.MiddlewareFunc(relaydashboard.LoopbackOnly))
+	}
 	route.Get("/docs", docsHandler.Index)
 	route.Get("/docs/{page}", docsHandler.Show)
 
