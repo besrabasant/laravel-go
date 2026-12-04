@@ -10,10 +10,18 @@ import (
 )
 
 type Agent struct {
-	ID                int64     `json:"id"`
-	Name              string    `json:"name"`
-	CreatedAt         time.Time `json:"createdAt"`
-	PendingInboxCount int64     `json:"pendingInboxCount"`
+	ID                int64       `json:"id"`
+	Name              string      `json:"name"`
+	CreatedAt         time.Time   `json:"createdAt"`
+	PendingInboxCount int64       `json:"pendingInboxCount"`
+	Inbox             []InboxItem `json:"inbox"`
+}
+
+type InboxItem struct {
+	ID             int64     `json:"id"`
+	ConversationID int64     `json:"conversationId"`
+	Sender         string    `json:"sender"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 
 type Conversation struct {
@@ -73,6 +81,14 @@ type receiptRow struct {
 	Pending   int64 `db:"pending"`
 }
 
+type inboxRow struct {
+	RecipientID    int64     `db:"recipient_id"`
+	ID             int64     `db:"id"`
+	ConversationID int64     `db:"conversation_id"`
+	Sender         string    `db:"sender"`
+	CreatedAt      time.Time `db:"created_at"`
+}
+
 func Show(r *web.Request) *web.Response {
 	ctx := r.Context()
 	data := dashboardData{
@@ -93,8 +109,23 @@ func Show(r *web.Request) *web.Response {
 	for _, count := range pending {
 		pendingByAgent[count.AgentID] = count.Count
 	}
+	inboxRows, err := db.Table("relay_message_receipts").
+		Join("relay_messages", "relay_messages.id", "=", "relay_message_receipts.message_id").
+		Join("relay_agents", "relay_agents.id", "=", "relay_messages.sender_id").
+		Select("relay_message_receipts.recipient_id", "relay_messages.id", "relay_messages.conversation_id", "relay_agents.name as sender", "relay_messages.created_at").
+		WhereNull("relay_message_receipts.acknowledged_at").
+		OrderByDesc("relay_message_receipts.id").
+		Limit(100).
+		Get[inboxRow](ctx)
+	if err != nil {
+		return web.Fail(err)
+	}
+	inboxesByAgent := make(map[int64][]InboxItem)
+	for _, item := range inboxRows {
+		inboxesByAgent[item.RecipientID] = append(inboxesByAgent[item.RecipientID], InboxItem{ID: item.ID, ConversationID: item.ConversationID, Sender: item.Sender, CreatedAt: item.CreatedAt})
+	}
 	for _, agent := range agents {
-		data.Agents = append(data.Agents, Agent{ID: agent.ID, Name: agent.Name, CreatedAt: agent.CreatedAt, PendingInboxCount: pendingByAgent[agent.ID]})
+		data.Agents = append(data.Agents, Agent{ID: agent.ID, Name: agent.Name, CreatedAt: agent.CreatedAt, PendingInboxCount: pendingByAgent[agent.ID], Inbox: inboxesByAgent[agent.ID]})
 	}
 
 	conversations, err := db.Table("relay_conversations").Select("id", "name", "kind").OrderByDesc("id").Get[conversationRow](ctx)

@@ -13,6 +13,14 @@ type Agent = {
     name: string;
     createdAt: string;
     pendingInboxCount: number;
+    inbox: InboxItem[];
+};
+
+type InboxItem = {
+    id: number;
+    conversationId: number;
+    sender: string;
+    createdAt: string;
 };
 
 type Conversation = {
@@ -218,6 +226,10 @@ export default function Index({ dashboard }: Props) {
                                 <h2 className="text-lg font-semibold">Agents and inboxes</h2>
                                 <span className="text-sm text-zinc-500">{dashboard.agents.length} agents</span>
                             </div>
+                            <p className="mb-4 text-xs text-zinc-500">
+                                Pending messages show sender and delivery metadata only. The preview is capped at the
+                                latest 100 messages across inboxes.
+                            </p>
                             {dashboard.agents.length === 0 ? (
                                 <p className="rounded-xl border border-dashed border-white/10 p-5 text-sm text-zinc-500">
                                     No agents registered yet.
@@ -238,6 +250,18 @@ export default function Index({ dashboard }: Props) {
                                             >
                                                 {agent.pendingInboxCount} pending
                                             </span>
+                                            {agent.inbox.map((message) => (
+                                                <div
+                                                    key={`${agent.id}:${message.id}`}
+                                                    className="ml-3 border-l border-white/10 py-2 pl-4 text-xs text-zinc-500"
+                                                >
+                                                    <span className="text-zinc-300">{message.sender}</span>
+                                                    <span> → Conversation {message.conversationId}</span>
+                                                    <time className="mt-1 block">
+                                                        Message {message.id} · {formatDate(message.createdAt)}
+                                                    </time>
+                                                </div>
+                                            ))}
                                         </li>
                                     ))}
                                 </ul>

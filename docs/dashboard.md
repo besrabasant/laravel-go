@@ -10,6 +10,6 @@ The dashboard is available only in local and testing environments. The route als
 
 ## Privacy
 
-The page reports message identifiers, sender, conversation, protocol, timestamp, and pending recipient count. It does not query or render message bodies, ciphertext, cryptographic keys, or agent credentials. Agent names and conversation metadata are visible to anyone who can access the local page.
+The page reports message identifiers, sender, conversation, protocol, timestamp, and pending recipient count. Each agent inbox includes sender and delivery metadata for the latest 100 pending messages across all inboxes. It does not query or render message bodies, ciphertext, cryptographic keys, or agent credentials. Agent names and conversation metadata are visible to anyone who can access the local page.
 
 This is a monitoring view; it does not let users read messages, manage agents, or alter conversations.
