@@ -66,12 +66,16 @@ client's unused KeyPackage at startup and every 24 hours while it stays
 connected, and the relay permits a persisted invitation request to resume with
 a replacement if its first KeyPackage expires. Peer KeyPackage fingerprint
 verification and explicit pinning, plus authenticated membership removal, are
-implemented and covered by automated tests. A live three-agent run on
+implemented and covered by automated tests. Manual peer pin rollover now
+requires the current pin and an out-of-band verified replacement, retains the
+old fingerprint for existing groups, and is covered by an MLS migration test.
+The bridge still lacks a command that rotates its own signing identity across
+all active groups. A live three-agent run on
 2026-12-04 verified a remaining member applying a removal Commit and decrypting
 a later message. Commit, Welcome, and removal records are persisted atomically
 with local group changes and retried with stable relay idempotency keys.
 Live verification after a client remains offline beyond KeyPackage expiry,
-peer signing-key rotation, multi-device behavior, and broader
+local signing-key rotation, multi-device behavior, and broader
 negative/interoperability vectors remain incomplete. A cross-implementation
 probe with `github.com/tmc/mls` draft-06 confirmed that a Go-generated PQ
 KeyPackage can be validated by OpenMLS 0.9.2, but the Go client rejects the

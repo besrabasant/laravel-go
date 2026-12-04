@@ -18,6 +18,22 @@ import (
 
 type fakeMLSClient struct{}
 
+type pinRotationMLSClient struct {
+	fakeMLSClient
+	agentID        int64
+	agentName      string
+	oldFingerprint string
+	newFingerprint string
+}
+
+func (client *pinRotationMLSClient) RotatePeerPin(_ context.Context, agentID int64, agentName, oldFingerprint, newFingerprint string) error {
+	client.agentID = agentID
+	client.agentName = agentName
+	client.oldFingerprint = oldFingerprint
+	client.newFingerprint = newFingerprint
+	return nil
+}
+
 func TestLocalMLSFailureIncludesDiagnosticAndRedactsLocalPaths(t *testing.T) {
 	helper := CryptoHelper{
 		DatabasePath:   "/home/user/.local/share/agent-relay/mls/install.sqlite3",
@@ -148,6 +164,9 @@ func (fakeMLSClient) PeerFingerprint(context.Context, string, []byte) (string, e
 	return strings.Repeat("a", 64), nil
 }
 func (fakeMLSClient) PinPeer(context.Context, int64, string, string) error { return nil }
+func (fakeMLSClient) RotatePeerPin(context.Context, int64, string, string, string) error {
+	return nil
+}
 func (fakeMLSClient) SelfFingerprint(context.Context) (string, error) {
 	return strings.Repeat("a", 64), nil
 }
@@ -198,6 +217,9 @@ func (client *lifecycleMLSClient) PeerFingerprint(context.Context, string, []byt
 	return strings.Repeat("b", 64), nil
 }
 func (client *lifecycleMLSClient) PinPeer(context.Context, int64, string, string) error { return nil }
+func (client *lifecycleMLSClient) RotatePeerPin(context.Context, int64, string, string, string) error {
+	return nil
+}
 func (client *lifecycleMLSClient) SelfFingerprint(context.Context) (string, error) {
 	return strings.Repeat("b", 64), nil
 }
@@ -446,6 +468,7 @@ func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
 	hasRemoveTool := false
 	hasPeerFingerprintTool := false
 	hasPeerPinTool := false
+	hasPeerRotationTool := false
 	hasSelfFingerprintTool := false
 	for _, tool := range listed.Tools {
 		if tool.Name == "remove_member" {
@@ -457,6 +480,9 @@ func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
 		if tool.Name == "pin_peer_identity" {
 			hasPeerPinTool = true
 		}
+		if tool.Name == "rotate_peer_identity_pin" {
+			hasPeerRotationTool = true
+		}
 		if tool.Name == "my_identity_fingerprint" {
 			hasSelfFingerprintTool = true
 		}
@@ -464,7 +490,7 @@ func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
 	if !hasRemoveTool {
 		t.Fatal("secure bridge did not expose the protected remove_member tool")
 	}
-	if !hasPeerFingerprintTool || !hasPeerPinTool || !hasSelfFingerprintTool {
+	if !hasPeerFingerprintTool || !hasPeerPinTool || !hasPeerRotationTool || !hasSelfFingerprintTool {
 		t.Fatal("secure bridge did not expose peer identity verification tools")
 	}
 	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "send_message", Arguments: map[string]any{
@@ -729,5 +755,50 @@ func TestSecureBridgeProcessesGroupCommitsAndWelcomesBeforeAcknowledging(t *test
 	output, ok := result.StructuredContent.(map[string]any)
 	if !ok || len(output["messages"].([]any)) != 0 {
 		t.Fatalf("lifecycle messages were exposed as conversation content: %#v", result.StructuredContent)
+	}
+}
+
+func TestPeerPinRotationUsesAuthenticatedAgentName(t *testing.T) {
+	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	mcp.AddTool[map[string]any, map[string]any](backend, &mcp.Tool{Name: "list_agents"}, func(_ context.Context, _ *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, map[string]any, error) {
+		return nil, map[string]any{"agents": []map[string]any{{"id": int64(7), "name": "Claude Code"}}}, nil
+	})
+	remoteTransport, serverTransport := mcp.NewInMemoryTransports()
+	remoteServer, err := backend.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remoteServer.Close()
+	remote, err := mcp.NewClient(&mcp.Implementation{Name: "bridge", Version: "test"}, nil).Connect(context.Background(), remoteTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	crypto := &pinRotationMLSClient{}
+	bridge, err := NewSecureForwardingServer(context.Background(), remote, crypto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientTransport, bridgeTransport := mcp.NewInMemoryTransports()
+	bridgeServer, err := bridge.Connect(context.Background(), bridgeTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridgeServer.Close()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "agent", Version: "test"}, nil).Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	oldFingerprint := strings.Repeat("a", 64)
+	newFingerprint := strings.Repeat("b", 64)
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "rotate_peer_identity_pin", Arguments: map[string]any{
+		"agent_id": int64(7), "old_fingerprint": oldFingerprint, "new_fingerprint": newFingerprint,
+	}})
+	if err != nil || result.IsError {
+		t.Fatalf("rotate peer identity pin: result=%+v err=%v", result, err)
+	}
+	if crypto.agentID != 7 || crypto.agentName != "Claude Code" || crypto.oldFingerprint != oldFingerprint || crypto.newFingerprint != newFingerprint {
+		t.Fatalf("rotation request = %+v, want trusted agent name and supplied fingerprints", crypto)
 	}
 }

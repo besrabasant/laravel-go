@@ -159,6 +159,12 @@ type pinPeerIdentityInput struct {
 	Fingerprint string `json:"fingerprint" jsonschema:"SHA-256 fingerprint that was verified out of band"`
 }
 
+type rotatePeerIdentityInput struct {
+	AgentID        int64  `json:"agent_id" jsonschema:"Peer agent ID whose signing key changed"`
+	OldFingerprint string `json:"old_fingerprint" jsonschema:"Currently pinned SHA-256 fingerprint"`
+	NewFingerprint string `json:"new_fingerprint" jsonschema:"New SHA-256 fingerprint compared with the peer over a trusted independent channel"`
+}
+
 type emptyToolInput struct{}
 
 func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) (*mcp.Server, error) {
@@ -268,6 +274,25 @@ func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto 
 				return nil, nil, err
 			}
 			return nil, map[string]bool{"pinned": true}, nil
+		})
+		mcp.AddTool[rotatePeerIdentityInput, any](server, &mcp.Tool{
+			Name: "rotate_peer_identity_pin", Description: "After verifying the peer's new fingerprint over a trusted independent channel, move its current pin to trusted history and pin the new key; the old key remains trusted for existing MLS groups until their member updates are applied",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, input rotatePeerIdentityInput) (*mcp.CallToolResult, any, error) {
+			if input.AgentID <= 0 {
+				return nil, nil, fmt.Errorf("agent_id must be positive")
+			}
+			names, err := relayAgentNames(ctx, remote)
+			if err != nil {
+				return nil, nil, err
+			}
+			name, exists := names[input.AgentID]
+			if !exists {
+				return nil, nil, fmt.Errorf("peer is missing from the authenticated relay directory")
+			}
+			if err := crypto.RotatePeerPin(ctx, input.AgentID, name, input.OldFingerprint, input.NewFingerprint); err != nil {
+				return nil, nil, err
+			}
+			return nil, map[string]bool{"rotated": true}, nil
 		})
 		mcp.AddTool[emptyToolInput, any](server, &mcp.Tool{
 			Name: "my_identity_fingerprint", Description: "Show this agent installation's MLS signing-key fingerprint so a peer can verify it out of band",

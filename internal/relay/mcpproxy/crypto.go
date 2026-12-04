@@ -53,6 +53,7 @@ type MLSClient interface {
 	RemoveMember(context.Context, int64, int64, string) error
 	PeerFingerprint(context.Context, string, []byte) (string, error)
 	PinPeer(context.Context, int64, string, string) error
+	RotatePeerPin(context.Context, int64, string, string, string) error
 	SelfFingerprint(context.Context) (string, error)
 	PreparePeerInspection(context.Context, int64, int64) (string, error)
 	CompletePeerInspection(context.Context, int64, int64) error
@@ -175,6 +176,11 @@ func (helper CryptoHelper) PeerFingerprint(ctx context.Context, expectedAgentNam
 
 func (helper CryptoHelper) PinPeer(ctx context.Context, agentID int64, agentName, fingerprint string) error {
 	_, err := helper.runRaw(ctx, []string{"peer-pin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(agentID, 10), agentName, fingerprint}, nil)
+	return err
+}
+
+func (helper CryptoHelper) RotatePeerPin(ctx context.Context, agentID int64, agentName, oldFingerprint, newFingerprint string) error {
+	_, err := helper.runRaw(ctx, []string{"peer-pin-rotate", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(agentID, 10), agentName, oldFingerprint, newFingerprint}, nil)
 	return err
 }
 

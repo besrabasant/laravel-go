@@ -26,7 +26,7 @@ pub use groups::{
     create_group_invitation_once, create_group_member_removal, create_group_with_member,
     join_group_from_welcome, join_group_from_welcome_once, load_conversation_group,
     peer_fingerprint, pending_group_invitations, pin_peer_identity, prepare_group_invitation,
-    prepare_peer_inspection,
+    prepare_peer_inspection, rotate_peer_identity_pin,
 };
 pub use outbox::LifecycleOutboxEntry;
 pub use secrets::{
@@ -425,6 +425,11 @@ impl EncryptedMlsProvider {
                 agent_id INTEGER PRIMARY KEY,
                 agent_name TEXT NOT NULL UNIQUE,
                 fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 64)
+            );
+            CREATE TABLE IF NOT EXISTS agent_relay_peer_pin_history (
+                agent_id INTEGER NOT NULL REFERENCES agent_relay_peer_pins(agent_id) ON DELETE CASCADE,
+                fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 64),
+                PRIMARY KEY (agent_id, fingerprint)
             );
             CREATE TABLE IF NOT EXISTS agent_relay_peer_inspections (
                 conversation_id INTEGER NOT NULL,

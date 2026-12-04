@@ -3,7 +3,7 @@ use agent_relay_crypto::{
     create_key_package, decrypt_application_message, encrypt_application_message,
     join_group_from_welcome_once, load_conversation_group, load_or_create_identity,
     peer_fingerprint, pending_group_invitations, pin_peer_identity, prepare_group_invitation,
-    process_commit_message_once,
+    process_commit_message_once, rotate_peer_identity_pin,
 };
 use std::{collections::HashMap, sync::Mutex};
 
@@ -287,5 +287,46 @@ fn invitations_reject_a_valid_key_package_with_the_wrong_agent_identity() {
             &key_package,
         )
         .expect("accept recipient's identity-matching KeyPackage")
+    );
+    let rotated_fingerprint = "11".repeat(32);
+    rotate_peer_identity_pin(
+        &owner_provider,
+        7,
+        "Recipient",
+        &fingerprint,
+        &rotated_fingerprint,
+    )
+    .expect("rotate the pin after out-of-band verification");
+    rotate_peer_identity_pin(
+        &owner_provider,
+        7,
+        "Recipient",
+        &fingerprint,
+        &rotated_fingerprint,
+    )
+    .expect("retry pin rotation idempotently");
+    assert!(
+        rotate_peer_identity_pin(
+            &owner_provider,
+            7,
+            "Recipient",
+            &"22".repeat(32),
+            &"33".repeat(32),
+        )
+        .is_err()
+    );
+    let next_operation =
+        prepare_group_invitation(&owner_provider, 100, 7).expect("prepare next invitation");
+    assert!(
+        create_group_invitation_once(
+            &owner_provider,
+            &owner_identity,
+            100,
+            7,
+            &next_operation.request_id,
+            Some("Recipient"),
+            &key_package,
+        )
+        .is_err()
     );
 }

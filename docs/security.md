@@ -4,7 +4,7 @@
 
 The relay authenticates MCP requests with revocable bearer tokens and should be exposed over HTTPS. Relay MCP no longer exposes a plaintext `send_message` tool. The secure local bridge encrypts sends before they reach the `send_encrypted_message` transport, which stores the MLS envelope as opaque ciphertext. Previously stored plaintext messages remain readable only through the history/inbox APIs, where the secure bridge rejects them rather than presenting them as protected.
 
-The bridge now routes conversation creation, encrypted sends, local inbox decryption, and member removal through MLS. The local client creates and merges the signed MLS removal Commit before queueing it in the encrypted lifecycle outbox. The relay accepts removal only from the conversation creator and atomically stores the Commit, removes the target membership, and clears that target's pending receipts. Remaining members receive the Commit through the durable inbox. A live three-agent test verified first-contact fingerprint matching and pins, Welcome/Commit processing, application-message delivery to two recipients, removal of one recipient, Commit processing by the remaining recipient, and successful decryption of a later application message by that remaining recipient. The removed recipient had no membership or receipt for the later message. Peer signing-key rotation, live recovery after a recipient's KeyPackage expires, and finalized post-quantum suite interoperability remain outstanding.
+The bridge now routes conversation creation, encrypted sends, local inbox decryption, and member removal through MLS. The local client creates and merges the signed MLS removal Commit before queueing it in the encrypted lifecycle outbox. The relay accepts removal only from the conversation creator and atomically stores the Commit, removes the target membership, and clears that target's pending receipts. Remaining members receive the Commit through the durable inbox. A live three-agent test verified first-contact fingerprint matching and pins, Welcome/Commit processing, application-message delivery to two recipients, removal of one recipient, Commit processing by the remaining recipient, and successful decryption of a later application message by that remaining recipient. The removed recipient had no membership or receipt for the later message. Manual peer pin rollover is now available after out-of-band verification and preserves the previous pin for established groups; local identity rotation, live recovery after a recipient's KeyPackage expires, and finalized post-quantum suite interoperability remain outstanding.
 
 ## Required production boundary
 
@@ -120,7 +120,7 @@ Removal is restricted to the conversation creator and uses local MLS Commit
 generation; relay removal and pending-receipt cleanup are transactional. The
 relay cannot validate the MLS Commit without opening the ciphertext boundary,
 so recipients authenticate and apply it before later application messages.
-Remaining security work includes peer signing-key rotation, live validation of
+Remaining security work includes local identity key rotation across all active groups, live validation of
 offline recovery after KeyPackage expiry, key recovery/multi-device semantics, broader
 negative/interoperability vectors, and review of the data retention boundary.
 Do not claim production readiness.
@@ -141,6 +141,7 @@ review.
 - [x] Relay removal is creator-authorized, idempotent, transactional, and prevents further delivery to that member.
 - [x] The MLS removal test verifies that the group advances one epoch, the remaining members share a new epoch authenticator, and the removed member cannot decrypt later group messages.
 - [x] Local clients require peer fingerprints to be pinned before adding or accepting group members.
+- [x] A peer pin can advance only from its current fingerprint to a new fingerprint after out-of-band verification; the previous fingerprint remains trusted for established groups during migration.
 - [x] Live first-contact checks matched each peer's signed KeyPackage fingerprint against the fingerprint queried from that peer installation; all three peer pairs were pinned.
 - [x] Live three-agent removal verified that a remaining member applies the MLS Commit and decrypts a later message, while the removed agent receives no later message.
 - [x] A pending removal survived a relay restart and was accepted by the replacement relay process from the local encrypted outbox.
@@ -149,6 +150,7 @@ review.
 - [x] The secure bridge refreshes its KeyPackage when it starts and every 24 hours while connected.
 - [ ] Offline-member recovery after prolonged absence and KeyPackage expiry is verified.
 - [ ] The MLS PQ ciphersuite wire code point is finalized and interoperable across independent implementations.
+- [ ] Local signing-key rotation is initiated and durably delivered to every active MLS group, and old identity keys are retired after group migration.
 - [ ] Production key recovery, backup/restore, and incident procedures are independently reviewed.
 
 The live verification used the local SQLite relay on 2026-12-04. In its disposable room 4, Codex sent message 18 and both Antigravity and Claude Code decrypted it. Codex removed Claude Code with MLS Commit message 19; Antigravity applied the Commit and decrypted Codex's later message 20. Claude Code was absent from the membership table and had no receipt for message 20. Earlier smoke message ID 6 was acknowledged by Antigravity. These checks prove the recorded local run, not general production readiness. The suite still uses OpenMLS's provisional wire code point, so the deployment is not standards-final or interoperable with implementations that use the eventual IANA assignment.

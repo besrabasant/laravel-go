@@ -430,6 +430,71 @@ pub fn pin_peer_identity(
         .map_err(|error| GroupError::Outbox(error.to_string()))
 }
 
+pub fn rotate_peer_identity_pin(
+    provider: &EncryptedMlsProvider,
+    agent_id: u64,
+    agent_name: &str,
+    old_fingerprint: &str,
+    new_fingerprint: &str,
+) -> Result<(), GroupError> {
+    if agent_id == 0 || agent_id > i64::MAX as u64 || agent_name.trim().is_empty() {
+        return Err(GroupError::PeerPinConflict { agent_id });
+    }
+    for fingerprint in [old_fingerprint, new_fingerprint] {
+        let valid = hex::decode(fingerprint)
+            .ok()
+            .is_some_and(|bytes| bytes.len() == 32 && hex::encode(bytes) == fingerprint);
+        if fingerprint.len() != 64 || !valid {
+            return Err(GroupError::PeerPinConflict { agent_id });
+        }
+    }
+    if old_fingerprint == new_fingerprint {
+        return Err(GroupError::PeerPinConflict { agent_id });
+    }
+
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    let existing: Option<(String, String)> = transaction
+        .query_row(
+            "SELECT agent_name, fingerprint FROM agent_relay_peer_pins WHERE agent_id = ?1",
+            [agent_id as i64],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+
+    match existing {
+        Some((name, current)) if name == agent_name && current == old_fingerprint => {
+            transaction.execute(
+                "INSERT OR IGNORE INTO agent_relay_peer_pin_history (agent_id, fingerprint) VALUES (?1, ?2)",
+                rusqlite::params![agent_id as i64, old_fingerprint],
+            ).map_err(|error| GroupError::Outbox(error.to_string()))?;
+            transaction
+                .execute(
+                    "UPDATE agent_relay_peer_pins SET fingerprint = ?1 WHERE agent_id = ?2",
+                    rusqlite::params![new_fingerprint, agent_id as i64],
+                )
+                .map_err(|error| GroupError::Outbox(error.to_string()))?;
+        }
+        Some((name, current)) if name == agent_name && current == new_fingerprint => {
+            let old_is_retained: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_relay_peer_pin_history WHERE agent_id = ?1 AND fingerprint = ?2)",
+                rusqlite::params![agent_id as i64, old_fingerprint],
+                |row| row.get(0),
+            ).map_err(|error| GroupError::Outbox(error.to_string()))?;
+            if !old_is_retained {
+                return Err(GroupError::PeerPinConflict { agent_id });
+            }
+        }
+        _ => return Err(GroupError::PeerPinConflict { agent_id }),
+    }
+
+    transaction
+        .commit()
+        .map_err(|error| GroupError::Outbox(error.to_string()))
+}
+
 /// Create a post-quantum MLS group, add one member from their signed KeyPackage,
 /// and return the serialized Welcome for delivery to that member.
 pub fn create_group_with_member<Provider: OpenMlsProvider>(
@@ -597,7 +662,15 @@ pub(crate) fn verify_group_member_pins(
             )
             .optional()
             .map_err(|error| GroupError::Outbox(error.to_string()))?;
-        if pinned.as_deref() != Some(fingerprint.as_str()) {
+        let retained: bool = provider
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_relay_peer_pin_history WHERE agent_id = (SELECT agent_id FROM agent_relay_peer_pins WHERE agent_name = ?1) AND fingerprint = ?2)",
+                rusqlite::params![name, fingerprint],
+                |row| row.get(0),
+            )
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
+        if pinned.as_deref() != Some(fingerprint.as_str()) && !retained {
             return Err(GroupError::UnverifiedPeer {
                 agent_name: name.to_owned(),
                 fingerprint,
