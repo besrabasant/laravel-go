@@ -14,12 +14,19 @@ use rusqlite::Connection;
 use serde::{Serialize, de::DeserializeOwned};
 use tls_codec::{Deserialize, Serialize as TlsSerialize};
 
+mod groups;
 mod secrets;
 
+pub use groups::{
+    GroupError, conversation_group_id, create_group_with_member, join_group_from_welcome,
+    load_conversation_group,
+};
 pub use secrets::{
     SecretStore, StorageKeyError, SystemSecretStore, load_storage_key, provision_storage_key,
 };
 use secrets::{load_identity_public_key, store_identity_public_key};
+
+pub const PQ_CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
@@ -51,6 +58,8 @@ pub enum IdentityError {
     Create(String),
     #[error("the saved MLS identity has no matching private signing key in encrypted storage")]
     MissingSigningKey,
+    #[error("no MLS identity is provisioned for this installation")]
+    MissingIdentity,
     #[error("unable to persist MLS signing identity: {0}")]
     Storage(String),
     #[error("unable to create MLS key package: {0}")]
@@ -86,16 +95,12 @@ pub fn load_or_create_identity(
         return Err(IdentityError::InvalidAgentIdentity);
     }
 
-    let suite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87;
     let public_key = load_identity_public_key(store, installation_id)
         .map_err(|error| IdentityError::Storage(error.to_string()))?;
     let signer = match public_key {
-        Some(public_key) => {
-            SignatureKeyPair::read(provider.storage(), &public_key, suite.signature_algorithm())
-                .ok_or(IdentityError::MissingSigningKey)?
-        }
+        Some(public_key) => load_signer(provider, &public_key)?,
         None => {
-            let signer = SignatureKeyPair::new(suite.into())
+            let signer = SignatureKeyPair::new(PQ_CIPHERSUITE.into())
                 .map_err(|error| IdentityError::Create(error.to_string()))?;
             signer
                 .store(provider.storage())
@@ -106,13 +111,48 @@ pub fn load_or_create_identity(
         }
     };
 
-    Ok(AgentIdentity {
+    Ok(agent_identity(agent_id, signer))
+}
+
+/// Load the existing MLS identity without creating or rotating it.
+pub fn load_identity(
+    provider: &impl OpenMlsProvider,
+    store: &impl SecretStore,
+    installation_id: &str,
+    agent_id: &[u8],
+) -> Result<AgentIdentity, IdentityError> {
+    if agent_id.is_empty() || agent_id.len() > 256 {
+        return Err(IdentityError::InvalidAgentIdentity);
+    }
+    let public_key = load_identity_public_key(store, installation_id)
+        .map_err(|error| IdentityError::Storage(error.to_string()))?
+        .ok_or(IdentityError::MissingIdentity)?;
+    Ok(agent_identity(
+        agent_id,
+        load_signer(provider, &public_key)?,
+    ))
+}
+
+fn load_signer(
+    provider: &impl OpenMlsProvider,
+    public_key: &[u8],
+) -> Result<SignatureKeyPair, IdentityError> {
+    SignatureKeyPair::read(
+        provider.storage(),
+        public_key,
+        PQ_CIPHERSUITE.signature_algorithm(),
+    )
+    .ok_or(IdentityError::MissingSigningKey)
+}
+
+fn agent_identity(agent_id: &[u8], signer: SignatureKeyPair) -> AgentIdentity {
+    AgentIdentity {
         credential: CredentialWithKey {
             credential: BasicCredential::new(agent_id.to_vec()).into(),
             signature_key: signer.to_public_vec().into(),
         },
         signer,
-    })
+    }
 }
 
 /// Build one signed MLS KeyPackage for publication to the relay or a verified peer.
@@ -122,7 +162,7 @@ pub fn create_key_package(
 ) -> Result<Vec<u8>, IdentityError> {
     KeyPackage::builder()
         .build(
-            Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87,
+            PQ_CIPHERSUITE,
             provider,
             identity.signer(),
             identity.credential().clone(),

@@ -40,8 +40,8 @@ not imply FIPS 140 validation of the crypto provider.
 Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. OpenMLS is the current implementation candidate: its maintainers publish a Rust implementation and reported an independent SRLabs audit in 2026. Seven of eight findings had fixes merged for releases; one low severity finding was still being addressed in the audit report. Pin a reviewed fixed release and its compatible storage crate; do not use a release candidate. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state.
 
 The repository now contains an early local crypto crate under `client/crypto`.
-It exposes MLS application-message encrypt/decrypt helpers, can persist a
-signing identity and create signed KeyPackages, and stores OpenMLS state in a
+It exposes MLS group creation, signed-KeyPackage invitation, Welcome joining,
+and application-message encrypt/decrypt helpers, and stores OpenMLS state in a
 SQLCipher database. Its storage API accepts a key from its caller and does not
 write that key to disk. A platform credential-store adapter is available for
 the MLS storage key and identity locator. Enrollment invokes the crypto helper
@@ -56,10 +56,11 @@ message flow still sends and receives plaintext. This prototype must not be
 used to claim that ordinary relay conversations are end-to-end encrypted or
 to protect production secrets.
 
-Before production use, the local bridge must implement MLS encryption and
-decryption, define recovery and multi-device behavior, apply identity
-verification and group membership policy, and connect every supported agent
-client through a local MCP endpoint. The relay API and database must then be
+Before production use, the local bridge must invoke these MLS operations for
+conversation setup and every message, persist and retry Welcome delivery,
+handle commits and membership changes, define recovery and multi-device
+behavior, apply identity verification and group membership policy, and connect
+every supported agent client through a local MCP endpoint. The relay API and database must then be
 changed to accept and retain only versioned MLS envelopes. Logs, traces,
 backups, retention, and plaintext legacy rows must be covered by the same
 security boundary.

@@ -1,8 +1,33 @@
 use agent_relay_crypto::{
-    EncryptedMlsProvider, decrypt_application_message, encrypt_application_message,
+    EncryptedMlsProvider, SecretStore, create_group_with_member, create_key_package,
+    decrypt_application_message, encrypt_application_message, join_group_from_welcome,
+    load_or_create_identity,
 };
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
+use std::{collections::HashMap, sync::Mutex};
+
+#[derive(Default)]
+struct MemorySecretStore(Mutex<HashMap<String, Vec<u8>>>);
+
+impl SecretStore for MemorySecretStore {
+    fn get(&self, installation_id: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(self
+            .0
+            .lock()
+            .expect("lock test secret store")
+            .get(installation_id)
+            .cloned())
+    }
+
+    fn set(&self, installation_id: &str, secret: &[u8]) -> Result<(), String> {
+        self.0
+            .lock()
+            .expect("lock test secret store")
+            .insert(installation_id.to_owned(), secret.to_vec());
+        Ok(())
+    }
+}
 
 fn credential(
     identity: &[u8],
@@ -24,10 +49,13 @@ fn credential(
 
 #[test]
 fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
-    let suite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87;
     let alice_directory = tempfile::tempdir().expect("create Alice storage directory");
     let bob_directory = tempfile::tempdir().expect("create Bob storage directory");
     let mallory_directory = tempfile::tempdir().expect("create outsider storage directory");
+    let group_config = MlsGroupCreateConfig::builder()
+        .ciphersuite(Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87)
+        .use_ratchet_tree_extension(true)
+        .build();
     let alice_provider =
         EncryptedMlsProvider::open(alice_directory.path().join("mls.sqlite3"), &[0x11; 32])
             .expect("open Alice encrypted state");
@@ -37,51 +65,46 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
     let mallory_provider =
         EncryptedMlsProvider::open(mallory_directory.path().join("mls.sqlite3"), &[0x33; 32])
             .expect("open outsider encrypted state");
-    let (alice_credential, alice_signer) = credential(b"agent-codex", &alice_provider);
-    let (bob_credential, bob_signer) = credential(b"agent-claude", &bob_provider);
+    let alice_identity = load_or_create_identity(
+        &alice_provider,
+        &MemorySecretStore::default(),
+        "alice-installation",
+        b"agent-codex",
+    )
+    .expect("create Alice MLS identity");
+    let bob_identity = load_or_create_identity(
+        &bob_provider,
+        &MemorySecretStore::default(),
+        "bob-installation",
+        b"agent-claude",
+    )
+    .expect("create Bob MLS identity");
     let (mallory_credential, mallory_signer) = credential(b"outsider", &mallory_provider);
 
-    let key_package = KeyPackage::builder()
-        .build(suite, &bob_provider, &bob_signer, bob_credential)
-        .expect("build Bob key package");
-    let group_config = MlsGroupCreateConfig::builder().ciphersuite(suite).build();
-    let mut alice_group = MlsGroup::new(
+    let bob_key_package =
+        create_key_package(&bob_provider, &bob_identity).expect("build Bob key package");
+    let (mut alice_group, welcome) = create_group_with_member(
         &alice_provider,
-        &alice_signer,
-        &group_config,
-        alice_credential,
+        &alice_identity,
+        GroupId::from_slice(b"conversation-01"),
+        &bob_key_package,
     )
-    .expect("create group");
-
-    let (_commit, welcome, _) = alice_group
-        .add_members(
-            &alice_provider,
-            &alice_signer,
-            &[key_package.key_package().clone()],
-        )
-        .expect("add Bob");
-    alice_group
-        .merge_pending_commit(&alice_provider)
-        .expect("merge commit");
-    let tree = alice_group.export_ratchet_tree();
-    let welcome = match MlsMessageIn::from(welcome).extract() {
-        MlsMessageBodyIn::Welcome(welcome) => welcome,
-        _ => panic!("expected an MLS welcome message"),
-    };
-    let mut bob_group = StagedWelcome::new_from_welcome(
+    .expect("create group and invite Bob");
+    let mut bob_group = join_group_from_welcome(
         &bob_provider,
-        group_config.join_config(),
-        welcome,
-        Some(tree.into()),
+        &GroupId::from_slice(b"conversation-01"),
+        &welcome,
     )
-    .expect("stage welcome")
-    .into_group(&bob_provider)
-    .expect("join group");
+    .expect("join group from Welcome");
 
     let plaintext = b"Please review the secure enrollment flow.";
-    let wire =
-        encrypt_application_message(&mut alice_group, &alice_provider, &alice_signer, plaintext)
-            .expect("encrypt message");
+    let wire = encrypt_application_message(
+        &mut alice_group,
+        &alice_provider,
+        alice_identity.signer(),
+        plaintext,
+    )
+    .expect("encrypt message");
     assert!(
         !wire
             .windows(plaintext.len())
@@ -101,4 +124,30 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
     )
     .expect("create outsider group");
     assert!(decrypt_application_message(&mut mallory_group, &mallory_provider, &wire).is_err());
+
+    let second_bob_identity = load_or_create_identity(
+        &bob_provider,
+        &MemorySecretStore::default(),
+        "bob-second-installation",
+        b"agent-claude-second-device",
+    )
+    .expect("create second Bob device identity");
+    let second_key_package = create_key_package(&bob_provider, &second_bob_identity)
+        .expect("build second Bob KeyPackage");
+    let wrong_conversation_id = GroupId::from_slice(b"conversation-02");
+    let (_, mismatched_welcome) = create_group_with_member(
+        &alice_provider,
+        &alice_identity,
+        wrong_conversation_id.clone(),
+        &second_key_package,
+    )
+    .expect("create second conversation group");
+    assert!(
+        join_group_from_welcome(
+            &bob_provider,
+            &GroupId::from_slice(b"conversation-03"),
+            &mismatched_welcome,
+        )
+        .is_err()
+    );
 }
