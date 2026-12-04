@@ -359,7 +359,7 @@ pub fn rotate_agent_identity(
                 &transaction,
                 *conversation_id,
                 agent_id,
-                outbox::LifecycleMessageKind::Commit,
+                outbox::LifecycleMessageKind::IdentityCommit,
                 &commit,
             )
             .map_err(|error| IdentityError::Rotation(error.to_string()))?;
@@ -813,7 +813,7 @@ impl EncryptedMlsProvider {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 conversation_id INTEGER NOT NULL,
                 target_agent_id INTEGER NOT NULL,
-                kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)),
+                kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3, 4)),
                 payload BLOB NOT NULL
             );
             CREATE TABLE IF NOT EXISTS agent_relay_application_outbox (
@@ -882,13 +882,13 @@ impl EncryptedMlsProvider {
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_relay_lifecycle_outbox'",
             [], |row| row.get(0),
         )?;
-        if !outbox_schema.contains("1, 2, 3") {
+        if !outbox_schema.contains("1, 2, 3, 4") {
             connection.execute_batch(
                 "BEGIN IMMEDIATE;
-                CREATE TABLE agent_relay_lifecycle_outbox_v2 (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL, target_agent_id INTEGER NOT NULL, kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)), payload BLOB NOT NULL);
-                INSERT INTO agent_relay_lifecycle_outbox_v2 SELECT id, conversation_id, target_agent_id, kind, payload FROM agent_relay_lifecycle_outbox;
+                CREATE TABLE agent_relay_lifecycle_outbox_v3 (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL, target_agent_id INTEGER NOT NULL, kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3, 4)), payload BLOB NOT NULL);
+                INSERT INTO agent_relay_lifecycle_outbox_v3 SELECT id, conversation_id, target_agent_id, kind, payload FROM agent_relay_lifecycle_outbox;
                 DROP TABLE agent_relay_lifecycle_outbox;
-                ALTER TABLE agent_relay_lifecycle_outbox_v2 RENAME TO agent_relay_lifecycle_outbox;
+                ALTER TABLE agent_relay_lifecycle_outbox_v3 RENAME TO agent_relay_lifecycle_outbox;
                 COMMIT;",
             )?;
         }

@@ -172,6 +172,11 @@ type rotatePeerIdentityInput struct {
 
 type emptyToolInput struct{}
 
+type recoverMissedCommitInput struct {
+	ConversationID int64 `json:"conversation_id" jsonschema:"Conversation containing the already-delivered MLS Commit"`
+	MessageID      int64 `json:"message_id" jsonschema:"Relay message ID of the Commit to recover"`
+}
+
 func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) (*mcp.Server, error) {
 	var applicationSendMu sync.Mutex
 	remoteInfo := remote.InitializeResult()
@@ -217,12 +222,16 @@ func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto 
 			if crypto != nil {
 				switch request.Params.Name {
 				case "create_conversation":
+					applicationSendMu.Lock()
+					defer applicationSendMu.Unlock()
 					return createSecureConversation(ctx, remote, crypto, request)
 				case "send_message":
 					applicationSendMu.Lock()
 					defer applicationSendMu.Unlock()
 					return sendEncryptedMessage(ctx, remote, crypto, request)
 				case "remove_member":
+					applicationSendMu.Lock()
+					defer applicationSendMu.Unlock()
 					return removeSecureMember(ctx, remote, crypto, request)
 				case "read_inbox", "read_conversation":
 					if request.Params.Name == "read_inbox" {
@@ -321,7 +330,17 @@ func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto 
 		mcp.AddTool[emptyToolInput, any](server, &mcp.Tool{
 			Name: "rotate_my_identity", Description: "Rotate this installation's MLS signing identity, update all locally indexed groups, publish a replacement KeyPackage, and durably deliver the group update Commits. Peers must verify the new fingerprint out of band.",
 		}, func(ctx context.Context, request *mcp.CallToolRequest, _ emptyToolInput) (*mcp.CallToolResult, any, error) {
+			applicationSendMu.Lock()
+			defer applicationSendMu.Unlock()
 			result, err := rotateMyIdentity(ctx, remote, crypto)
+			return result, nil, err
+		})
+		mcp.AddTool[recoverMissedCommitInput, any](server, &mcp.Tool{
+			Name: "recover_missed_commit", Description: "Recover a missed MLS Commit from encrypted conversation history after an epoch error; apply it locally and acknowledge only after MLS validation succeeds",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, input recoverMissedCommitInput) (*mcp.CallToolResult, any, error) {
+			applicationSendMu.Lock()
+			defer applicationSendMu.Unlock()
+			result, err := recoverMissedCommit(ctx, remote, crypto, input)
 			return result, nil, err
 		})
 		mcp.AddTool[emptyToolInput, any](server, &mcp.Tool{

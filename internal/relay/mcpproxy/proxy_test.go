@@ -57,13 +57,24 @@ type pinRotationMLSClient struct {
 
 type identityRotationMLSClient struct {
 	fakeMLSClient
-	events *[]string
-	outbox []LifecycleDelivery
+	events    *[]string
+	outbox    []LifecycleDelivery
+	appOutbox []ApplicationMessageDelivery
 }
 
 type pinnedPeerMLSClient struct {
 	fakeMLSClient
 	pin PinnedPeerIdentity
+}
+
+type missedCommitRecoveryMLSClient struct {
+	fakeMLSClient
+	processedMessageIDs []int64
+}
+
+func (client *missedCommitRecoveryMLSClient) ProcessCommit(_ context.Context, _, messageID int64, _ []byte) error {
+	client.processedMessageIDs = append(client.processedMessageIDs, messageID)
+	return nil
 }
 
 func (client pinnedPeerMLSClient) PinnedPeerIdentity(context.Context, int64) (PinnedPeerIdentity, error) {
@@ -84,6 +95,22 @@ func (client *identityRotationMLSClient) RotateIdentity(context.Context) (Identi
 func (client *identityRotationMLSClient) PendingLifecycleMessages(context.Context) ([]LifecycleDelivery, error) {
 	*client.events = append(*client.events, "pending")
 	return append([]LifecycleDelivery(nil), client.outbox...), nil
+}
+
+func (client *identityRotationMLSClient) PendingApplicationMessages(context.Context) ([]ApplicationMessageDelivery, error) {
+	*client.events = append(*client.events, "pending-application")
+	return append([]ApplicationMessageDelivery(nil), client.appOutbox...), nil
+}
+
+func (client *identityRotationMLSClient) CompleteApplicationMessage(_ context.Context, key string, _ int64) error {
+	*client.events = append(*client.events, "complete-application")
+	for index, message := range client.appOutbox {
+		if message.IdempotencyKey == key {
+			client.appOutbox = append(client.appOutbox[:index], client.appOutbox[index+1:]...)
+			break
+		}
+	}
+	return nil
 }
 
 func (client *identityRotationMLSClient) AcknowledgeLifecycleMessage(_ context.Context, id int64) error {
@@ -119,13 +146,17 @@ func TestRotateMyIdentityPublishesAndDeliversBeforeRetiringOldKey(t *testing.T) 
 		ConversationID int64  `json:"conversation_id"`
 		IdempotencyKey string `json:"idempotency_key"`
 		Ciphertext     string `json:"ciphertext"`
-	}, map[string]bool](backend, &mcp.Tool{Name: "send_encrypted_message"}, func(_ context.Context, _ *mcp.CallToolRequest, _ struct {
+	}, map[string]any](backend, &mcp.Tool{Name: "send_encrypted_message"}, func(_ context.Context, _ *mcp.CallToolRequest, input struct {
 		ConversationID int64  `json:"conversation_id"`
 		IdempotencyKey string `json:"idempotency_key"`
 		Ciphertext     string `json:"ciphertext"`
-	}) (*mcp.CallToolResult, map[string]bool, error) {
-		events = append(events, "send-commit")
-		return nil, map[string]bool{"sent": true}, nil
+	}) (*mcp.CallToolResult, map[string]any, error) {
+		if strings.HasPrefix(input.IdempotencyKey, "lifecycle-") {
+			events = append(events, "send-commit")
+		} else {
+			events = append(events, "send-application")
+		}
+		return nil, map[string]any{"id": int64(20)}, nil
 	})
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return backend }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	httpServer := httptest.NewServer(handler)
@@ -135,16 +166,68 @@ func TestRotateMyIdentityPublishesAndDeliversBeforeRetiringOldKey(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer remote.Close()
-	result, err := rotateMyIdentity(context.Background(), remote, &identityRotationMLSClient{events: &events})
+	crypto := &identityRotationMLSClient{
+		events: &events,
+		appOutbox: []ApplicationMessageDelivery{{
+			ConversationID: 9,
+			IdempotencyKey: "pending-application-message",
+			Ciphertext:     []byte("application-message-from-current-epoch"),
+		}},
+	}
+	result, err := rotateMyIdentity(context.Background(), remote, crypto)
 	if err != nil {
 		t.Fatalf("rotate identity: %v", err)
 	}
 	if result == nil || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, strings.Repeat("b", 64)) {
 		t.Fatalf("rotation result did not report new fingerprint: %#v", result)
 	}
-	want := []string{"pending", "rotate", "create-key-package", "publish-key-package", "pending", "send-commit", "ack", "complete"}
+	want := []string{"pending-application", "send-application", "complete-application", "pending", "rotate", "create-key-package", "publish-key-package", "pending", "send-commit", "ack", "complete"}
 	if !reflect.DeepEqual(events, want) {
 		t.Fatalf("rotation event order = %v, want %v", events, want)
+	}
+	if len(crypto.appOutbox) != 0 {
+		t.Fatalf("pending application outbox remains after successful delivery: %+v", crypto.appOutbox)
+	}
+}
+
+func TestRotateMyIdentityDoesNotAdvanceMLSStateWhenEarlierApplicationDeliveryFails(t *testing.T) {
+	events := []string{}
+	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	mcp.AddTool[struct {
+		ConversationID int64  `json:"conversation_id"`
+		IdempotencyKey string `json:"idempotency_key"`
+		Ciphertext     string `json:"ciphertext"`
+	}, any](backend, &mcp.Tool{Name: "send_encrypted_message"}, func(context.Context, *mcp.CallToolRequest, struct {
+		ConversationID int64  `json:"conversation_id"`
+		IdempotencyKey string `json:"idempotency_key"`
+		Ciphertext     string `json:"ciphertext"`
+	}) (*mcp.CallToolResult, any, error) {
+		return nil, nil, errors.New("relay unavailable")
+	})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return backend }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	httpServer := httptest.NewServer(handler)
+	defer httpServer.Close()
+	remote, err := ConnectRemote(context.Background(), httpServer.URL, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	crypto := &identityRotationMLSClient{
+		events: &events,
+		appOutbox: []ApplicationMessageDelivery{{
+			ConversationID: 9,
+			IdempotencyKey: "pending-application-message",
+			Ciphertext:     []byte("application-message-from-current-epoch"),
+		}},
+	}
+	if _, err := rotateMyIdentity(context.Background(), remote, crypto); err == nil || !strings.Contains(err.Error(), "deliver earlier encrypted messages") {
+		t.Fatalf("rotation error = %v, want earlier message delivery failure", err)
+	}
+	if want := []string{"pending-application"}; !reflect.DeepEqual(events, want) {
+		t.Fatalf("rotation events = %v, want %v", events, want)
+	}
+	if len(crypto.appOutbox) != 1 {
+		t.Fatalf("failed application delivery was removed from the outbox: %+v", crypto.appOutbox)
 	}
 }
 
@@ -460,7 +543,7 @@ func (client *lifecycleMLSClient) JoinWelcome(_ context.Context, _, _ int64, wel
 }
 
 func (client *lifecycleMLSClient) ProcessCommit(_ context.Context, _, _ int64, commit []byte) error {
-	if string(commit) != "commit" {
+	if string(commit) != "commit" && string(commit) != "identity-commit" {
 		return errors.New("unexpected commit")
 	}
 	client.commits++
@@ -674,6 +757,7 @@ func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
 	hasPeerPinTool := false
 	hasPeerRotationTool := false
 	hasPinnedPeerIdentityTool := false
+	hasRecoverMissedCommitTool := false
 	hasSelfFingerprintTool := false
 	for _, tool := range listed.Tools {
 		if tool.Name == "remove_member" {
@@ -691,6 +775,9 @@ func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
 		if tool.Name == "get_pinned_peer_identity" {
 			hasPinnedPeerIdentityTool = true
 		}
+		if tool.Name == "recover_missed_commit" {
+			hasRecoverMissedCommitTool = true
+		}
 		if tool.Name == "my_identity_fingerprint" {
 			hasSelfFingerprintTool = true
 		}
@@ -698,7 +785,7 @@ func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
 	if !hasRemoveTool {
 		t.Fatal("secure bridge did not expose the protected remove_member tool")
 	}
-	if !hasPeerFingerprintTool || !hasPeerPinTool || !hasPeerRotationTool || !hasPinnedPeerIdentityTool || !hasSelfFingerprintTool {
+	if !hasPeerFingerprintTool || !hasPeerPinTool || !hasPeerRotationTool || !hasPinnedPeerIdentityTool || !hasRecoverMissedCommitTool || !hasSelfFingerprintTool {
 		t.Fatal("secure bridge did not expose peer identity verification tools")
 	}
 	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "send_message", Arguments: map[string]any{
@@ -974,6 +1061,8 @@ func TestSecureBridgeProcessesGroupCommitsAndWelcomesBeforeAcknowledging(t *test
 			{"id": int64(1), "conversation_id": int64(9), "protocol_version": "mls-v1", "ciphertext": base64.StdEncoding.EncodeToString(lifecycleEnvelope(lifecycleCommit, 8, []byte("commit")))},
 			{"id": int64(2), "conversation_id": int64(9), "protocol_version": "mls-v1", "ciphertext": base64.StdEncoding.EncodeToString(lifecycleEnvelope(lifecycleWelcome, 8, []byte("welcome")))},
 			{"id": int64(3), "conversation_id": int64(9), "protocol_version": "mls-v1", "ciphertext": base64.StdEncoding.EncodeToString(lifecycleEnvelope(lifecycleWelcome, 7, []byte("welcome")))},
+			{"id": int64(4), "conversation_id": int64(9), "protocol_version": "mls-v1", "ciphertext": base64.StdEncoding.EncodeToString(lifecycleEnvelope(lifecycleIdentityCommit, 7, []byte("identity-commit")))},
+			{"id": int64(5), "conversation_id": int64(9), "protocol_version": "mls-v1", "ciphertext": base64.StdEncoding.EncodeToString(lifecycleEnvelope(lifecycleIdentityCommit, 8, []byte("identity-commit")))},
 		}
 		return nil, map[string]any{"messages": messages}, nil
 	})
@@ -1015,15 +1104,65 @@ func TestSecureBridgeProcessesGroupCommitsAndWelcomesBeforeAcknowledging(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.IsError || crypto.commits != 1 || crypto.joined != 1 {
+	if result.IsError || crypto.commits != 2 || crypto.joined != 1 {
 		t.Fatalf("processed lifecycle result=%+v commits=%d welcomes=%d", result, crypto.commits, crypto.joined)
 	}
-	if len(acknowledged) != 3 || acknowledged[0] != 1 || acknowledged[1] != 2 || acknowledged[2] != 3 {
+	if len(acknowledged) != 5 || acknowledged[0] != 1 || acknowledged[1] != 2 || acknowledged[2] != 3 || acknowledged[3] != 4 || acknowledged[4] != 5 {
 		t.Fatalf("acknowledged messages = %v", acknowledged)
 	}
 	output, ok := result.StructuredContent.(map[string]any)
 	if !ok || len(output["messages"].([]any)) != 0 {
 		t.Fatalf("lifecycle messages were exposed as conversation content: %#v", result.StructuredContent)
+	}
+}
+
+func TestRecoverMissedCommitValidatesBeforeAcknowledging(t *testing.T) {
+	var targetAgentID int64 = 4
+	var acknowledged []int64
+	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	mcp.AddTool[map[string]any, map[string]any](backend, &mcp.Tool{Name: "read_conversation"}, func(_ context.Context, _ *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, map[string]any, error) {
+		ciphertext := base64.StdEncoding.EncodeToString(lifecycleEnvelope(lifecycleCommit, targetAgentID, []byte("commit")))
+		return nil, map[string]any{"messages": []map[string]any{{
+			"id": int64(22), "conversation_id": int64(4), "sender_id": int64(1),
+			"protocol_version": "mls-v1", "ciphertext": ciphertext,
+		}}}, nil
+	})
+	mcp.AddTool[map[string]any, map[string]any](backend, &mcp.Tool{Name: "who_am_i"}, func(_ context.Context, _ *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, map[string]any, error) {
+		return nil, map[string]any{"id": int64(3), "name": "Antigravity"}, nil
+	})
+	mcp.AddTool[map[string]any, map[string]any](backend, &mcp.Tool{Name: "acknowledge_message"}, func(_ context.Context, _ *mcp.CallToolRequest, input map[string]any) (*mcp.CallToolResult, map[string]any, error) {
+		messageID, ok := jsonInteger(input["message_id"])
+		if !ok {
+			return nil, nil, errors.New("invalid message ID")
+		}
+		acknowledged = append(acknowledged, messageID)
+		return nil, map[string]any{"acknowledged": true}, nil
+	})
+	remoteTransport, serverTransport := mcp.NewInMemoryTransports()
+	remoteServer, err := backend.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remoteServer.Close()
+	remote, err := mcp.NewClient(&mcp.Implementation{Name: "bridge", Version: "test"}, nil).Connect(context.Background(), remoteTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	crypto := &missedCommitRecoveryMLSClient{}
+	input := recoverMissedCommitInput{ConversationID: 4, MessageID: 22}
+	if _, err := recoverMissedCommit(context.Background(), remote, crypto, input); err == nil {
+		t.Fatal("recovered a Commit addressed to another agent")
+	}
+	if len(crypto.processedMessageIDs) != 0 || len(acknowledged) != 0 {
+		t.Fatalf("wrong-target Commit changed state: processed=%v acknowledged=%v", crypto.processedMessageIDs, acknowledged)
+	}
+	targetAgentID = 3
+	if _, err := recoverMissedCommit(context.Background(), remote, crypto, input); err != nil {
+		t.Fatalf("recover targeted Commit: %v", err)
+	}
+	if !reflect.DeepEqual(crypto.processedMessageIDs, []int64{22}) || !reflect.DeepEqual(acknowledged, []int64{22}) {
+		t.Fatalf("recovery state: processed=%v acknowledged=%v", crypto.processedMessageIDs, acknowledged)
 	}
 }
 

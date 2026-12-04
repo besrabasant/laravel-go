@@ -24,6 +24,7 @@ const (
 	lifecycleWelcome lifecycleMessageKind = iota + 1
 	lifecycleCommit
 	lifecycleRemoval
+	lifecycleIdentityCommit
 )
 
 const (
@@ -40,6 +41,8 @@ func (kind lifecycleMessageKind) prefix() []byte {
 		return []byte("ARC1")
 	case lifecycleRemoval:
 		return []byte("ARR1")
+	case lifecycleIdentityCommit:
+		return []byte("ARI1")
 	default:
 		return nil
 	}
@@ -635,6 +638,9 @@ func containsPendingRemoval(deliveries []LifecycleDelivery, conversationID, targ
 }
 
 func rotateMyIdentity(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) (*mcp.CallToolResult, error) {
+	if err := flushApplicationOutbox(ctx, remote, crypto); err != nil {
+		return nil, fmt.Errorf("deliver earlier encrypted messages before identity rotation: %w", err)
+	}
 	pending, err := crypto.PendingLifecycleMessages(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("inspect pending MLS changes before identity rotation: %w", err)
@@ -978,6 +984,82 @@ func getPinnedPeerIdentity(ctx context.Context, remote *mcp.ClientSession, crypt
 	return pin, nil
 }
 
+func recoverMissedCommit(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, input recoverMissedCommitInput) (*mcp.CallToolResult, error) {
+	if input.ConversationID <= 0 || input.MessageID <= 0 {
+		return nil, errors.New("conversation_id and message_id must be positive")
+	}
+	ownAgentID, err := authenticatedAgentID(ctx, remote)
+	if err != nil {
+		return nil, fmt.Errorf("identify this relay agent: %w", err)
+	}
+	var output struct {
+		Messages []struct {
+			ID             int64  `json:"id"`
+			ConversationID int64  `json:"conversation_id"`
+			SenderID       int64  `json:"sender_id"`
+			Protocol       string `json:"protocol_version"`
+			Ciphertext     string `json:"ciphertext"`
+		} `json:"messages"`
+		HasMore      bool  `json:"has_more"`
+		NextBeforeID int64 `json:"next_before_id"`
+	}
+	beforeID := input.MessageID + 1
+	for {
+		history, err := remote.CallTool(ctx, &mcp.CallToolParams{
+			Name: "read_conversation",
+			Arguments: map[string]any{
+				"conversation_id": input.ConversationID,
+				"before_id":       beforeID,
+				"limit":           int64(100),
+			},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("read encrypted conversation history: %w", err)
+		}
+		if history == nil || history.IsError || history.StructuredContent == nil {
+			return nil, errors.New("relay did not return encrypted conversation history")
+		}
+		encoded, err := json.Marshal(history.StructuredContent)
+		if err != nil {
+			return nil, fmt.Errorf("encode encrypted conversation history: %w", err)
+		}
+		if err := json.Unmarshal(encoded, &output); err != nil {
+			return nil, fmt.Errorf("decode encrypted conversation history: %w", err)
+		}
+		for _, message := range output.Messages {
+			if message.ID != input.MessageID {
+				continue
+			}
+			if message.ConversationID != input.ConversationID || message.SenderID <= 0 || message.SenderID == ownAgentID || message.Protocol != "mls-v1" {
+				return nil, errors.New("relay message is not a valid peer MLS message in the requested conversation")
+			}
+			ciphertext, err := base64.StdEncoding.DecodeString(message.Ciphertext)
+			if err != nil || len(ciphertext) == 0 {
+				return nil, errors.New("relay message has invalid MLS ciphertext")
+			}
+			isCommit := bytes.HasPrefix(ciphertext, lifecycleCommit.prefix()) || bytes.HasPrefix(ciphertext, lifecycleIdentityCommit.prefix())
+			if !isCommit {
+				return nil, errors.New("relay message is not a recoverable MLS Commit")
+			}
+			targetAgentID, payload, valid := lifecycleTarget(ciphertext)
+			if !valid || targetAgentID != ownAgentID {
+				return nil, errors.New("MLS Commit was not addressed to this agent")
+			}
+			if err := crypto.ProcessCommit(ctx, input.ConversationID, input.MessageID, payload); err != nil {
+				return nil, fmt.Errorf("apply recovered MLS Commit locally: %w", err)
+			}
+			if err := acknowledgeMessage(ctx, remote, input.MessageID); err != nil {
+				return nil, fmt.Errorf("acknowledge recovered MLS Commit: %w", err)
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("Recovered and acknowledged MLS Commit message %d in conversation %d.", input.MessageID, input.ConversationID)}}}, nil
+		}
+		if !output.HasMore || output.NextBeforeID <= 0 || output.NextBeforeID >= beforeID {
+			return nil, errors.New("relay message was not found in the requested conversation")
+		}
+		beforeID = output.NextBeforeID
+	}
+}
+
 func sendLifecycleMessage(ctx context.Context, remote *mcp.ClientSession, conversationID, agentID int64, ciphertext []byte) error {
 	digest := sha256.Sum256(ciphertext)
 	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
@@ -1027,6 +1109,8 @@ func deliverPendingLifecycleMessages(ctx context.Context, remote *mcp.ClientSess
 			kind = lifecycleCommit
 		case "removal":
 			kind = lifecycleRemoval
+		case "identity_commit":
+			kind = lifecycleIdentityCommit
 		default:
 			return fmt.Errorf("unsupported MLS lifecycle message kind %q", delivery.Kind)
 		}
@@ -1107,7 +1191,8 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 		isWelcome := bytes.HasPrefix(ciphertext, lifecycleWelcome.prefix())
 		isCommit := bytes.HasPrefix(ciphertext, lifecycleCommit.prefix())
 		isRemoval := bytes.HasPrefix(ciphertext, lifecycleRemoval.prefix())
-		if isWelcome || isCommit || isRemoval {
+		isIdentityCommit := bytes.HasPrefix(ciphertext, lifecycleIdentityCommit.prefix())
+		if isWelcome || isCommit || isRemoval || isIdentityCommit {
 			messageID, valid := jsonInteger(message["id"])
 			if !valid || messageID <= 0 {
 				return toolFailure(result, errors.New("secure bridge refused a Welcome without a valid message ID")), nil
@@ -1125,7 +1210,7 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 					if err := crypto.JoinWelcome(ctx, conversationID, messageID, payload); err != nil {
 						return toolFailure(result, fmt.Errorf("join MLS conversation locally: %w", err)), nil
 					}
-				} else if (isCommit || isRemoval) && ownAgentID != targetAgentID {
+				} else if ((isCommit || isRemoval) && ownAgentID != targetAgentID) || (isIdentityCommit && ownAgentID == targetAgentID) {
 					if err := crypto.ProcessCommit(ctx, conversationID, messageID, payload); err != nil {
 						return toolFailure(result, fmt.Errorf("apply MLS group Commit locally: %w", err)), nil
 					}

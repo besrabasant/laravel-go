@@ -9,10 +9,65 @@ use agent_relay_crypto::{
 };
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_traits::OpenMlsProvider;
+use rusqlite::Connection;
 use std::{collections::HashMap, sync::Mutex};
 
 #[derive(Default)]
 struct MemorySecretStore(Mutex<HashMap<String, Vec<u8>>>);
+
+#[test]
+fn lifecycle_outbox_upgrade_preserves_rows_and_accepts_identity_commits() {
+    let directory = tempfile::tempdir().expect("create temporary directory");
+    let path = directory.path().join("mls.sqlite3");
+    let key = [0x47; 32];
+    {
+        let connection = Connection::open(&path).expect("create old encrypted database");
+        connection
+            .execute_batch(&format!(
+                "PRAGMA key = \"x'{}'\";
+                CREATE TABLE agent_relay_lifecycle_outbox (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    conversation_id INTEGER NOT NULL,
+                    target_agent_id INTEGER NOT NULL,
+                    kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)),
+                    payload BLOB NOT NULL
+                );
+                INSERT INTO agent_relay_lifecycle_outbox (id, conversation_id, target_agent_id, kind, payload)
+                VALUES (7, 42, 9, 2, x'0102');",
+                hex::encode(key)
+            ))
+            .expect("write pre-upgrade outbox row");
+    }
+
+    let provider =
+        EncryptedMlsProvider::open(&path, &key).expect("upgrade lifecycle outbox schema");
+    let pending = provider
+        .pending_lifecycle_outbox()
+        .expect("read migrated lifecycle outbox");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, 7);
+    assert_eq!(pending[0].kind, "commit");
+    drop(provider);
+
+    {
+        let connection = Connection::open(&path).expect("reopen upgraded database");
+        connection
+            .execute_batch(&format!(
+                "PRAGMA key = \"x'{}'\";
+                INSERT INTO agent_relay_lifecycle_outbox (conversation_id, target_agent_id, kind, payload)
+                VALUES (42, 9, 4, x'0304');",
+                hex::encode(key)
+            ))
+            .expect("write identity Commit to upgraded outbox");
+    }
+
+    let provider = EncryptedMlsProvider::open(&path, &key).expect("reopen migrated database");
+    let pending = provider
+        .pending_lifecycle_outbox()
+        .expect("read identity Commit from migrated outbox");
+    assert_eq!(pending.len(), 2);
+    assert_eq!(pending[1].kind, "identity_commit");
+}
 
 impl SecretStore for MemorySecretStore {
     fn get(&self, installation_id: &str) -> Result<Option<Vec<u8>>, String> {
@@ -120,7 +175,7 @@ fn own_identity_rotation_updates_indexed_groups_and_persists_commit_delivery() {
         .pending_lifecycle_outbox()
         .expect("read rotation Commit")
         .into_iter()
-        .find(|entry| entry.kind == "commit")
+        .find(|entry| entry.kind == "identity_commit")
         .expect("queued rotation Commit");
     let commit = hex::decode(commit.payload_hex).expect("decode rotation Commit");
     let new_alice = load_or_create_identity(

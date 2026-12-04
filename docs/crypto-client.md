@@ -19,6 +19,14 @@ only opaque MLS payloads through this bridge. See the [security model](security.
 for remaining limitations; this does not yet satisfy the production-readiness
 or post-quantum compliance requirements.
 
+Lifecycle envelopes use local `ARW1`/`ARC1`/`ARI1` framing to route Welcome,
+membership Commit, and targeted identity-rotation Commit data. This framing is
+not cryptographic and must not be confused with MLS authentication. The bridge
+applies a targeted identity Commit on the recipient and provides
+`recover_missed_commit` to repair a Commit that an older bridge acknowledged
+without applying. Recovery checks the target and applies the MLS Commit locally
+before acknowledging it again.
+
 For conversation history, the sender reads its own accepted messages from a
 plaintext cache protected by the local SQLCipher database; it does not try to
 process its outbound MLS ratchet ciphertext as an inbound message. The bridge
