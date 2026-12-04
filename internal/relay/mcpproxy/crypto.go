@@ -38,7 +38,7 @@ type MLSClient interface {
 	Encrypt(context.Context, int64, []byte) ([]byte, error)
 	Decrypt(context.Context, int64, int64, []byte) ([]byte, error)
 	PrepareInvite(context.Context, int64, int64) (string, bool, error)
-	Invite(context.Context, int64, int64, string, []byte) error
+	Invite(context.Context, int64, int64, string, string, []byte) error
 	PendingInvites(context.Context) ([]PendingInvitation, error)
 	JoinWelcome(context.Context, int64, int64, []byte) error
 	ProcessCommit(context.Context, int64, int64, []byte) error
@@ -59,6 +59,7 @@ type PendingInvitation struct {
 	RequestID      string
 	ConversationID int64
 	TargetAgentID  int64
+	AgentName      string
 }
 
 type CryptoHelper struct {
@@ -95,8 +96,8 @@ func (helper CryptoHelper) PrepareInvite(ctx context.Context, conversationID, ta
 	return operation.RequestID, operation.Completed, nil
 }
 
-func (helper CryptoHelper) Invite(ctx context.Context, conversationID, targetAgentID int64, requestID string, keyPackage []byte) error {
-	arguments := []string{"invite-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(targetAgentID, 10), requestID}
+func (helper CryptoHelper) Invite(ctx context.Context, conversationID, targetAgentID int64, requestID, expectedAgentName string, keyPackage []byte) error {
+	arguments := []string{"invite-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(targetAgentID, 10), requestID, expectedAgentName}
 	output, err := helper.runRaw(ctx, arguments, keyPackage)
 	if err != nil {
 		return err
@@ -294,6 +295,10 @@ func createSecureConversation(ctx context.Context, remote *mcp.ClientSession, cr
 	if len(input.AgentIDs) == 0 {
 		return toolFailure(result, errors.New("secure conversation requires at least one other agent")), nil
 	}
+	agentNames, err := relayAgentNames(ctx, remote)
+	if err != nil {
+		return toolFailure(result, fmt.Errorf("verify relay recipient identities: %w", err)), nil
+	}
 	for _, agentID := range input.AgentIDs {
 		if agentID <= 0 {
 			return toolFailure(result, errors.New("secure conversation contains an invalid agent ID")), nil
@@ -305,11 +310,15 @@ func createSecureConversation(ctx context.Context, remote *mcp.ClientSession, cr
 		if completed {
 			continue
 		}
+		expectedAgentName, exists := agentNames[agentID]
+		if !exists {
+			return toolFailure(result, errors.New("relay recipient is missing from the authenticated agent directory")), nil
+		}
 		keyPackage, err := consumeKeyPackage(ctx, remote, conversation.ID, agentID, requestID)
 		if err != nil {
 			return toolFailure(result, fmt.Errorf("retrieve recipient MLS KeyPackage: %w", err)), nil
 		}
-		if err := crypto.Invite(ctx, conversation.ID, agentID, requestID, keyPackage); err != nil {
+		if err := crypto.Invite(ctx, conversation.ID, agentID, requestID, expectedAgentName, keyPackage); err != nil {
 			return toolFailure(result, fmt.Errorf("create MLS group invitation: %w", err)), nil
 		}
 	}
@@ -379,16 +388,58 @@ func recoverPendingInvitations(ctx context.Context, remote *mcp.ClientSession, c
 	if err != nil {
 		return fmt.Errorf("list pending local MLS invitations: %w", err)
 	}
+	agentNames := map[int64]string{}
+	if len(pending) > 0 {
+		agentNames, err = relayAgentNames(ctx, remote)
+		if err != nil {
+			return fmt.Errorf("read relay recipient identities for recovery: %w", err)
+		}
+	}
 	for _, invitation := range pending {
+		expectedAgentName, exists := agentNames[invitation.TargetAgentID]
+		if !exists {
+			return fmt.Errorf("pending MLS invitation target %d is missing from the relay agent directory", invitation.TargetAgentID)
+		}
 		keyPackage, err := consumeKeyPackage(ctx, remote, invitation.ConversationID, invitation.TargetAgentID, invitation.RequestID)
 		if err != nil {
 			return fmt.Errorf("recover KeyPackage for invitation %s: %w", invitation.RequestID, err)
 		}
-		if err := crypto.Invite(ctx, invitation.ConversationID, invitation.TargetAgentID, invitation.RequestID, keyPackage); err != nil {
+		if err := crypto.Invite(ctx, invitation.ConversationID, invitation.TargetAgentID, invitation.RequestID, expectedAgentName, keyPackage); err != nil {
 			return fmt.Errorf("complete local MLS invitation %s: %w", invitation.RequestID, err)
 		}
 	}
 	return deliverPendingLifecycleMessages(ctx, remote, crypto)
+}
+
+func relayAgentNames(ctx context.Context, remote *mcp.ClientSession) (map[int64]string, error) {
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: "list_agents", Arguments: map[string]any{}})
+	if err != nil {
+		return nil, err
+	}
+	if result.IsError || result.StructuredContent == nil {
+		return nil, errors.New("relay did not return its authenticated agent directory")
+	}
+	encoded, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		return nil, fmt.Errorf("encode relay agent directory: %w", err)
+	}
+	var output struct {
+		Agents []struct {
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal(encoded, &output); err != nil {
+		return nil, fmt.Errorf("decode relay agent directory: %w", err)
+	}
+	resultNames := make(map[int64]string, len(output.Agents))
+	for _, agent := range output.Agents {
+		if agent.ID <= 0 || strings.TrimSpace(agent.Name) == "" {
+			return nil, errors.New("relay returned an invalid agent identity")
+		}
+		resultNames[agent.ID] = agent.Name
+	}
+	return resultNames, nil
 }
 
 func sendLifecycleMessage(ctx context.Context, remote *mcp.ClientSession, conversationID, agentID int64, ciphertext []byte) error {

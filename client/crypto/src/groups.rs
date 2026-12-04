@@ -25,6 +25,26 @@ pub enum GroupError {
     InvalidMessageId,
     #[error("relay lifecycle receipt conflicts with local MLS state")]
     ReceiptConflict,
+    #[error("recipient MLS credential does not match the relay agent identity")]
+    InvalidRecipientIdentity,
+}
+
+#[derive(Clone, Copy)]
+enum AgentClient {
+    Codex,
+    Claude,
+    Antigravity,
+}
+
+impl AgentClient {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "codex" => Some(Self::Codex),
+            "claude" => Some(Self::Claude),
+            "antigravity" => Some(Self::Antigravity),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -115,6 +135,7 @@ pub fn create_group_invitation(
         conversation_id,
         target_agent_id,
         &operation.request_id,
+        None,
         key_package_bytes,
     )?;
     Ok(())
@@ -126,6 +147,7 @@ pub fn create_group_invitation_once(
     conversation_id: u64,
     target_agent_id: u64,
     request_id: &str,
+    expected_agent_name: Option<&str>,
     key_package_bytes: &[u8],
 ) -> Result<bool, GroupError> {
     if conversation_id == 0 || target_agent_id == 0 {
@@ -151,6 +173,9 @@ pub fn create_group_invitation_once(
             .commit()
             .map_err(|error| GroupError::Outbox(error.to_string()))?;
         return Ok(false);
+    }
+    if let Some(expected_name) = expected_agent_name {
+        validate_recipient_identity(provider, expected_name, key_package_bytes)?;
     }
     match load_conversation_group(provider, conversation_id) {
         Ok(mut group) => {
@@ -181,6 +206,30 @@ pub fn create_group_invitation_once(
         .commit()
         .map_err(|error| GroupError::Outbox(error.to_string()))?;
     Ok(true)
+}
+
+fn validate_recipient_identity(
+    provider: &EncryptedMlsProvider,
+    expected_name: &str,
+    key_package_bytes: &[u8],
+) -> Result<(), GroupError> {
+    let key_package = KeyPackageIn::tls_deserialize_exact(key_package_bytes)
+        .map_err(|error| GroupError::KeyPackage(error.to_string()))?
+        .validate(provider.crypto(), ProtocolVersion::Mls10)
+        .map_err(|error| GroupError::KeyPackage(error.to_string()))?;
+    let credential = key_package.leaf_node().credential();
+    if credential.credential_type() != CredentialType::Basic {
+        return Err(GroupError::InvalidRecipientIdentity);
+    }
+    let identity = std::str::from_utf8(credential.serialized_content())
+        .map_err(|_| GroupError::InvalidRecipientIdentity)?;
+    let Some((client, name)) = identity.split_once(':') else {
+        return Err(GroupError::InvalidRecipientIdentity);
+    };
+    if AgentClient::parse(client).is_none() || name != expected_name {
+        return Err(GroupError::InvalidRecipientIdentity);
+    }
+    Ok(())
 }
 
 /// Create a post-quantum MLS group, add one member from their signed KeyPackage,

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"app/internal/relay"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -34,8 +35,8 @@ func (client *recoveryMLSClient) PendingInvites(context.Context) ([]PendingInvit
 	return append([]PendingInvitation(nil), client.pending...), nil
 }
 
-func (client *recoveryMLSClient) Invite(_ context.Context, conversationID, targetAgentID int64, requestID string, _ []byte) error {
-	client.invited = append(client.invited, PendingInvitation{RequestID: requestID, ConversationID: conversationID, TargetAgentID: targetAgentID})
+func (client *recoveryMLSClient) Invite(_ context.Context, conversationID, targetAgentID int64, requestID, agentName string, _ []byte) error {
+	client.invited = append(client.invited, PendingInvitation{RequestID: requestID, ConversationID: conversationID, TargetAgentID: targetAgentID, AgentName: agentName})
 	return nil
 }
 
@@ -51,7 +52,7 @@ func (fakeMLSClient) PrepareInvite(context.Context, int64, int64) (string, bool,
 	return strings.Repeat("a", 64), false, nil
 }
 
-func (fakeMLSClient) Invite(context.Context, int64, int64, string, []byte) error { return nil }
+func (fakeMLSClient) Invite(context.Context, int64, int64, string, string, []byte) error { return nil }
 
 func (fakeMLSClient) PendingInvites(context.Context) ([]PendingInvitation, error) { return nil, nil }
 
@@ -78,8 +79,8 @@ func (client *lifecycleMLSClient) PrepareInvite(context.Context, int64, int64) (
 	return strings.Repeat("b", 64), false, nil
 }
 
-func (client *lifecycleMLSClient) Invite(_ context.Context, conversationID, targetAgentID int64, requestID string, _ []byte) error {
-	client.invited = append(client.invited, PendingInvitation{RequestID: requestID, ConversationID: conversationID, TargetAgentID: targetAgentID})
+func (client *lifecycleMLSClient) Invite(_ context.Context, conversationID, targetAgentID int64, requestID, agentName string, _ []byte) error {
+	client.invited = append(client.invited, PendingInvitation{RequestID: requestID, ConversationID: conversationID, TargetAgentID: targetAgentID, AgentName: agentName})
 	client.outbox = append(client.outbox, LifecycleDelivery{
 		ID: int64(len(client.outbox) + 1), ConversationID: conversationID,
 		TargetAgentID: targetAgentID, Kind: "welcome", Payload: []byte("welcome"),
@@ -369,6 +370,12 @@ func TestSecureConversationCreationPublishesMLSWelcomeAutomatically(t *testing.T
 		}
 		return nil, map[string]int64{"id": 9}, nil
 	})
+	type agentsOutput struct {
+		Agents []relay.Agent `json:"agents"`
+	}
+	mcp.AddTool[struct{}, agentsOutput](backend, &mcp.Tool{Name: "list_agents"}, func(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, agentsOutput, error) {
+		return nil, agentsOutput{Agents: []relay.Agent{{ID: 8, Name: "Claude Code"}}}, nil
+	})
 	mcp.AddTool[keyPackageInput, map[string]string](backend, &mcp.Tool{Name: "consume_key_package"}, func(_ context.Context, _ *mcp.CallToolRequest, input keyPackageInput) (*mcp.CallToolResult, map[string]string, error) {
 		if input.ConversationID != 9 || input.AgentID != 8 || input.RequestID != strings.Repeat("b", 64) {
 			return nil, nil, errors.New("unexpected KeyPackage request")
@@ -421,6 +428,9 @@ func TestSecureConversationCreationPublishesMLSWelcomeAutomatically(t *testing.T
 	if len(crypto.outbox) != 0 {
 		t.Fatalf("successfully delivered lifecycle outbox was not acknowledged: %+v", crypto.outbox)
 	}
+	if len(crypto.invited) != 1 || crypto.invited[0].AgentName != "Claude Code" {
+		t.Fatalf("invitation was not checked against the authenticated recipient identity: %+v", crypto.invited)
+	}
 	ciphertext, err := base64.StdEncoding.DecodeString(sent.Ciphertext)
 	if err != nil {
 		t.Fatal(err)
@@ -439,6 +449,12 @@ func TestPendingInvitationRecoveryReusesPersistedRequestID(t *testing.T) {
 		RequestID      string `json:"request_id"`
 	}
 	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
+	type agentsOutput struct {
+		Agents []relay.Agent `json:"agents"`
+	}
+	mcp.AddTool[struct{}, agentsOutput](backend, &mcp.Tool{Name: "list_agents"}, func(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, agentsOutput, error) {
+		return nil, agentsOutput{Agents: []relay.Agent{{ID: 34, Name: "Claude Code"}}}, nil
+	})
 	mcp.AddTool[consumeInput, map[string]string](backend, &mcp.Tool{Name: "consume_key_package"}, func(_ context.Context, _ *mcp.CallToolRequest, input consumeInput) (*mcp.CallToolResult, map[string]string, error) {
 		if input.ConversationID != 21 || input.AgentID != 34 || input.RequestID != requestID {
 			return nil, nil, errors.New("recovery did not reuse the persisted request parameters")
@@ -461,7 +477,7 @@ func TestPendingInvitationRecoveryReusesPersistedRequestID(t *testing.T) {
 	if err := recoverPendingInvitations(context.Background(), remote, crypto); err != nil {
 		t.Fatalf("recover pending invitation: %v", err)
 	}
-	if len(crypto.invited) != 1 || crypto.invited[0].RequestID != requestID || crypto.invited[0].ConversationID != 21 || crypto.invited[0].TargetAgentID != 34 {
+	if len(crypto.invited) != 1 || crypto.invited[0].RequestID != requestID || crypto.invited[0].ConversationID != 21 || crypto.invited[0].TargetAgentID != 34 || crypto.invited[0].AgentName != "Claude Code" {
 		t.Fatalf("completed invitation = %+v, want persisted request %s", crypto.invited, requestID)
 	}
 }

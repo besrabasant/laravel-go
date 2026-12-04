@@ -171,6 +171,7 @@ fn failed_membership_change_rolls_back_group_state_and_outbox() {
             88,
             9,
             &operation.request_id,
+            None,
             b"invalid-key-package",
         )
         .is_err()
@@ -187,4 +188,59 @@ fn failed_membership_change_rolls_back_group_state_and_outbox() {
             .is_empty()
     );
     assert!(load_conversation_group(&provider, 88).is_err());
+}
+
+#[test]
+fn invitations_reject_a_valid_key_package_with_the_wrong_agent_identity() {
+    let owner_directory = tempfile::tempdir().expect("create owner storage directory");
+    let recipient_directory = tempfile::tempdir().expect("create recipient storage directory");
+    let owner_provider =
+        EncryptedMlsProvider::open(owner_directory.path().join("mls.sqlite3"), &[0x66; 32])
+            .expect("open owner encrypted state");
+    let recipient_provider =
+        EncryptedMlsProvider::open(recipient_directory.path().join("mls.sqlite3"), &[0x77; 32])
+            .expect("open recipient encrypted state");
+    let owner_identity = load_or_create_identity(
+        &owner_provider,
+        &MemorySecretStore::default(),
+        "owner",
+        b"codex:Owner",
+    )
+    .expect("create owner identity");
+    let recipient_identity = load_or_create_identity(
+        &recipient_provider,
+        &MemorySecretStore::default(),
+        "recipient",
+        b"claude:Recipient",
+    )
+    .expect("create recipient identity");
+    let key_package = create_key_package(&recipient_provider, &recipient_identity)
+        .expect("create recipient KeyPackage");
+    let operation =
+        prepare_group_invitation(&owner_provider, 99, 7).expect("persist invitation intent");
+
+    assert!(
+        create_group_invitation_once(
+            &owner_provider,
+            &owner_identity,
+            99,
+            7,
+            &operation.request_id,
+            Some("Impostor"),
+            &key_package,
+        )
+        .is_err()
+    );
+    assert!(
+        create_group_invitation_once(
+            &owner_provider,
+            &owner_identity,
+            99,
+            7,
+            &operation.request_id,
+            Some("Recipient"),
+            &key_package,
+        )
+        .expect("accept recipient's identity-matching KeyPackage")
+    );
 }

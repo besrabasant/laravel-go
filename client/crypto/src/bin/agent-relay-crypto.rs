@@ -44,7 +44,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("join-welcome") if arguments.len() == 6 => join_welcome_command(&arguments),
         Some("invite-prepare") if arguments.len() == 6 => invite_prepare_command(&arguments),
         Some("invite-list") if arguments.len() == 4 => invite_list_command(&arguments),
-        Some("invite-stdin") if arguments.len() == 8 => invite_stdin_command(&arguments),
+        Some("invite-stdin") if arguments.len() == 9 => invite_stdin_command(&arguments),
         Some("join-welcome-stdin") if arguments.len() == 6 => join_welcome_stdin_command(&arguments),
         Some("process-commit-stdin") if arguments.len() == 6 => process_commit_stdin_command(&arguments),
         Some("decrypt-message-stdin") if arguments.len() == 6 => decrypt_message_stdin_command(&arguments),
@@ -177,6 +177,7 @@ fn invite_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let conversation_id = parse_conversation_id(&arguments[5])?;
     let target_agent_id = parse_agent_id(&arguments[6])?;
     let request_id = &arguments[7];
+    let expected_agent_name = &arguments[8];
     let mut key_package = Vec::new();
     io::stdin().read_to_end(&mut key_package)?;
     let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
@@ -192,6 +193,7 @@ fn invite_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
         conversation_id,
         target_agent_id,
         request_id,
+        Some(expected_agent_name),
         &key_package,
     )?;
     println!(
