@@ -95,8 +95,11 @@ outbox persistence, peer pin rollover, and rotation resume; a Go bridge test
 covers publication before key retirement. On 2026-12-04, Codex's live rotation
 updated three indexed groups and its returned fingerprint matched a subsequent
 local fingerprint query; the relay accepted two targeted Commits for
-Antigravity. Antigravity has not yet rotated the Codex pin or applied those
-pending Commits, and post-rotation message delivery remains unverified. A live three-agent run on
+Antigravity. On 2026-12-04, Antigravity's local Codex pin was checked against the
+old fingerprint, advanced with the credential-backed helper, and re-read to
+confirm the new current fingerprint and preserved old history. Its active MCP
+tool manifest remains stale; Commit application and post-rotation message
+delivery are still unverified. A live three-agent run on
 2026-12-04 verified a remaining member applying a removal Commit and decrypting
 a later message. Commit, Welcome, and removal records are persisted atomically
 with local group changes and retried with stable relay idempotency keys.
