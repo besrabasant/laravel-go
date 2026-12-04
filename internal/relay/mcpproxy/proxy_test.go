@@ -68,6 +68,7 @@ func (fakeMLSClient) PrepareInvite(context.Context, int64, int64) (string, bool,
 }
 
 func (fakeMLSClient) Invite(context.Context, int64, int64, string, string, []byte) error { return nil }
+func (fakeMLSClient) RemoveMember(context.Context, int64, int64, string) error           { return nil }
 
 func (fakeMLSClient) PendingInvites(context.Context) ([]PendingInvitation, error) { return nil, nil }
 
@@ -100,6 +101,10 @@ func (client *lifecycleMLSClient) Invite(_ context.Context, conversationID, targ
 		ID: int64(len(client.outbox) + 1), ConversationID: conversationID,
 		TargetAgentID: targetAgentID, Kind: "welcome", Payload: []byte("welcome"),
 	})
+	return nil
+}
+
+func (client *lifecycleMLSClient) RemoveMember(context.Context, int64, int64, string) error {
 	return nil
 }
 
@@ -337,6 +342,15 @@ func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
 		case "send_encrypted_message", "publish_key_package", "replace_key_package", "consume_key_package":
 			t.Fatalf("secure bridge exposed a raw crypto tool: %s", tool.Name)
 		}
+	}
+	hasRemoveTool := false
+	for _, tool := range listed.Tools {
+		if tool.Name == "remove_member" {
+			hasRemoveTool = true
+		}
+	}
+	if !hasRemoveTool {
+		t.Fatal("secure bridge did not expose the protected remove_member tool")
 	}
 	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "send_message", Arguments: map[string]any{
 		"conversation_id": int64(9), "idempotency_key": "retry-key", "body": "secret body",

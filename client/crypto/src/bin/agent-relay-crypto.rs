@@ -3,11 +3,12 @@ use std::{env, error::Error, fs, path::Path};
 
 use agent_relay_crypto::{
     EncryptedMlsProvider, LifecycleOutboxEntry, SystemSecretStore, conversation_group_id,
-    create_group_invitation, create_group_invitation_once, create_key_package,
-    decrypt_application_message, decrypt_application_message_once, encrypt_application_message,
-    join_group_from_welcome, join_group_from_welcome_once, load_conversation_group, load_identity,
-    load_or_create_identity, load_storage_key, pending_group_invitations, prepare_group_invitation,
-    process_commit_message_once, provision_storage_key,
+    create_group_invitation, create_group_invitation_once, create_group_member_removal,
+    create_key_package, decrypt_application_message, decrypt_application_message_once,
+    encrypt_application_message, join_group_from_welcome, join_group_from_welcome_once,
+    load_conversation_group, load_identity, load_or_create_identity, load_storage_key,
+    pending_group_invitations, prepare_group_invitation, process_commit_message_once,
+    provision_storage_key,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -45,6 +46,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("invite-prepare") if arguments.len() == 6 => invite_prepare_command(&arguments),
         Some("invite-list") if arguments.len() == 4 => invite_list_command(&arguments),
         Some("invite-stdin") if arguments.len() == 9 => invite_stdin_command(&arguments),
+        Some("remove-member-prepare") if arguments.len() == 8 => remove_member_prepare_command(&arguments),
         Some("join-welcome-stdin") if arguments.len() == 6 => join_welcome_stdin_command(&arguments),
         Some("process-commit-stdin") if arguments.len() == 6 => process_commit_stdin_command(&arguments),
         Some("decrypt-message-stdin") if arguments.len() == 6 => decrypt_message_stdin_command(&arguments),
@@ -60,6 +62,31 @@ fn run() -> Result<(), Box<dyn Error>> {
                 .into(),
         ),
     }
+}
+
+fn remove_member_prepare_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let conversation_id = parse_conversation_id(&arguments[5])?;
+    let target_agent_id = parse_agent_id(&arguments[6])?;
+    let expected_agent_name = &arguments[7];
+    let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
+    let identity = load_identity(
+        &provider,
+        &secret_store,
+        installation_id,
+        agent_identity.as_bytes(),
+    )?;
+    create_group_member_removal(
+        &provider,
+        &identity,
+        conversation_id,
+        target_agent_id,
+        expected_agent_name,
+    )?;
+    println!("{{\"queued\":true}}");
+    Ok(())
 }
 
 fn encrypt_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {

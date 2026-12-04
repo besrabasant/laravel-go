@@ -1,6 +1,14 @@
 use rusqlite::{Connection, Transaction, params};
 use serde::Serialize;
 
+#[derive(Clone, Copy)]
+#[repr(i64)]
+pub(crate) enum LifecycleMessageKind {
+    Welcome = 1,
+    Commit = 2,
+    Removal = 3,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct LifecycleOutboxEntry {
     pub id: i64,
@@ -14,12 +22,12 @@ pub(crate) fn enqueue(
     transaction: &Transaction<'_>,
     conversation_id: u64,
     target_agent_id: u64,
-    kind: i64,
+    kind: LifecycleMessageKind,
     payload: &[u8],
 ) -> Result<(), rusqlite::Error> {
     transaction.execute(
         "INSERT INTO agent_relay_lifecycle_outbox (conversation_id, target_agent_id, kind, payload) VALUES (?1, ?2, ?3, ?4)",
-        params![conversation_id, target_agent_id, kind, payload],
+        params![conversation_id, target_agent_id, kind as i64, payload],
     )?;
     Ok(())
 }
@@ -35,6 +43,7 @@ pub(crate) fn pending(
         let kind = match kind {
             1 => "welcome",
             2 => "commit",
+            3 => "removal",
             _ => return Err(rusqlite::Error::InvalidQuery),
         };
         Ok(LifecycleOutboxEntry {

@@ -36,6 +36,13 @@ type sendEncryptedMessageInput struct {
 	Ciphertext     string `json:"ciphertext" jsonschema:"Canonical base64 encoded MLS 1.0 application message; relay stores it without decoding"`
 }
 
+type removeMemberInput struct {
+	ConversationID int64  `json:"conversation_id" jsonschema:"Conversation to update"`
+	AgentID        int64  `json:"agent_id" jsonschema:"Member to remove from the MLS group"`
+	IdempotencyKey string `json:"idempotency_key" jsonschema:"Stable key reused when retrying this removal"`
+	Ciphertext     string `json:"ciphertext" jsonschema:"Canonical base64 encoded MLS Commit that removes the member"`
+}
+
 type publishKeyPackageInput struct {
 	KeyPackage string `json:"key_package" jsonschema:"Canonical base64 encoded OpenMLS KeyPackage; the relay stores it without decoding"`
 }
@@ -177,6 +184,18 @@ func registerTools(server *mcp.Server, relayService *relay.Service) {
 			return nil, relay.Message{}, err
 		}
 		message, err := relayService.SendEncryptedMessage(ctx, id, input.ConversationID, input.IdempotencyKey, input.Ciphertext)
+		return nil, message, toolError(err)
+	})
+
+	mcp.AddTool[removeMemberInput, relay.Message](server, &mcp.Tool{
+		Name: "remove_member", Description: "Atomically store an MLS removal Commit, remove one member, and prevent further delivery to that member; only the conversation creator may do this",
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input removeMemberInput) (*mcp.CallToolResult, relay.Message, error) {
+		id, err := agentID(ctx)
+		if err != nil {
+			return nil, relay.Message{}, err
+		}
+		message, err := relayService.RemoveMember(ctx, id, input.ConversationID, input.AgentID, input.IdempotencyKey, input.Ciphertext)
 		return nil, message, toolError(err)
 	})
 

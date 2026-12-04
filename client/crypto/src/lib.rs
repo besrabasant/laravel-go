@@ -21,9 +21,9 @@ mod secrets;
 
 pub use groups::{
     GroupError, InvitationOperation, PendingInvitation, add_member_to_group, conversation_group_id,
-    create_group_invitation, create_group_invitation_once, create_group_with_member,
-    join_group_from_welcome, join_group_from_welcome_once, load_conversation_group,
-    pending_group_invitations, prepare_group_invitation,
+    create_group_invitation, create_group_invitation_once, create_group_member_removal,
+    create_group_with_member, join_group_from_welcome, join_group_from_welcome_once,
+    load_conversation_group, pending_group_invitations, prepare_group_invitation,
 };
 pub use outbox::LifecycleOutboxEntry;
 pub use secrets::{
@@ -393,7 +393,7 @@ impl EncryptedMlsProvider {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 conversation_id INTEGER NOT NULL,
                 target_agent_id INTEGER NOT NULL,
-                kind INTEGER NOT NULL CHECK (kind IN (1, 2)),
+                kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)),
                 payload BLOB NOT NULL
             );
             CREATE TABLE IF NOT EXISTS agent_relay_message_receipts (
@@ -412,6 +412,20 @@ impl EncryptedMlsProvider {
                 PRIMARY KEY (conversation_id, target_agent_id)
             );",
         )?;
+        let outbox_schema: String = connection.query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_relay_lifecycle_outbox'",
+            [], |row| row.get(0),
+        )?;
+        if !outbox_schema.contains("1, 2, 3") {
+            connection.execute_batch(
+                "BEGIN IMMEDIATE;
+                CREATE TABLE agent_relay_lifecycle_outbox_v2 (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL, target_agent_id INTEGER NOT NULL, kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)), payload BLOB NOT NULL);
+                INSERT INTO agent_relay_lifecycle_outbox_v2 SELECT id, conversation_id, target_agent_id, kind, payload FROM agent_relay_lifecycle_outbox;
+                DROP TABLE agent_relay_lifecycle_outbox;
+                ALTER TABLE agent_relay_lifecycle_outbox_v2 RENAME TO agent_relay_lifecycle_outbox;
+                COMMIT;",
+            )?;
+        }
         let connection = Rc::new(connection);
         let storage = SqliteStorageProvider::new(Rc::clone(&connection));
 

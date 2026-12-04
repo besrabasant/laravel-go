@@ -90,6 +90,55 @@ func TestAgentsExchangeMessagesWithAtLeastOnceAcknowledgements(t *testing.T) {
 	}
 }
 
+func TestMembershipRemovalIsAtomicAndStopsFutureDelivery(t *testing.T) {
+	client := tests.New(t)
+	service := services.From(client.Context()).Relay
+	owner, _, err := service.CreateAgent(client.Context(), "Removal Owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _, err := service.CreateAgent(client.Context(), "Removal Target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	remaining, _, err := service.CreateAgent(client.Context(), "Remaining Member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := service.CreateConversation(client.Context(), owner.ID, relay.RoomConversation, "removal test", []int64{target.ID, remaining.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SendEncryptedMessage(client.Context(), owner.ID, conversation.ID, "before-removal", "AQID"); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := service.RemoveMember(client.Context(), owner.ID, conversation.ID, target.ID, "remove-target-1", "BAUG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := service.RemoveMember(client.Context(), owner.ID, conversation.ID, target.ID, "remove-target-1", "BAUG")
+	if err != nil || retry.ID != removed.ID {
+		t.Fatalf("removal retry = (%d, %v), want message %d", retry.ID, err, removed.ID)
+	}
+	if _, err := service.RemoveMember(client.Context(), owner.ID, conversation.ID, remaining.ID, "remove-target-1", "BAUG"); !errors.Is(err, relay.ErrConflict) {
+		t.Fatalf("idempotency key reused for another target: %v", err)
+	}
+	if _, err := service.RemoveMember(client.Context(), remaining.ID, conversation.ID, target.ID, "unauthorized-removal", "BAUG"); !errors.Is(err, relay.ErrForbidden) {
+		t.Fatalf("non-owner removal error = %v, want forbidden", err)
+	}
+	inbox, err := service.Inbox(client.Context(), target.ID, 20)
+	if err != nil || len(inbox) != 0 {
+		t.Fatalf("removed member inbox = (%+v, %v), want empty", inbox, err)
+	}
+	if _, err := service.SendEncryptedMessage(client.Context(), owner.ID, conversation.ID, "after-removal", "BwgJ"); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err = service.Inbox(client.Context(), remaining.ID, 20)
+	if err != nil || len(inbox) != 3 || inbox[2].IdempotencyKey != "after-removal" {
+		t.Fatalf("remaining member inbox = (%+v, %v), want prior, removal, and later messages", inbox, err)
+	}
+}
+
 func TestEncryptedMessagesAreStoredAsOpaqueCiphertext(t *testing.T) {
 	client := tests.New(t)
 	service := services.From(client.Context()).Relay
@@ -544,7 +593,7 @@ func TestMCPExposesAuthenticatedRelayTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	authed.PostBody("/mcp", "application/json", toolList).AssertOK().AssertSee("read_conversation").AssertSee("send_encrypted_message").AssertDontSee("send_message")
+	authed.PostBody("/mcp", "application/json", toolList).AssertOK().AssertSee("read_conversation").AssertSee("send_encrypted_message").AssertSee("remove_member").AssertDontSee("send_message")
 
 	callTool, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",

@@ -3,6 +3,7 @@ use openmls_traits::OpenMlsProvider;
 use rusqlite::OptionalExtension;
 use tls_codec::{Deserialize, Serialize as TlsSerialize};
 
+use crate::outbox::LifecycleMessageKind;
 use crate::{AgentIdentity, EncryptedMlsProvider, PQ_CIPHERSUITE, outbox, receipts};
 
 #[derive(Debug, thiserror::Error)]
@@ -183,10 +184,22 @@ pub fn create_group_invitation_once(
         Ok(mut group) => {
             let (commit, welcome) =
                 add_member_to_group(provider, identity, &mut group, key_package_bytes)?;
-            outbox::enqueue(&transaction, conversation_id, target_agent_id, 2, &commit)
-                .map_err(|error| GroupError::Outbox(error.to_string()))?;
-            outbox::enqueue(&transaction, conversation_id, target_agent_id, 1, &welcome)
-                .map_err(|error| GroupError::Outbox(error.to_string()))?;
+            outbox::enqueue(
+                &transaction,
+                conversation_id,
+                target_agent_id,
+                LifecycleMessageKind::Commit,
+                &commit,
+            )
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
+            outbox::enqueue(
+                &transaction,
+                conversation_id,
+                target_agent_id,
+                LifecycleMessageKind::Welcome,
+                &welcome,
+            )
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
         }
         Err(GroupError::GroupNotFound) => {
             let (_, welcome) = create_group_with_member(
@@ -195,8 +208,14 @@ pub fn create_group_invitation_once(
                 conversation_group_id(conversation_id),
                 key_package_bytes,
             )?;
-            outbox::enqueue(&transaction, conversation_id, target_agent_id, 1, &welcome)
-                .map_err(|error| GroupError::Outbox(error.to_string()))?;
+            outbox::enqueue(
+                &transaction,
+                conversation_id,
+                target_agent_id,
+                LifecycleMessageKind::Welcome,
+                &welcome,
+            )
+            .map_err(|error| GroupError::Outbox(error.to_string()))?;
         }
         Err(error) => return Err(error),
     }
@@ -208,6 +227,55 @@ pub fn create_group_invitation_once(
         .commit()
         .map_err(|error| GroupError::Outbox(error.to_string()))?;
     Ok(true)
+}
+
+pub fn create_group_member_removal(
+    provider: &EncryptedMlsProvider,
+    identity: &AgentIdentity,
+    conversation_id: u64,
+    target_agent_id: u64,
+    expected_agent_name: &str,
+) -> Result<(), GroupError> {
+    if conversation_id == 0 || target_agent_id == 0 || expected_agent_name.trim().is_empty() {
+        return Err(GroupError::Outbox(
+            "valid conversation, target, and agent name are required".into(),
+        ));
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    let mut group = load_conversation_group(provider, conversation_id)?;
+    let target_index = group
+        .members()
+        .find(|member| {
+            let credential = member.credential.serialized_content();
+            std::str::from_utf8(credential).is_ok_and(|identity| {
+                identity == expected_agent_name
+                    || identity.ends_with(&format!(":{expected_agent_name}"))
+            })
+        })
+        .map(|member| member.index)
+        .ok_or(GroupError::InvalidRecipientIdentity)?;
+    let (commit, _, _) = group
+        .remove_members(provider, identity.signer(), &[target_index])
+        .map_err(|error| GroupError::AddMember(error.to_string()))?;
+    group
+        .merge_pending_commit(provider)
+        .map_err(|error| GroupError::AddMember(error.to_string()))?;
+    let payload = commit
+        .tls_serialize_detached()
+        .map_err(|error| GroupError::Serialize(error.to_string()))?;
+    outbox::enqueue(
+        &transaction,
+        conversation_id,
+        target_agent_id,
+        LifecycleMessageKind::Removal,
+        &payload,
+    )
+    .map_err(|error| GroupError::Outbox(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| GroupError::Outbox(error.to_string()))
 }
 
 fn validate_recipient_identity(
