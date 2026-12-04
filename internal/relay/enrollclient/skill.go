@@ -6,20 +6,21 @@ import (
 	"path/filepath"
 
 	"app/integrations"
+	"app/internal/relay"
 )
 
-func InstallSkill(client string) error {
+func InstallSkill(client relay.AgentClient) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("find user home: %w", err)
 	}
 	var directory string
 	switch client {
-	case "codex":
+	case relay.ClientCodex:
 		directory = filepath.Join(home, ".codex", "skills", "agent-relay")
-	case "claude":
+	case relay.ClientClaude:
 		directory = filepath.Join(home, ".claude", "skills", "agent-relay")
-	case "antigravity":
+	case relay.ClientAntigravity:
 		directory = filepath.Join(home, ".gemini", "config", "skills", "agent-relay")
 	default:
 		return fmt.Errorf("unsupported client %q", client)

@@ -8,6 +8,7 @@ import (
 
 	"go.laravel.com/console"
 
+	"app/internal/relay"
 	"app/internal/relay/enrollclient"
 	"app/internal/relay/mcpproxy"
 )
@@ -31,11 +32,15 @@ func (command *RelayAgentCryptoRefresh) Run(ctx context.Context, c *console.Cons
 	if command.name == "" {
 		return errors.New("--name is required")
 	}
+	client, err := relay.ParseAgentClient(command.client)
+	if err != nil {
+		return err
+	}
 	baseURL, err := enrollmentBaseURL(command.relayURL)
 	if err != nil {
 		return err
 	}
-	installationID, err := enrollclient.InstallationIDForClient(command.client)
+	installationID, err := enrollclient.InstallationIDForClient(client)
 	if err != nil {
 		return err
 	}
@@ -47,7 +52,7 @@ func (command *RelayAgentCryptoRefresh) Run(ctx context.Context, c *console.Cons
 	if err != nil {
 		return err
 	}
-	identity, err := initializeAgentMLS(ctx, helperPath, installationID, command.client+":"+command.name)
+	identity, err := initializeAgentMLS(ctx, helperPath, installationID, string(client)+":"+command.name)
 	if err != nil {
 		return fmt.Errorf("initialize post-quantum MLS identity: %w", err)
 	}
@@ -58,13 +63,13 @@ func (command *RelayAgentCryptoRefresh) Run(ctx context.Context, c *console.Cons
 	if err != nil {
 		return fmt.Errorf("install updated secure agent bridge: %w", err)
 	}
-	if _, err := enrollclient.ConfigureWithStore(command.client, baseURL, token, bridgePath, installationID, enrollclient.SystemCredentialStore{}); err != nil {
+	if _, err := enrollclient.ConfigureWithStore(client, baseURL, token, bridgePath, installationID, enrollclient.SystemCredentialStore{}); err != nil {
 		return fmt.Errorf("update secure agent MCP configuration: %w", err)
 	}
-	if err := enrollclient.InstallSkill(command.client); err != nil {
+	if err := enrollclient.InstallSkill(client); err != nil {
 		return fmt.Errorf("update agent inbox instructions: %w", err)
 	}
-	c.Successf("Published a post-quantum MLS KeyPackage for %s.", command.client)
+	c.Successf("Published a post-quantum MLS KeyPackage for %s.", client)
 	c.Line("Updated the local bridge and MCP configuration. Reload the MCP server in the running agent session.")
 	c.Linef("MLS identity fingerprint: %s", identity.fingerprint)
 	return nil

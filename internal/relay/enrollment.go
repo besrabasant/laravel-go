@@ -31,7 +31,7 @@ const (
 type EnrollmentRequest struct {
 	ID        string          `json:"id" db:"request_id"`
 	Name      string          `json:"name"`
-	Client    string          `json:"client"`
+	Client    AgentClient     `json:"client"`
 	UserCode  string          `json:"user_code"`
 	State     EnrollmentState `json:"state"`
 	AgentID   *int64          `json:"agent_id,omitempty"`
@@ -71,14 +71,15 @@ func NewEnrollmentService(store EnrollmentStore) *EnrollmentService {
 	return &EnrollmentService{store: store}
 }
 
-func (s *EnrollmentService) Request(ctx context.Context, name, client string) (EnrollmentChallenge, error) {
+func (s *EnrollmentService) Request(ctx context.Context, name string, client AgentClient) (EnrollmentChallenge, error) {
 	name = strings.TrimSpace(name)
-	client = strings.ToLower(strings.TrimSpace(client))
+	var err error
+	client, err = ParseAgentClient(string(client))
+	if err != nil {
+		return EnrollmentChallenge{}, err
+	}
 	if name == "" || len(name) > 80 {
 		return EnrollmentChallenge{}, fmt.Errorf("%w: agent name must be 1 to 80 characters", ErrInvalid)
-	}
-	if client != "codex" && client != "claude" && client != "antigravity" {
-		return EnrollmentChallenge{}, fmt.Errorf("%w: client must be codex, claude, or antigravity", ErrInvalid)
 	}
 
 	now := date.Now(ctx)
@@ -197,8 +198,8 @@ func (s *EnrollmentService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Name   string `json:"name"`
-		Client string `json:"client"`
+		Name   string      `json:"name"`
+		Client AgentClient `json:"client"`
 	}
 	if err := decodeEnrollmentBody(w, r, &input); err != nil {
 		writeEnrollmentError(w, http.StatusBadRequest, err)

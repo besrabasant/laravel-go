@@ -7,6 +7,7 @@ import (
 
 	"go.laravel.com/console"
 
+	"app/internal/relay"
 	"app/internal/relay/enrollclient"
 	"app/internal/relay/mcpproxy"
 )
@@ -29,10 +30,16 @@ func (command *RelayAgentProxy) Run(ctx context.Context, _ *console.Console) err
 	if command.relayURL == "" || command.installationID == "" {
 		return errors.New("--url and --installation-id are required")
 	}
-	client := command.client
-	if client == "" {
+	var client relay.AgentClient
+	if command.client == "" {
 		var err error
 		client, err = enrollclient.ClientForInstallationID(command.installationID)
+		if err != nil {
+			return err
+		}
+	} else {
+		var err error
+		client, err = relay.ParseAgentClient(command.client)
 		if err != nil {
 			return err
 		}

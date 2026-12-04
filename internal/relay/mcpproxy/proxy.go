@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"app/internal/relay"
 )
 
 type bearerTransport struct {
@@ -44,20 +46,20 @@ func Run(ctx context.Context, relayURL, token string) error {
 	return nil
 }
 
-func RunSecure(ctx context.Context, relayURL, token, client string, crypto CryptoHelper) error {
+func RunSecure(ctx context.Context, relayURL, token string, client relay.AgentClient, crypto CryptoHelper) error {
 	remote, err := ConnectRemote(ctx, relayURL, token)
 	if err != nil {
 		return err
 	}
 	defer remote.Close()
-	if client != "codex" && client != "claude" && client != "antigravity" {
+	if !client.Valid() {
 		return fmt.Errorf("unsupported secure bridge client %q", client)
 	}
 	agentName, err := authenticatedAgentName(ctx, remote)
 	if err != nil {
 		return fmt.Errorf("identify authenticated relay agent: %w", err)
 	}
-	crypto.AgentIdentity = client + ":" + agentName
+	crypto.AgentIdentity = string(client) + ":" + agentName
 
 	server, err := NewSecureForwardingServer(ctx, remote, crypto)
 	if err != nil {

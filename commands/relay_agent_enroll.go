@@ -42,6 +42,10 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 	if strings.TrimSpace(command.name) == "" || command.client == "" {
 		return errors.New("--name and --client are required")
 	}
+	client, err := relay.ParseAgentClient(command.client)
+	if err != nil {
+		return err
+	}
 	baseURL, err := enrollmentBaseURL(command.relayURL)
 	if err != nil {
 		return err
@@ -54,7 +58,7 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 	if err != nil {
 		return err
 	}
-	challenge, err := requestEnrollment(ctx, baseURL, command.name, command.client)
+	challenge, err := requestEnrollment(ctx, baseURL, command.name, client)
 	if err != nil {
 		return err
 	}
@@ -62,14 +66,14 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 	c.Linef("Ask the relay owner to approve code %s with: laravel relay:enrollment:approve --code %s", challenge.UserCode, challenge.UserCode)
 	c.Line("Waiting for owner approval. Press Ctrl+C to cancel this wait; the request expires in 15 minutes.")
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	pollClient := &http.Client{Timeout: 10 * time.Second}
 	for time.Now().Before(challenge.ExpiresAt) {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(2 * time.Second):
 		}
-		result, err := enrollmentStatus(ctx, client, baseURL, challenge)
+		result, err := enrollmentStatus(ctx, pollClient, baseURL, challenge)
 		if err != nil {
 			return err
 		}
@@ -88,12 +92,12 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 			if err != nil {
 				return err
 			}
-			agentIdentity := command.client + ":" + command.name
-			installationID, err = enrollclient.ConfigureWithStore(command.client, baseURL, result.Token.Secret, bridgePath, installationID, enrollclient.SystemCredentialStore{})
+			agentIdentity := string(client) + ":" + command.name
+			installationID, err = enrollclient.ConfigureWithStore(client, baseURL, result.Token.Secret, bridgePath, installationID, enrollclient.SystemCredentialStore{})
 			if err != nil {
 				return err
 			}
-			if err := enrollclient.InstallSkill(command.client); err != nil {
+			if err := enrollclient.InstallSkill(client); err != nil {
 				return err
 			}
 			fingerprint, err := initializeAgentMLS(ctx, cryptoHelperPath, installationID, agentIdentity)
@@ -163,8 +167,8 @@ type enrollmentResult struct {
 	} `json:"token,omitempty"`
 }
 
-func requestEnrollment(ctx context.Context, baseURL, name, client string) (enrollmentChallenge, error) {
-	data, _ := json.Marshal(map[string]string{"name": name, "client": client})
+func requestEnrollment(ctx context.Context, baseURL, name string, client relay.AgentClient) (enrollmentChallenge, error) {
+	data, _ := json.Marshal(map[string]string{"name": name, "client": string(client)})
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/agent-enrollments", bytes.NewReader(data))
 	if err != nil {
 		return enrollmentChallenge{}, err

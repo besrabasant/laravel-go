@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"app/internal/relay"
+
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -199,12 +201,12 @@ func TestLoadTokenRejectsInvalidInstallationIDBeforeStoreAccess(t *testing.T) {
 }
 
 func TestInstallSkillUsesEachClientsGlobalSkillDirectory(t *testing.T) {
-	for client, directory := range map[string]string{
-		"codex":       ".codex/skills/agent-relay",
-		"claude":      ".claude/skills/agent-relay",
-		"antigravity": ".gemini/config/skills/agent-relay",
+	for client, directory := range map[relay.AgentClient]string{
+		relay.ClientCodex:       ".codex/skills/agent-relay",
+		relay.ClientClaude:      ".claude/skills/agent-relay",
+		relay.ClientAntigravity: ".gemini/config/skills/agent-relay",
 	} {
-		t.Run(client, func(t *testing.T) {
+		t.Run(string(client), func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			if err := InstallSkill(client); err != nil {

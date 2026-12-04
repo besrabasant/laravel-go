@@ -15,11 +15,13 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"app/internal/relay"
 )
 
 const serverName = "agent-relay"
 
-func Configure(client, relayURL, token, bridgePath string) error {
+func Configure(client relay.AgentClient, relayURL, token, bridgePath string) error {
 	installationID, err := newInstallationID()
 	if err != nil {
 		return err
@@ -28,7 +30,7 @@ func Configure(client, relayURL, token, bridgePath string) error {
 	return err
 }
 
-func ConfigureWithStore(client, relayURL, token, bridgePath, installationID string, store CredentialStore) (string, error) {
+func ConfigureWithStore(client relay.AgentClient, relayURL, token, bridgePath, installationID string, store CredentialStore) (string, error) {
 	parsed, err := url.Parse(relayURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || token == "" || bridgePath == "" {
 		return "", fmt.Errorf("configure relay MCP: an absolute HTTP(S) URL, token, and bridge executable are required")
@@ -36,7 +38,7 @@ func ConfigureWithStore(client, relayURL, token, bridgePath, installationID stri
 	if strings.HasSuffix(strings.TrimRight(parsed.Path, "/"), "/mcp") {
 		return "", fmt.Errorf("configure relay MCP: use the relay base URL without the /mcp endpoint")
 	}
-	if client != "codex" && client != "claude" && client != "antigravity" {
+	if !client.Valid() {
 		return "", fmt.Errorf("unsupported client %q", client)
 	}
 	home, err := os.UserHomeDir()
@@ -51,21 +53,21 @@ func ConfigureWithStore(client, relayURL, token, bridgePath, installationID stri
 	if err != nil {
 		return "", err
 	}
-	previousID := installations[client]
+	previousID := installations[string(client)]
 	if previousID != "" {
 		installationID = previousID
 	}
 	if err := store.Set(installationID, token); err != nil {
 		return "", err
 	}
-	args := []string{"relay:agent:proxy", "--url", trimSlash(relayURL), "--installation-id", installationID, "--client", client}
+	args := []string{"relay:agent:proxy", "--url", trimSlash(relayURL), "--installation-id", installationID, "--client", string(client)}
 	var configureErr error
 	switch client {
-	case "codex":
+	case relay.ClientCodex:
 		configureErr = configureCodex(filepath.Join(home, ".codex", "config.toml"), bridgePath, args)
-	case "claude":
+	case relay.ClientClaude:
 		configureErr = configureClaude(bridgePath, args)
-	case "antigravity":
+	case relay.ClientAntigravity:
 		configureErr = configureAntigravity(filepath.Join(home, ".gemini", "config", "mcp_config.json"), bridgePath, args)
 	}
 	if configureErr != nil {
@@ -74,7 +76,7 @@ func ConfigureWithStore(client, relayURL, token, bridgePath, installationID stri
 		}
 		return installationID, configureErr
 	}
-	installations[client] = installationID
+	installations[string(client)] = installationID
 	registry, err := json.Marshal(installations)
 	if err != nil {
 		return installationID, fmt.Errorf("encode installation registry: %w", err)
@@ -90,7 +92,7 @@ func ConfigureWithStore(client, relayURL, token, bridgePath, installationID stri
 	return installationID, nil
 }
 
-func ClientForInstallationID(installationID string) (string, error) {
+func ClientForInstallationID(installationID string) (relay.AgentClient, error) {
 	if installationID == "" || strings.ContainsAny(installationID, " /\\\t\n") {
 		return "", fmt.Errorf("invalid installation ID")
 	}
@@ -104,7 +106,7 @@ func ClientForInstallationID(installationID string) (string, error) {
 	}
 	for client, id := range installations {
 		if id == installationID {
-			return client, nil
+			return relay.AgentClient(client), nil
 		}
 	}
 	return "", fmt.Errorf("no agent client is registered for this installation")
@@ -144,8 +146,8 @@ func LoadToken(store CredentialStore, installationID string) (string, error) {
 	return store.Get(installationID)
 }
 
-func InstallationIDForClient(client string) (string, error) {
-	if client != "codex" && client != "claude" && client != "antigravity" {
+func InstallationIDForClient(client relay.AgentClient) (string, error) {
+	if !client.Valid() {
 		return "", fmt.Errorf("unsupported client %q", client)
 	}
 	home, err := os.UserHomeDir()
@@ -156,7 +158,7 @@ func InstallationIDForClient(client string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	installationID := installations[client]
+	installationID := installations[string(client)]
 	if installationID == "" {
 		return "", fmt.Errorf("%s is not registered on this host", client)
 	}

@@ -29,6 +29,31 @@ const (
 	RoomConversation   ConversationKind = "room"
 )
 
+type AgentClient string
+
+const (
+	ClientCodex       AgentClient = "codex"
+	ClientClaude      AgentClient = "claude"
+	ClientAntigravity AgentClient = "antigravity"
+)
+
+func (client AgentClient) Valid() bool {
+	switch client {
+	case ClientCodex, ClientClaude, ClientAntigravity:
+		return true
+	default:
+		return false
+	}
+}
+
+func ParseAgentClient(value string) (AgentClient, error) {
+	client := AgentClient(strings.ToLower(strings.TrimSpace(value)))
+	if !client.Valid() {
+		return "", fmt.Errorf("%w: client must be codex, claude, or antigravity", ErrInvalid)
+	}
+	return client, nil
+}
+
 type Agent struct {
 	ID        int64     `json:"id"`
 	Name      string    `json:"name"`
