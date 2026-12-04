@@ -43,6 +43,14 @@ stable crate yet (`0.10.0-rc.1` is a release candidate). We therefore cannot
 upgrade the deployed client to that candidate under this project's release
 policy. Matching a provisional suite ID does not prove wire interoperability.
 
+Draft-08 assigns the requested `0x0022` suite ML-KEM-1024, ML-DSA-87,
+AES-256-GCM, and SHA-384. It is one of the draft's final three suites that use
+post-quantum signatures; the first eight draft suites use classical signatures
+and provide post-quantum confidentiality only. Draft-08 still depends on
+in-progress HPKE PQ and ML-DSA signature specifications. Thus, NIST-standardized
+algorithms in the implementation do not make the MLS suite definition, wire
+code point, or complete authentication construction standards-final.
+
 This implementation therefore has a PQ crypto path, but it is **not
 interoperable across independent implementations or standards-final enough to
 claim production post-quantum compliance**. Keep the interop failure explicit;
