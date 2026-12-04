@@ -26,10 +26,12 @@ AES-256-GCM, and SHA-384. ML-KEM and ML-DSA are standardized by [NIST FIPS
 203](https://csrc.nist.gov/pubs/fips/203/final) and [FIPS
 204](https://csrc.nist.gov/pubs/fips/204/final). However, the MLS suite
 definition remains the [IETF MLS PQ ciphersuites Internet-Draft](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/),
-and OpenMLS exposes it behind its draft feature. The current OpenMLS suite uses
-provisional code point `0x0907`; draft -08 requests `0x0022` for the matching
-SHA-384 suite. The algorithm parameters now match the draft, but the wire code
-point does not. This implementation therefore has a PQ crypto path, but it is
+and OpenMLS exposes it behind its draft feature. Draft -08 completed IETF Last
+Call on December 3, 2026 and is submitted to the IESG for Proposed Standard
+publication; it is not an RFC yet. The draft requests code point `0x0022` for
+this suite, while OpenMLS 0.9.2 still emits provisional code point `0x0907`.
+The algorithm parameters now match the draft, but the wire code point does
+not. This implementation therefore has a PQ crypto path, but it is
 **not yet interoperable or standards-final enough to claim production
 post-quantum compliance**. All participating agents must use a compatible
 implementation and draft revision. Do not silently fall back to the classical
@@ -39,7 +41,7 @@ FIPS 140 validation of the crypto provider.
 
 ## Implementation direction
 
-Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. OpenMLS is the current implementation candidate: its maintainers publish a Rust implementation and reported an independent SRLabs audit in 2026. Seven of eight findings had fixes merged for releases; one low severity finding was still being addressed in the audit report. Pin a reviewed fixed release and its compatible storage crate; do not use a release candidate. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state.
+Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. The Rust client pins OpenMLS 0.9.2. This includes upstream fixes for [malformed nested-extension denial of service](https://github.com/openmls/openmls/security/advisories/GHSA-gc79-23g3-8g52), [external-commit tree restoration](https://github.com/openmls/openmls/security/advisories/GHSA-94v4-rg25-x625), and [rejected-message ratchet handling](https://github.com/openmls/openmls/security/advisories/GHSA-p276-g3f3-wwgh). Updating the crate does not repair group state that was already affected by the external-commit issue; operators must identify and recreate any such groups before relying on their membership state. Pin the reviewed release and compatible supporting crates; do not use a release candidate. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state.
 
 The local Rust crypto crate under `client/crypto` exposes MLS group creation,
 signed-KeyPackage invitation, Welcome joining, membership Commit processing,
