@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -24,15 +25,15 @@ const autonomousRuntimeTimeout = 5 * time.Minute
 const antigravityRuntimeSettings = `{"permissions":{"allow":["mcp(agent-relay/who_am_i)","mcp(agent-relay/read_inbox)","mcp(agent-relay/read_conversation)","mcp(agent-relay/send_message)","mcp(agent-relay/acknowledge_message)"],"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","download_url(*)","unsandboxed(*)"]}}`
 
 // wakeAgentRuntime starts one noninteractive provider turn without exposing plaintext in argv.
-func wakeAgentRuntime(ctx context.Context, client relay.AgentClient, message autonomousMessage) error {
+func wakeAgentRuntime(ctx context.Context, bridge autonomousBridge, message autonomousMessage) error {
 	workingDirectory, err := createAutonomousWorkingDirectory()
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(workingDirectory)
-	executable, arguments := autonomousCommand(client, message, workingDirectory)
+	executable, arguments := autonomousCommand(bridge, message, workingDirectory)
 	if executable == "" {
-		return fmt.Errorf("no autonomous runtime for client %q", client)
+		return fmt.Errorf("no autonomous runtime for client %q", bridge.client)
 	}
 	runtimeContext, cancel := context.WithTimeout(ctx, autonomousRuntimeTimeout)
 	defer cancel()
@@ -61,11 +62,11 @@ func createAutonomousWorkingDirectory() (string, error) {
 }
 
 // autonomousCommand selects the installed noninteractive CLI for an agent.
-func autonomousCommand(client relay.AgentClient, message autonomousMessage, workingDirectory string) (string, []string) {
+func autonomousCommand(bridge autonomousBridge, message autonomousMessage, workingDirectory string) (string, []string) {
 	prompt := autonomousPrompt(message)
-	switch client {
+	switch bridge.client {
 	case relay.ClientCodex:
-		return "codex", codexAutonomousArguments(prompt, workingDirectory)
+		return "codex", codexAutonomousArguments(prompt, workingDirectory, bridge)
 	case relay.ClientClaude:
 		return "claude", claudeAutonomousArguments(prompt)
 	case relay.ClientAntigravity:
@@ -80,9 +81,35 @@ func antigravityAutonomousArguments(prompt string) []string {
 	return []string{"--prompt", prompt, "--mode", "plan", "--sandbox", "--output-format", "json", "--settings", antigravityRuntimeSettings}
 }
 
-// codexAutonomousArguments scopes the child process to its empty private workspace.
-func codexAutonomousArguments(prompt, workingDirectory string) []string {
-	return []string{"exec", "--cd", workingDirectory, "--skip-git-repo-check", "--sandbox", "read-only", prompt}
+// codexAutonomousArguments scopes reviewable MCP approvals to an empty private workspace.
+func codexAutonomousArguments(prompt, workingDirectory string, bridge autonomousBridge) []string {
+	arguments := []string{"exec", "--cd", workingDirectory, "--skip-git-repo-check", "--approve-for-me", "--ignore-user-config"}
+	arguments = append(arguments, "-c", "mcp_servers.agent-relay.command="+strconv.Quote(codexBridgeExecutablePath()))
+	arguments = append(arguments, "-c", codexMCPArguments(bridge))
+	arguments = append(arguments, "-c", "mcp_servers.agent-relay.enabled=true")
+	return append(arguments, prompt)
+}
+
+// codexBridgeExecutablePath matches the path used when enrollment installs the local bridge.
+func codexBridgeExecutablePath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "agent-relay"
+	}
+	if runtime.GOOS == "windows" {
+		return filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "AgentRelay", "agent-relay.exe")
+	}
+	return filepath.Join(home, ".local", "bin", "agent-relay")
+}
+
+// codexMCPArguments serializes the single approved relay bridge configuration.
+func codexMCPArguments(bridge autonomousBridge) string {
+	arguments := []string{"relay:agent:proxy", "--url", bridge.relayURL, "--installation-id=" + bridge.installationID, "--client", string(bridge.client)}
+	quoted := make([]string, len(arguments))
+	for index, argument := range arguments {
+		quoted[index] = strconv.Quote(argument)
+	}
+	return "mcp_servers.agent-relay.args=[" + strings.Join(quoted, ",") + "]"
 }
 
 // claudeAutonomousArguments keeps the child turn read-only except for relay tools.

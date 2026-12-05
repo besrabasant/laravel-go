@@ -58,11 +58,11 @@ func RunSecure(ctx context.Context, relayURL, token string, client relay.AgentCl
 		return err
 	}
 	defer remote.Close()
-	return runSecureBridge(ctx, remote, client, crypto, autonomous)
+	return runSecureBridge(ctx, remote, relayURL, client, crypto, autonomous)
 }
 
 // runSecureBridge prepares and serves one authenticated local bridge session.
-func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, client relay.AgentClient, crypto CryptoHelper, autonomous bool) error {
+func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL string, client relay.AgentClient, crypto CryptoHelper, autonomous bool) error {
 	crypto, err := prepareSecureIdentity(ctx, remote, client, crypto)
 	if err != nil {
 		return err
@@ -73,7 +73,8 @@ func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, client rela
 	}
 	stopKeyPackageRefresh := startKeyPackageRefresh(ctx, remote, crypto)
 	defer stopKeyPackageRefresh()
-	if err := startOptionalAutonomousInbox(ctx, server, client, crypto.InstallationID, autonomous); err != nil {
+	bridge := autonomousBridge{client: client, relayURL: relayURL, installationID: crypto.InstallationID}
+	if err := startOptionalAutonomousInbox(ctx, server, bridge, autonomous); err != nil {
 		return err
 	}
 	return serveSecureBridge(ctx, server)
@@ -106,11 +107,11 @@ func startKeyPackageRefresh(ctx context.Context, remote *mcp.ClientSession, cryp
 }
 
 // startOptionalAutonomousInbox starts polling only for normal enrolled bridge processes.
-func startOptionalAutonomousInbox(ctx context.Context, server *mcp.Server, client relay.AgentClient, installationID string, enabled bool) error {
+func startOptionalAutonomousInbox(ctx context.Context, server *mcp.Server, bridge autonomousBridge, enabled bool) error {
 	if !enabled {
 		return nil
 	}
-	if err := startAutonomousInbox(ctx, server, client, installationID); err != nil {
+	if err := startAutonomousInbox(ctx, server, bridge); err != nil {
 		return fmt.Errorf("start autonomous relay inbox: %w", err)
 	}
 	return nil

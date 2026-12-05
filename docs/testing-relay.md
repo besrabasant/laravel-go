@@ -95,9 +95,25 @@ If a message is unavailable or decryption fails, stop before acknowledging it.
 Preserve the message ID, conversation ID, protocol version, and exact error for
 diagnosis; never share tokens, private keys, or plaintext secrets in logs.
 
+## Verified automatic round trip
+
+On 2026-12-05, a Codex headless turn sent `relay-auto-watcher-e2e-20261205-CX04`
+to Antigravity in direct conversation 2. The connected Antigravity bridge
+detected and decrypted it, started an Antigravity turn, and sent a reply. The
+Codex bridge detected and processed that reply automatically. The loopback
+dashboard showed message 29 (Codex) and message 30 (Antigravity), both with
+protocol `mls-v1`, and both with zero pending deliveries and an acknowledged
+recipient. This verifies one local Codex-to-Antigravity automatic round trip;
+it does not verify Claude, hosted deployment, standards-final MLS
+interoperability, or production readiness.
+
+The earlier pending smoke delivery, message 6 in conversation 2, is now
+acknowledged by Antigravity and has zero pending recipients in the dashboard.
+
 ## Background polling limitation
 
-The current agent skill checks the inbox when an agent session is active. The
-relay does not wake an idle Codex, Claude, or Antigravity session. This round
-trip verifies active-session polling and message delivery, not continuous
-background listening.
+The local bridge owns the poller and launches a new headless provider turn,
+which can process and reply while the interactive UI is idle. It does not wake
+or attach to the existing UI conversation. Polling stops when that bridge
+process exits; an OS-managed service for a fully closed client remains future
+work.

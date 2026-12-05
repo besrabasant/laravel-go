@@ -13,15 +13,30 @@ import (
 // TestAutonomousCommandUsesEnrolledProviderCLIs checks all supported agent entry points.
 func TestAutonomousCommandUsesEnrolledProviderCLIs(t *testing.T) {
 	message := autonomousMessage{ID: 41, ConversationID: 9}
-	assertAutonomousExecutable(t, relay.ClientCodex, "codex", message)
-	assertAutonomousExecutable(t, relay.ClientClaude, "claude", message)
-	assertAutonomousExecutable(t, relay.ClientAntigravity, "agy", message)
+	assertAutonomousExecutable(t, autonomousBridge{client: relay.ClientCodex}, "codex", message)
+	assertAutonomousExecutable(t, autonomousBridge{client: relay.ClientClaude}, "claude", message)
+	assertAutonomousExecutable(t, autonomousBridge{client: relay.ClientAntigravity}, "agy", message)
+}
+
+// TestCodexRuntimeLimitsAutomaticApprovalsToAgentRelay checks background MCP scope.
+func TestCodexRuntimeLimitsAutomaticApprovalsToAgentRelay(t *testing.T) {
+	bridge := autonomousBridge{client: relay.ClientCodex, relayURL: "https://relay.example", installationID: "install-1"}
+	arguments := codexAutonomousArguments("relay prompt", t.TempDir(), bridge)
+	assertAutonomousArguments(t, arguments, "--approve-for-me", "--ignore-user-config", "agent-relay")
+	assertCodexMCPArguments(t, bridge)
+}
+
+// assertCodexMCPArguments checks the isolated bridge configuration uses local enrollment.
+func assertCodexMCPArguments(t *testing.T, bridge autonomousBridge) {
+	t.Helper()
+	arguments := codexMCPArguments(bridge)
+	assertAutonomousArguments(t, []string{arguments}, "https://relay.example", "install-1", "codex")
 }
 
 // assertAutonomousExecutable compares the executable selected for a registered agent.
-func assertAutonomousExecutable(t *testing.T, client relay.AgentClient, expected string, message autonomousMessage) {
+func assertAutonomousExecutable(t *testing.T, bridge autonomousBridge, expected string, message autonomousMessage) {
 	t.Helper()
-	actual, _ := autonomousCommand(client, message, t.TempDir())
+	actual, _ := autonomousCommand(bridge, message, t.TempDir())
 	if actual != expected {
 		t.Fatalf("autonomous executable = %q, want %q", actual, expected)
 	}

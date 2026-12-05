@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"app/internal/relay"
 )
 
 // errAutonomousMessageUnacknowledged distinguishes a safe refusal from a failed tool call.
@@ -40,12 +38,12 @@ func requireAutonomousAcknowledgement(messages []autonomousMessage, messageID in
 }
 
 // processAutonomousMessage retries provider failures and parks unacknowledged turns.
-func processAutonomousMessage(ctx context.Context, session *mcp.ClientSession, client relay.AgentClient, message autonomousMessage, statePath string, seen map[int64]time.Time) error {
+func processAutonomousMessage(ctx context.Context, session *mcp.ClientSession, bridge autonomousBridge, message autonomousMessage, statePath string, seen map[int64]time.Time) error {
 	seen[message.ID] = time.Now().Add(time.Minute)
 	if err := saveAutonomousState(statePath, seen); err != nil {
 		return err
 	}
-	if err := wakeAgentRuntime(ctx, client, message); err != nil {
+	if err := wakeAgentRuntime(ctx, bridge, message); err != nil {
 		return errors.Join(err, saveAutonomousState(statePath, seen))
 	}
 	return completeAutonomousTurn(ctx, session, message, statePath, seen)
