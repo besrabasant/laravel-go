@@ -120,6 +120,14 @@ suite `0x0001`, not that hybrid suite. It is therefore not a drop-in for the
 IETF ML-KEM MLS draft or a finalized IANA suite. This additional implementation
 does not close the PQ interoperability gate.
 
+An additional Rust candidate check on 2026-12-05 found that `mls-rs` labels its
+post-quantum suite constants as unofficial and assigns them private-use values
+(`65001` and above). That is not a finalized MLS PQ registration or a wire-
+compatible replacement for OpenMLS's IETF-draft suite. It is therefore not a
+production alternative for this requirement. See the [`mls-rs` cipher-suite
+source](https://docs.rs/mls-rs-core/latest/src/mls_rs_core/crypto/cipher_suite.rs.html)
+and the [IANA MLS registry](https://www.iana.org/assignments/mls).
+
 ## Implementation direction
 
 Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. The Rust client pins OpenMLS 0.9.2. This includes upstream fixes for [malformed nested-extension denial of service](https://github.com/openmls/openmls/security/advisories/GHSA-gc79-23g3-8g52), [external-commit tree restoration](https://github.com/openmls/openmls/security/advisories/GHSA-94v4-rg25-x625), and [rejected-message ratchet handling](https://github.com/openmls/openmls/security/advisories/GHSA-p276-g3f3-wwgh). Updating the crate does not repair group state that was already affected by the external-commit issue; operators must identify and recreate any such groups before relying on their membership state. Pin reviewed releases and compatible supporting crates; do not use a release candidate. OpenMLS 0.10.0 changes PQ KEM derivation and explicitly breaks PQ group compatibility with 0.9.x; its release candidate is not an acceptable production upgrade. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state.
