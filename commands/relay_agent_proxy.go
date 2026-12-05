@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package commands
 
 import (
@@ -12,53 +15,83 @@ import (
 	"app/internal/relay/mcpproxy"
 )
 
+// RelayAgentProxy configures and runs the local secure bridge command.
 type RelayAgentProxy struct {
 	relayURL, installationID, client string
+	disableAutonomous                bool // Disables the host-side polling worker.
 }
 
+// Name identifies this command in the Laravel for Go command registry.
 func (*RelayAgentProxy) Name() string { return "relay:agent:proxy" }
+
+// Description explains the purpose of the local credential-backed bridge.
 func (*RelayAgentProxy) Description() string {
 	return "Run the local credential-backed Agent Relay MCP bridge"
 }
+
+// Flags declares the endpoint and enrolled client settings for this bridge.
 func (command *RelayAgentProxy) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&command.relayURL, "url", "", "Relay base URL")
 	flags.StringVar(&command.installationID, "installation-id", "", "OS credential-store account identifier")
 	flags.StringVar(&command.client, "client", "", "Agent client: codex, claude, or antigravity")
+	flags.BoolVar(&command.disableAutonomous, "disable-autonomous", false, "Disable background inbox polling and automatic agent turns")
 }
 
+// Run starts the secure local MCP bridge and its optional autonomous poller.
 func (command *RelayAgentProxy) Run(ctx context.Context, _ *console.Console) error {
+	if err := command.validate(); err != nil {
+		return err
+	}
+	client, token, crypto, err := command.bridgeConfiguration()
+	if err != nil {
+		return err
+	}
+	return mcpproxy.RunSecure(ctx, command.relayURL, token, client, crypto, !command.disableAutonomous)
+}
+
+// validate rejects missing settings before reading credentials or starting processes.
+func (command *RelayAgentProxy) validate() error {
 	if command.relayURL == "" || command.installationID == "" {
 		return errors.New("--url and --installation-id are required")
 	}
-	var client relay.AgentClient
-	if command.client == "" {
-		var err error
-		client, err = enrollclient.ClientForInstallationID(command.installationID)
-		if err != nil {
-			return err
-		}
-	} else {
-		var err error
-		client, err = relay.ParseAgentClient(command.client)
-		if err != nil {
-			return err
-		}
+	return nil
+}
+
+// bridgeConfiguration loads the enrolled identity, token, and local MLS helper.
+func (command *RelayAgentProxy) bridgeConfiguration() (relay.AgentClient, string, mcpproxy.CryptoHelper, error) {
+	client, err := command.agentClient()
+	if err != nil {
+		return "", "", mcpproxy.CryptoHelper{}, err
 	}
 	token, err := enrollclient.LoadToken(enrollclient.SystemCredentialStore{}, command.installationID)
 	if err != nil {
-		return err
+		return "", "", mcpproxy.CryptoHelper{}, err
 	}
+	crypto, err := command.cryptoHelper()
+	return client, token, crypto, err
+}
+
+// agentClient resolves the client type from its explicit option or local registry.
+func (command *RelayAgentProxy) agentClient() (relay.AgentClient, error) {
+	if command.client == "" {
+		return enrollclient.ClientForInstallationID(command.installationID)
+	}
+	return relay.ParseAgentClient(command.client)
+}
+
+// cryptoHelper locates the Rust MLS helper and its encrypted database.
+func (command *RelayAgentProxy) cryptoHelper() (mcpproxy.CryptoHelper, error) {
 	helperPath, err := installAgentCryptoHelper()
 	if err != nil {
-		return err
+		return mcpproxy.CryptoHelper{}, err
 	}
 	databasePath, err := enrollclient.MLSDatabasePath(command.installationID)
 	if err != nil {
-		return err
+		return mcpproxy.CryptoHelper{}, err
 	}
-	return mcpproxy.RunSecure(ctx, command.relayURL, token, client, mcpproxy.CryptoHelper{
+	return mcpproxy.CryptoHelper{
 		Path:           helperPath,
 		InstallationID: command.installationID,
 		DatabasePath:   databasePath,
-	})
+	}, nil
 }

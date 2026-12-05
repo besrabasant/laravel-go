@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
+package mcpproxy
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/gofrs/flock"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"app/internal/relay"
+)
+
+// autonomousPollInterval bounds normal inbox detection latency for an open bridge.
+const autonomousPollInterval = 5 * time.Second
+
+// errAutonomousMessageUnacknowledged distinguishes a safe refusal from a failed tool call.
+// startAutonomousInbox adds a private polling client to the secure MCP server.
+func startAutonomousInbox(ctx context.Context, server *mcp.Server, client relay.AgentClient, installationID string) error {
+	if autonomousWorkerDisabled() {
+		return nil
+	}
+	lock, statePath, seen, err := prepareAutonomousWorker(installationID)
+	if err != nil || lock == nil {
+		return err
+	}
+	return connectAutonomousWorker(ctx, server, client, statePath, seen, lock)
+}
+
+// prepareAutonomousWorker acquires the per-installation lock and restores retry state.
+func prepareAutonomousWorker(installationID string) (*flock.Flock, string, map[int64]time.Time, error) {
+	lock, statePath, err := acquireAutonomousLock(installationID)
+	if err != nil || lock == nil {
+		return lock, statePath, nil, err
+	}
+	seen, err := loadAutonomousState(statePath)
+	if err != nil {
+		_ = lock.Unlock()
+		return nil, "", nil, err
+	}
+	return lock, statePath, seen, nil
+}
+
+// connectAutonomousWorker attaches a polling client and releases its lease on exit.
+func connectAutonomousWorker(ctx context.Context, server *mcp.Server, client relay.AgentClient, statePath string, seen map[int64]time.Time, lock *flock.Flock) error {
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		_ = lock.Unlock()
+		return fmt.Errorf("connect autonomous inbox client: %w", err)
+	}
+	go func() {
+		defer lock.Unlock()
+		runAutonomousInbox(ctx, serverSession, clientTransport, client, statePath, seen)
+	}()
+	return nil
+}
+
+// autonomousWorkerDisabled prevents a triggered agent process from spawning another watcher.
+func autonomousWorkerDisabled() bool {
+	return os.Getenv("AGENT_RELAY_AUTONOMOUS_CHILD") == "1"
+}
+
+// acquireAutonomousLock ensures one poller runs for each enrolled installation.
+func acquireAutonomousLock(installationID string) (*flock.Flock, string, error) {
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		return nil, "", fmt.Errorf("find local cache directory: %w", err)
+	}
+	path := filepath.Join(cacheDir, "agent-relay", "watcher", installationID+".lock")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, "", fmt.Errorf("create autonomous watcher directory: %w", err)
+	}
+	lock, err := tryAutonomousLock(path)
+	return lock, path + ".json", err
+}
+
+// tryAutonomousLock returns nil when another bridge process owns the watcher.
+func tryAutonomousLock(path string) (*flock.Flock, error) {
+	lock := flock.New(path)
+	locked, err := lock.TryLock()
+	if err != nil || !locked {
+		return nil, err
+	}
+	return lock, nil
+}
+
+// runAutonomousInbox keeps the durable inbox checked while the bridge is open.
+func runAutonomousInbox(ctx context.Context, serverSession *mcp.ServerSession, transport mcp.Transport, client relay.AgentClient, statePath string, seen map[int64]time.Time) {
+	defer serverSession.Close()
+	session, err := connectAutonomousClient(ctx, transport)
+	if err != nil {
+		slog.Error("connect autonomous relay inbox", "error", err)
+		return
+	}
+	defer session.Close()
+	processAutonomousInbox(ctx, session, client, statePath, seen)
+}
+
+// connectAutonomousClient connects a local MCP client to the secure bridge.
+func connectAutonomousClient(ctx context.Context, transport mcp.Transport) (*mcp.ClientSession, error) {
+	client := mcp.NewClient(&mcp.Implementation{Name: "agent-relay-autonomous-worker", Version: "1.0.0"}, nil)
+	return client.Connect(ctx, transport, nil)
+}
+
+// processAutonomousInbox polls until the host closes its MCP bridge.
+func processAutonomousInbox(ctx context.Context, session *mcp.ClientSession, client relay.AgentClient, statePath string, seen map[int64]time.Time) {
+	for ctx.Err() == nil {
+		pollAutonomousInbox(ctx, session, client, statePath, seen)
+		waitForAutonomousPoll(ctx)
+	}
+}
+
+// pollAutonomousInbox reads and decrypts pending messages through the secure tools.
+func pollAutonomousInbox(ctx context.Context, session *mcp.ClientSession, client relay.AgentClient, statePath string, seen map[int64]time.Time) {
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "read_inbox", Arguments: map[string]any{}})
+	if err != nil || result == nil || result.IsError {
+		logAutonomousPollFailure(err, result)
+		return
+	}
+	processAutonomousMessages(ctx, session, result, client, statePath, seen)
+}
+
+// logAutonomousPollFailure reports poll errors without including relay message contents.
+func logAutonomousPollFailure(err error, result *mcp.CallToolResult) {
+	if err != nil {
+		slog.Warn("poll autonomous relay inbox", "error", err)
+		return
+	}
+	if result == nil || result.IsError {
+		slog.Warn("poll autonomous relay inbox", "error", "secure inbox tool returned an error")
+	}
+}
+
+// processAutonomousMessages starts a provider turn for each new decrypted message.
+func processAutonomousMessages(ctx context.Context, session *mcp.ClientSession, result *mcp.CallToolResult, client relay.AgentClient, statePath string, seen map[int64]time.Time) {
+	messages := autonomousMessages(result)
+	for _, message := range messages {
+		if message.Protocol != "mls-v1-decrypted" || !autonomousMessageReady(message, seen) {
+			continue
+		}
+		if err := processAutonomousMessage(ctx, session, client, message, statePath, seen); err != nil {
+			slog.Warn("process autonomous relay message", "message_id", message.ID, "error", err)
+		}
+	}
+	pruneAutonomousState(seen, messages)
+	if err := saveAutonomousState(statePath, seen); err != nil {
+		slog.Warn("save autonomous relay state", "error", err)
+	}
+}
+
+// waitForAutonomousPoll waits until the next inbox reconciliation or cancellation.
+func waitForAutonomousPoll(ctx context.Context) {
+	timer := time.NewTimer(autonomousPollInterval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+}

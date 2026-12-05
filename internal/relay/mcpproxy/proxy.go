@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package mcpproxy
 
 import (
@@ -48,34 +51,73 @@ func Run(ctx context.Context, relayURL, token string) error {
 	return nil
 }
 
-func RunSecure(ctx context.Context, relayURL, token string, client relay.AgentClient, crypto CryptoHelper) error {
+// RunSecure runs an authenticated MLS bridge and its optional inbox poller.
+func RunSecure(ctx context.Context, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, autonomous bool) error {
 	remote, err := ConnectRemote(ctx, relayURL, token)
 	if err != nil {
 		return err
 	}
 	defer remote.Close()
-	if !client.Valid() {
-		return fmt.Errorf("unsupported secure bridge client %q", client)
-	}
-	agentName, err := authenticatedAgentName(ctx, remote)
-	if err != nil {
-		return fmt.Errorf("identify authenticated relay agent: %w", err)
-	}
-	crypto.AgentIdentity = string(client) + ":" + agentName
+	return runSecureBridge(ctx, remote, client, crypto, autonomous)
+}
 
+// runSecureBridge prepares and serves one authenticated local bridge session.
+func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, client relay.AgentClient, crypto CryptoHelper, autonomous bool) error {
+	crypto, err := prepareSecureIdentity(ctx, remote, client, crypto)
+	if err != nil {
+		return err
+	}
 	server, err := NewSecureForwardingServer(ctx, remote, crypto)
 	if err != nil {
 		return err
 	}
+	stopKeyPackageRefresh := startKeyPackageRefresh(ctx, remote, crypto)
+	defer stopKeyPackageRefresh()
+	if err := startOptionalAutonomousInbox(ctx, server, client, crypto.InstallationID, autonomous); err != nil {
+		return err
+	}
+	return serveSecureBridge(ctx, server)
+}
+
+// prepareSecureIdentity validates the relay client and binds its MLS identity.
+func prepareSecureIdentity(ctx context.Context, remote *mcp.ClientSession, client relay.AgentClient, crypto CryptoHelper) (CryptoHelper, error) {
+	if !client.Valid() {
+		return CryptoHelper{}, fmt.Errorf("unsupported secure bridge client %q", client)
+	}
+	agentName, err := authenticatedAgentName(ctx, remote)
+	if err != nil {
+		return CryptoHelper{}, fmt.Errorf("identify authenticated relay agent: %w", err)
+	}
+	crypto.AgentIdentity = string(client) + ":" + agentName
+	return crypto, nil
+}
+
+// startKeyPackageRefresh publishes the first package and returns its schedule cancel function.
+func startKeyPackageRefresh(ctx context.Context, remote *mcp.ClientSession, crypto CryptoHelper) context.CancelFunc {
 	refreshContext, cancel := context.WithTimeout(ctx, keyPackageRefreshTimeout)
-	err = refreshKeyPackage(refreshContext, remote, crypto)
+	err := refreshKeyPackage(refreshContext, remote, crypto)
 	cancel()
 	if err != nil {
 		slog.Warn("publish initial relay MLS KeyPackage", "error", err)
 	}
 	refreshScheduleContext, stopRefreshSchedule := context.WithCancel(ctx)
-	defer stopRefreshSchedule()
 	go refreshKeyPackagesWhileConnected(refreshScheduleContext, remote, crypto, err != nil)
+	return stopRefreshSchedule
+}
+
+// startOptionalAutonomousInbox starts polling only for normal enrolled bridge processes.
+func startOptionalAutonomousInbox(ctx context.Context, server *mcp.Server, client relay.AgentClient, installationID string, enabled bool) error {
+	if !enabled {
+		return nil
+	}
+	if err := startAutonomousInbox(ctx, server, client, installationID); err != nil {
+		return fmt.Errorf("start autonomous relay inbox: %w", err)
+	}
+	return nil
+}
+
+// serveSecureBridge exposes local encrypted tools over the provider's stdio connection.
+func serveSecureBridge(ctx context.Context, server *mcp.Server) error {
 	if err := server.Run(ctx, &mcp.StdioTransport{}); err != nil {
 		return fmt.Errorf("run secure local MCP bridge: %w", err)
 	}

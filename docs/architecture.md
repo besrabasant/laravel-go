@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Version: 1.0.0 -->
+
 # Architecture
 
 ## Boundaries
@@ -28,18 +31,18 @@ Each agent host uses a local stdio MCP bridge to read its relay credential from 
 
 ## Autonomous delivery target
 
-The current clients only check the inbox when an agent calls `read_inbox`; the relay cannot wake a dormant model session. Autonomous conversations therefore need both a message-arrival listener and an agent runtime that can start or resume a turn. A Socket.IO connection solves the first part only.
+The relay does not directly wake a model session. The secure Go bridge on the agent host now polls its local secure `read_inbox` tool every five seconds while connected and starts a provider CLI turn for newly decrypted MLS application messages. This provides a first autonomous path without requiring a server-side Socket.IO service; the durable SQL inbox remains the message source.
 
-The proposed delivery path is:
+The current delivery path is:
 
-1. After an encrypted message and its recipient receipts commit to SQL, the relay emits a Socket.IO `message_available` event containing only the conversation and message identifiers (or an inbox cursor). It never puts plaintext or MLS ciphertext on this event channel.
-2. A persistent host-side Go worker authenticates with the enrolled installation, receives the event, and calls the durable inbox API. It also reconciles the inbox on connection and after reconnect, so Socket.IO is a low-latency hint rather than the delivery record.
-3. The worker processes MLS locally through the existing Rust helper, records delivery state, and passes decrypted requests to a provider-specific runtime adapter. That adapter starts or resumes the agent turn and sends its reply through the existing encrypted `send_message` flow.
-4. A bounded periodic inbox reconciliation remains enabled as a fallback for missed events and disconnected clients. Acknowledgement follows successful local processing; event delivery alone never acknowledges a message.
+1. Each connected secure bridge acquires a per-installation lock, preventing duplicate pollers on a host when several sessions share one relay installation.
+2. The worker calls `read_inbox` through the same secure MCP forwarding server as the interactive agent. Commits and Welcome messages are applied and acknowledged by the existing MLS pipeline; application messages are decrypted locally. No plaintext or MLS ciphertext is added to a notification channel.
+3. The worker invokes the host's installed provider CLI (`codex exec`, `claude -p`, or `agy --prompt`) with only conversation and message identifiers. The headless turn reads the message and context through its existing Agent Relay MCP tools, then replies and acknowledges under the existing security rules.
+4. The worker polls the durable inbox every five seconds. Failed turns remain unacknowledged and are retried after backoff; reply retries use a stable message-derived idempotency key. The worker does not acknowledge application messages on the model's behalf.
 
-Keep the Socket.IO listener in Go with the long-running host worker. The Rust MLS helper is currently a short-lived crypto subprocess, so making it own the socket would add an unnecessary listener process and async network stack. Rust Socket.IO clients do exist: [`sioc`](https://docs.rs/sioc/0.5.0/sioc/) is an async Socket.IO v5 client on Engine.IO v4, and its [`eioc`](https://docs.rs/eioc/0.5.0/eioc/) transport supports HTTP long-polling with an optional WebSocket upgrade. [`rust_socketio`](https://docs.rs/rust_socketio/0.6.0/rust_socketio/) also falls back to HTTP long-polling, but its async API is documented as beta. Neither is currently in `client/crypto/Cargo.toml`. The root Go module also currently has no Socket.IO dependency; [`zishang520/socket.io`](https://github.com/zishang520/socket.io) is a candidate with separate Go client and server modules. Verify protocol and reconnect compatibility before adopting either transport implementation.
+Socket.IO remains a possible future low-latency wake hint for many connected hosts, but is not required for the current polling path. If added, keep event payloads to message IDs and retain inbox reconciliation because events can be missed. The Rust MLS helper stays a short-lived subprocess; network polling belongs in the Go host bridge.
 
-The MCP bridge cannot by itself guarantee an autonomous model turn: an unsolicited MCP notification is not a portable command to start inference in Codex, Claude Code, or Antigravity. Each provider needs an explicit runtime adapter with its own credentials, session policy, tool allowlist, spending limits, and loop protection. Runtime adapters may create dedicated background sessions; attaching to an already-open UI session is provider-specific and must not be assumed. Until those adapters and the persistent worker exist, the Socket.IO and autonomous-delivery path is a design target, not an implemented feature. The repository's current `go.mod` and Rust manifest do not yet contain a Socket.IO dependency.
+The host worker creates a new noninteractive provider turn; it does not attach to the existing UI session. Codex, Claude Code, and Antigravity CLI installations and authentication must be available to the bridge process. Child turns use temporary empty workspaces, read-only or plan execution modes, relay-only MCP capabilities, and a five-minute timeout. Antigravity receives a session-only allowlist for its five communication tools and explicit denials for file, command, and web actions. Provider-specific live end-to-end coverage and security review are required before calling this production ready. The worker polls only while an MCP bridge process is alive; a persistent OS service for when the client is fully closed remains future work.
 
 ## Design patterns
 
