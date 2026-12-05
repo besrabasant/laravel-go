@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package feature_test
 
 import (
@@ -18,7 +21,7 @@ import (
 )
 
 func TestAgentsExchangeMessagesWithAtLeastOnceAcknowledgements(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 
 	sender, senderToken, err := service.CreateAgent(client.Context(), "Codex")
@@ -92,7 +95,7 @@ func TestAgentsExchangeMessagesWithAtLeastOnceAcknowledgements(t *testing.T) {
 }
 
 func TestMembershipRemovalIsAtomicAndStopsFutureDelivery(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	owner, _, err := service.CreateAgent(client.Context(), "Removal Owner")
 	if err != nil {
@@ -141,7 +144,7 @@ func TestMembershipRemovalIsAtomicAndStopsFutureDelivery(t *testing.T) {
 }
 
 func TestEncryptedMessagesAreStoredAsOpaqueCiphertext(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	sender, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -190,7 +193,7 @@ func TestEncryptedMessagesAreStoredAsOpaqueCiphertext(t *testing.T) {
 }
 
 func TestMLSKeyPackagesAreConversationScopedAndConsumedOnce(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	requester, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -250,7 +253,7 @@ func TestMLSKeyPackagesAreConversationScopedAndConsumedOnce(t *testing.T) {
 }
 
 func TestExpiredConsumedKeyPackageRequestRecoversWithReplacementPackage(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	requester, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -295,7 +298,7 @@ func TestExpiredConsumedKeyPackageRequestRecoversWithReplacementPackage(t *testi
 }
 
 func TestReplacingMLSKeyPackageClearsOnlyUnusedPackages(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	requester, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -345,7 +348,7 @@ func TestReplacingMLSKeyPackageClearsOnlyUnusedPackages(t *testing.T) {
 }
 
 func TestMLSKeyPackageExpiresAndCanBePruned(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	target, _, err := service.CreateAgent(client.Context(), "Claude Code")
 	if err != nil {
@@ -366,7 +369,7 @@ func TestMLSKeyPackageExpiresAndCanBePruned(t *testing.T) {
 }
 
 func TestAgentEnrollmentRequiresApprovalAndIssuesOneTimeToken(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	enrollment := services.From(client.Context()).Enrollment
 	challenge, err := enrollment.Request(client.Context(), "Claude Code", "claude")
 	if err != nil {
@@ -392,7 +395,7 @@ func TestAgentEnrollmentRequiresApprovalAndIssuesOneTimeToken(t *testing.T) {
 }
 
 func TestApprovedEnrollmentReusesNamedAgentIdentityAndRejectsOtherRequests(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	enrollment := services.From(client.Context()).Enrollment
 	prior, _, err := services.From(client.Context()).Relay.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -424,7 +427,7 @@ func TestApprovedEnrollmentReusesNamedAgentIdentityAndRejectsOtherRequests(t *te
 }
 
 func TestAgentTokenListingOmitsSecretsAndTracksRevocation(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	agent, first, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -455,7 +458,7 @@ func TestAgentTokenListingOmitsSecretsAndTracksRevocation(t *testing.T) {
 }
 
 func TestEnrollmentHTTPAPIStartsDeviceFlow(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	response := client.PostJSON("/api/agent-enrollments", map[string]string{"name": "Antigravity", "client": "antigravity"}).
 		AssertCreated().AssertJSONPathWhere("user_code", func(value string) bool { return value != "" })
 	challenge := response.JSON[struct {
@@ -468,7 +471,7 @@ func TestEnrollmentHTTPAPIStartsDeviceFlow(t *testing.T) {
 }
 
 func TestNewEnrollmentPrunesOldRegistrationArtifacts(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	enrollment := services.From(client.Context()).Enrollment
 	old, err := enrollment.Request(client.Context(), "Claude Code", "claude")
 	if err != nil {
@@ -484,7 +487,7 @@ func TestNewEnrollmentPrunesOldRegistrationArtifacts(t *testing.T) {
 }
 
 func TestConversationHistoryUsesBackwardPaginationAndChecksMembership(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	sender, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -535,7 +538,7 @@ func TestConversationHistoryUsesBackwardPaginationAndChecksMembership(t *testing
 }
 
 func TestConversationHistoryNormalizesNullCiphertextFromLegacyRows(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	sender, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -571,7 +574,7 @@ func TestConversationHistoryNormalizesNullCiphertextFromLegacyRows(t *testing.T)
 }
 
 func TestMessagePurgeCommandPreviewsAndDeletesBeforeCutoff(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	sender, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -621,7 +624,7 @@ func TestMessagePurgeCommandPreviewsAndDeletesBeforeCutoff(t *testing.T) {
 }
 
 func TestMCPExposesAuthenticatedRelayTools(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	agent, token, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -707,7 +710,7 @@ func TestMCPExposesAuthenticatedRelayTools(t *testing.T) {
 }
 
 func TestRelayConversationRequiresMembership(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 
 	first, _, err := service.CreateAgent(client.Context(), "Codex")

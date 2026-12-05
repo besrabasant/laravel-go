@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package services
 
 import (
@@ -12,19 +15,21 @@ import (
 	"app/internal/relay/sqlstore"
 )
 
+// Services contains application-wide relay services provided to request contexts.
 type Services struct {
 	Relay      *relay.Service
 	MCP        http.Handler
 	Enrollment *relay.EnrollmentService
 }
 
-func New(_ *config.Env, _ *laravel.App) Services {
-	store := sqlstore.New()
-	relayService := relay.New(store, store, store, store, store)
+// NewApplicationServices builds the relay service and its infrastructure adapters.
+func NewApplicationServices(_ *config.Env, _ *laravel.App) Services {
+	store := sqlstore.NewSQLStore()
+	relayService := relay.NewRelayService(store, store, store, store, store)
 	enrollmentService := relay.NewEnrollmentService(store)
 	return Services{
 		Relay:      relayService,
-		MCP:        mcpserver.New(relayService),
+		MCP:        mcpserver.NewMCPServer(relayService),
 		Enrollment: enrollmentService,
 	}
 }

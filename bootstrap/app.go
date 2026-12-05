@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package bootstrap
 
 import (
@@ -51,7 +54,7 @@ func Options() laravel.Options {
 		Listeners: listeners.All,
 		Jobs:      jobs.All,
 
-		Services: laravel.BuildServices(services.New),
+		Services: laravel.BuildServices(services.NewApplicationServices),
 	}
 }
 

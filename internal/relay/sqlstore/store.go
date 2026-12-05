@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package sqlstore
 
 import (
@@ -14,9 +17,11 @@ import (
 	"app/internal/relay"
 )
 
+// Store implements the relay persistence ports using the application's SQL database.
 type Store struct{}
 
-func New() *Store {
+// NewSQLStore constructs the SQL persistence adapter for relay operations.
+func NewSQLStore() *Store {
 	return &Store{}
 }
 

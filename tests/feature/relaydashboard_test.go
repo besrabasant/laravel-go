@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package feature_test
 
 import (
@@ -9,7 +12,7 @@ import (
 )
 
 func TestRelayDashboardShowsMetadataWithoutMessageContents(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	sender, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -31,6 +34,6 @@ func TestRelayDashboardShowsMetadataWithoutMessageContents(t *testing.T) {
 }
 
 func TestRelayDashboardRejectsNonLoopbackClients(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	client.WithIP("203.0.113.7").Get("/relay").AssertNotFound()
 }

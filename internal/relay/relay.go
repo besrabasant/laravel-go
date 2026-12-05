@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package relay
 
 import (
@@ -146,6 +149,7 @@ type MembershipStore interface {
 	RemoveMember(context.Context, Message, int64) (Message, error)
 }
 
+// Service coordinates relay operations across agent, conversation, and message stores.
 type Service struct {
 	agents        AgentStore
 	conversations ConversationStore
@@ -154,7 +158,8 @@ type Service struct {
 	memberships   MembershipStore
 }
 
-func New(agents AgentStore, conversations ConversationStore, messages MessageStore, keyPackages KeyPackageStore, memberships MembershipStore) *Service {
+// NewRelayService constructs the application service from its storage ports.
+func NewRelayService(agents AgentStore, conversations ConversationStore, messages MessageStore, keyPackages KeyPackageStore, memberships MembershipStore) *Service {
 	return &Service{agents: agents, conversations: conversations, messages: messages, keyPackages: keyPackages, memberships: memberships}
 }
 
