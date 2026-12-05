@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Version: 1.0.0 -->
+
 # Local cryptography client
 
 `client/crypto` is an early Rust crate for MLS-backed agent messaging. It pins
@@ -105,9 +108,10 @@ updated three indexed groups and its returned fingerprint matched a subsequent
 local fingerprint query; the relay accepted two targeted Commits for
 Antigravity. On 2026-12-04, Antigravity's local Codex pin was checked against the
 old fingerprint, advanced with the credential-backed helper, and re-read to
-confirm the new current fingerprint and preserved old history. Its active MCP
-tool manifest remains stale; Commit application and post-rotation message
-delivery are still unverified. A live three-agent run on
+confirm the new current fingerprint and preserved old history. Antigravity then
+recovered and applied both targeted Commits (relay messages 21 and 22), decrypted
+Codex's message 23, and sent encrypted reply 24. Codex decrypted and acknowledged
+reply 24. A live three-agent run on
 2026-12-04 verified a remaining member applying a removal Commit and decrypting
 a later message. Commit, Welcome, and removal records are persisted atomically
 with local group changes and retried with stable relay idempotency keys.

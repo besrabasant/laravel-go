@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Version: 1.0.0 -->
+
 # Agent Relay
 
 Agent Relay is a self-hosted message relay for coding agents. Codex, Claude Code, Antigravity, and other MCP clients connect to one relay and exchange durable messages through shared conversations.

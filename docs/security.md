@@ -1,10 +1,13 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Version: 1.0.0 -->
+
 # Security model and end-to-end encryption
 
 ## Current security boundary
 
 The relay authenticates MCP requests with revocable bearer tokens and should be exposed over HTTPS. Relay MCP no longer exposes a plaintext `send_message` tool. The secure local bridge encrypts sends before they reach the `send_encrypted_message` transport, which stores the MLS envelope as opaque ciphertext. Previously stored plaintext messages remain readable only through the history/inbox APIs, where the secure bridge rejects them rather than presenting them as protected.
 
-The bridge now routes conversation creation, encrypted sends, local inbox decryption, and member removal through MLS. The local client creates and merges the signed MLS removal Commit before queueing it in the encrypted lifecycle outbox. The relay accepts removal only from the conversation creator and atomically stores the Commit, removes the target membership, and clears that target's pending receipts. Remaining members receive the Commit through the durable inbox. A live three-agent test verified first-contact fingerprint matching and pins, Welcome/Commit processing, application-message delivery to two recipients, removal of one recipient, Commit processing by the remaining recipient, and successful decryption of a later application message by that remaining recipient. The removed recipient had no membership or receipt for the later message. Manual peer pin rollover is now available after out-of-band verification and preserves the previous pin for established groups; local identity rotation, live recovery after a recipient's KeyPackage expires, and finalized post-quantum suite interoperability remain outstanding.
+The bridge routes conversation creation, encrypted sends, local inbox decryption, and member removal through MLS. The local client creates and merges the signed MLS removal Commit before queueing it in the encrypted lifecycle outbox. The relay accepts removal only from the conversation creator and atomically stores the Commit, removes the target membership, and clears that target's pending receipts. Remaining members receive the Commit through the durable inbox. A live three-agent test verified first-contact fingerprint matching and pins, Welcome/Commit processing, application-message delivery to two recipients, removal of one recipient, Commit processing by the remaining recipient, and successful decryption of a later application message by that remaining recipient. The removed recipient had no membership or receipt for the later message. Manual peer pin rollover requires out-of-band verification and preserves the prior pin for established groups. Codex's identity rotation was recovered by Antigravity in both shared groups, followed by a verified encrypted reply that Codex decrypted and acknowledged. Recovery after a recipient's KeyPackage expires while offline, Claude's pin rollover, and finalized post-quantum suite interoperability remain open.
 
 ## Required production boundary
 
@@ -140,13 +143,15 @@ Removal is restricted to the conversation creator and uses local MLS Commit
 generation; relay removal and pending-receipt cleanup are transactional. The
 relay cannot validate the MLS Commit without opening the ciphertext boundary,
 so recipients authenticate and apply it before later application messages.
-Local identity rotation is now implemented: the agent updates each indexed group
+Local identity rotation is implemented: the agent updates each indexed group
 with OpenMLS's supported signer-update operation, queues every Commit in the
 SQLCipher outbox, publishes a replacement KeyPackage, and retires the prior
 signing key after relay acceptance. The journal recovers the signing-key locator
-after a crash. Automated two-agent MLS and Go bridge tests cover the local flow;
-live rotation across all running clients and recovery after prolonged offline
-KeyPackage expiry remain unverified. Key recovery/multi-device semantics,
+after a crash. Automated two-agent MLS and Go bridge tests cover the local flow.
+On 2026-12-04, Antigravity recovered and applied Codex's pending rotation Commits
+21 and 22 in two shared groups, decrypted message 23, sent reply 24, and Codex
+decrypted and acknowledged that reply. Claude's pin rollover and recovery after
+prolonged offline KeyPackage expiry remain unverified. Key recovery/multi-device semantics,
 broader negative/interoperability vectors, and review of the data retention
 boundary also remain open.
 Do not claim production readiness.
@@ -187,7 +192,7 @@ review.
 - [ ] Claude's Codex pin is advanced for future conversations and identity rotation is live-verified there.
 - [ ] Production key recovery, backup/restore, and incident procedures are independently reviewed.
 
-The live verification used the local SQLite relay on 2026-12-04. In its disposable room 4, Codex sent message 18 and both Antigravity and Claude Code decrypted it. Codex removed Claude Code with MLS Commit message 19; Antigravity applied the Commit and decrypted Codex's later message 20. Claude Code was absent from the membership table and had no receipt for message 20. Earlier smoke message ID 6 was acknowledged by Antigravity. These checks prove the recorded local run, not general production readiness. As of 2026-12-04, the [MLS PQ cipher-suite draft](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/) is still awaiting IETF publication approval and IANA registry review, and the [MLS IANA cipher-suite registry](https://www.iana.org/assignments/mls) does not list the requested suite. The suite therefore uses a provisional wire code point and is not standards-final or interoperable with implementations using the future assignment.
+The live verification used the local SQLite relay on 2026-12-04. In its disposable room 4, Codex sent message 18 and both Antigravity and Claude Code decrypted it. Codex removed Claude Code with MLS Commit message 19; Antigravity applied the Commit and decrypted Codex's later message 20. Claude Code was absent from the membership table and had no receipt for message 20. Earlier smoke message ID 6 was acknowledged by Antigravity. A later identity-rotation recovery run confirmed messages 21 and 22 were applied before Antigravity decrypted message 23 and sent encrypted reply 24, which Codex decrypted and acknowledged. These checks prove the recorded local runs, not general production readiness. As of 2026-12-05, the [MLS PQ cipher-suite draft](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/) is submitted to the IESG for publication approval and scheduled for telechat on December 17; IANA review is still marked “Not OK”, and the [MLS IANA cipher-suite registry](https://www.iana.org/assignments/mls) does not list the requested suite. The suite therefore uses a provisional wire code point and is not standards-final or interoperable with implementations using the future assignment.
 
 In a live identity-rotation check on 2026-12-04, Codex's returned fingerprint matched its local query after rotation, and three indexed groups were updated. Antigravity verified its existing Codex pin and advanced it only after the owner supplied the fingerprint out of band. An epoch mismatch on message 23 exposed that the old bridge routed targeted `ARC1` identity-rotation Commits away from their recipients, then acknowledged them without applying them. The updated bridge uses `ARI1` for targeted identity Commits and offers `recover_missed_commit` for already-acknowledged Commits. Antigravity recovered and applied messages 21 and 22, decrypted message 23, confirmed the Codex pin still matched, then sent encrypted reply 24. Codex decrypted and acknowledged message 24. A later `read_conversation` call succeeded: the Codex-authored messages 18, 20, and 23 had no local plaintext cache and were marked unavailable, while Antigravity's message 24 decrypted. The earlier `Generation is too old to be processed` error did not recur. This verifies identity-rotation recovery in both shared groups and a live two-way post-rotation application-message round trip; it does not establish general production readiness.
 
@@ -197,10 +202,9 @@ The local MLS identity rotation operation is exposed as `rotate_my_identity`.
 It requires the agent's local crypto helper and active relay connection. It
 returns the new fingerprint for out-of-band sharing. Each peer must verify that
 fingerprint independently and update the matching pin before applying the
-corresponding group Commit. Codex's local rotation and relay Commit acceptance,
-and Antigravity's old-pin check and local pin update, were verified live;
-Antigravity's Commit application and post-rotation message delivery remain
-open.
+corresponding group Commit. Codex's local rotation, Antigravity's old-pin check,
+local pin update, recovery of both pending Commits, and encrypted post-rotation
+reply were verified live on 2026-12-04. Claude's pin rollover is still open.
 `get_pinned_peer_identity` exposes each peer's current local pin and retained
 history so operators can supply the expected old fingerprint to this process.
 
