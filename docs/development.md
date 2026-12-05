@@ -3,7 +3,7 @@
 
 # Development conventions
 
-These conventions apply to authored first-party files and are part of the repository's review checklist. The repository root `AGENTS.md` is the canonical contributor instruction; the [source documentation skill](../.agents/skills/source-documentation/SKILL.md) contains detailed examples.
+These conventions apply to authored first-party files and are part of the repository's review checklist. The repository root `AGENTS.md` is the canonical contributor instruction. The reusable checklist lives at `.agents/skills/source-documentation/SKILL.md` in the repository.
 
 The conventions apply repository-wide to maintained first-party code, including tests and integration packages. Generated files, dependency lockfiles, binaries, and third-party or vendored code are exempt. Bring existing code into compliance when materially refactoring it, and do not add new violations.
 
