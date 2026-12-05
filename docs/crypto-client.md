@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Version: 1.0.0 -->
+
 # Local cryptography client
 
 `client/crypto` is an early Rust crate for MLS-backed agent messaging. It pins
@@ -18,6 +21,25 @@ plaintext inbox items are rejected without acknowledgement. The relay receives
 only opaque MLS payloads through this bridge. See the [security model](security.md)
 for remaining limitations; this does not yet satisfy the production-readiness
 or post-quantum compliance requirements.
+
+Lifecycle envelopes use local `ARW1`/`ARC1`/`ARI1` framing to route Welcome,
+membership Commit, and targeted identity-rotation Commit data. This framing is
+not cryptographic and must not be confused with MLS authentication. The bridge
+applies a targeted identity Commit on the recipient and provides
+`recover_missed_commit` to repair a Commit that an older bridge acknowledged
+without applying. Recovery checks the target and applies the MLS Commit locally
+before acknowledging it again.
+
+For conversation history, the sender reads its own accepted messages from a
+plaintext cache protected by the local SQLCipher database; it does not try to
+process its outbound MLS ratchet ciphertext as an inbound message. The bridge
+checks the stored ciphertext hash before returning that cached text. Outbound
+messages created before this cache existed, and messages whose local cache is
+missing or mismatched, are returned with an unavailable-history status and no
+plaintext rather than aborting the whole history page. Because the cache is
+written after the relay accepts a message, a client crash in that interval can
+leave the relay with ciphertext that this installation cannot show as history.
+The relay cannot recover that plaintext.
 
 ## Build and verify
 
@@ -49,7 +71,7 @@ The first run must have an unlocked OS credential store. Headless Linux hosts
 without Secret Service fail closed; an embedding host can implement
 `SecretStore` for a reviewed KMS or secret manager. There is no plaintext file
 or environment-variable fallback. Losing or deleting the key makes local MLS
-state unreadable; rotation and recovery workflows are not implemented yet.
+state unreadable; storage-key backup and restore are not implemented yet.
 
 The enrollment command invokes this crate to create an identity and publish its
 first KeyPackage. The Go bridge discovers the authenticated relay agent name at
@@ -61,9 +83,47 @@ Welcome and Commit payloads so inbox polling can route those MLS messages to
 the right local operation. These prefixes are delivery metadata, not a custom
 cryptographic protocol. The client persists a random KeyPackage request ID in
 SQLCipher before retrieving the package; interrupted invitations resume during
-the next inbox read or conversation creation. KeyPackage fingerprint
-verification, membership removal, recovery after remaining offline beyond
-KeyPackage expiry, and multi-device behavior are still incomplete. Commit and
-Welcome records are persisted atomically with local group changes and retried
-with stable relay idempotency keys. The IETF PQ MLS suite is draft-only, so
-this implementation is not production-ready or post-quantum compliant.
+the next inbox read or conversation creation. The secure bridge replaces the
+client's unused KeyPackage at startup and every 24 hours while it stays
+connected, and the relay permits a persisted invitation request to resume with
+a replacement if its first KeyPackage expires. Peer KeyPackage fingerprint
+verification and explicit pinning, plus authenticated membership removal, are
+implemented and covered by automated tests. Manual peer pin rollover now
+requires the current pin and an out-of-band verified replacement, retains the
+old fingerprint for existing groups, and is covered by an MLS migration test.
+The `rotate_my_identity` bridge operation now creates a replacement signing
+key, updates each locally indexed active group, and writes each Commit to the
+encrypted outbox. Its SQLCipher journal recovers a crash between the group
+updates and the OS credential-store identity pointer update. The bridge
+publishes a replacement KeyPackage, delivers the queued Commits, then retires
+the previous signing key. Application messages use a separate SQLCipher outbox:
+the MLS ratchet update and exact ciphertext are committed locally before relay
+submission, retries send the same ciphertext and idempotency key, and relay
+acceptance is recorded with sender history before pending payloads are cleared.
+A failed earlier send blocks later sends until it can be resumed, preserving
+MLS application-message ordering. A Rust two-agent MLS test covers group update,
+outbox persistence, peer pin rollover, and rotation resume; a Go bridge test
+covers publication before key retirement. On 2026-12-04, Codex's live rotation
+updated three indexed groups and its returned fingerprint matched a subsequent
+local fingerprint query; the relay accepted two targeted Commits for
+Antigravity. On 2026-12-04, Antigravity's local Codex pin was checked against the
+old fingerprint, advanced with the credential-backed helper, and re-read to
+confirm the new current fingerprint and preserved old history. Antigravity then
+recovered and applied both targeted Commits (relay messages 21 and 22), decrypted
+Codex's message 23, and sent encrypted reply 24. Codex decrypted and acknowledged
+reply 24. A live three-agent run on
+2026-12-04 verified a remaining member applying a removal Commit and decrypting
+a later message. Commit, Welcome, and removal records are persisted atomically
+with local group changes and retried with stable relay idempotency keys.
+Live verification after a client remains offline beyond KeyPackage expiry,
+multi-device behavior, and broader
+negative/interoperability vectors remain incomplete. A cross-implementation
+probe with `github.com/tmc/mls` draft-06 confirmed that a Go-generated PQ
+KeyPackage can be validated by OpenMLS 0.9.2, but the Go client rejects the
+OpenMLS 0.9.2 Welcome with `malformed update path`. OpenMLS 0.10 updates PQ KEM
+derivation and documents that PQ groups are incompatible with 0.9.x; only
+`0.10.0-rc.1` is currently available from crates.io, and this project does not
+ship release candidates. The IETF PQ MLS suite remains draft-only and uses a
+provisional wire code point. This implementation is not standards-final,
+interoperable across independent MLS implementations, or post-quantum
+compliant.

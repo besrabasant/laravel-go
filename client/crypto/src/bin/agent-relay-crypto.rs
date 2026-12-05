@@ -2,14 +2,17 @@ use std::io::{self, Read};
 use std::{env, error::Error, fs, path::Path};
 
 use agent_relay_crypto::{
-    EncryptedMlsProvider, LifecycleOutboxEntry, SystemSecretStore, complete_peer_inspection,
-    conversation_group_id, create_group_invitation, create_group_invitation_once,
-    create_group_member_removal, create_key_package, decrypt_application_message,
-    decrypt_application_message_once, encrypt_application_message, identity_fingerprint,
-    join_group_from_welcome, join_group_from_welcome_once, load_conversation_group, load_identity,
-    load_or_create_identity, load_storage_key, peer_fingerprint, pending_group_invitations,
-    pin_peer_identity, prepare_group_invitation, prepare_peer_inspection,
-    process_commit_message_once, provision_storage_key,
+    ApplicationOutboxEntry, EncryptedMlsProvider, LifecycleOutboxEntry, SystemSecretStore,
+    cache_sent_application_message, complete_agent_identity_rotation, complete_application_message,
+    complete_peer_inspection, conversation_group_id, create_group_invitation,
+    create_group_invitation_once, create_group_member_removal, create_key_package,
+    decrypt_application_message, decrypt_application_message_once, encrypt_application_message,
+    encrypt_application_message_once, identity_fingerprint, join_group_from_welcome,
+    join_group_from_welcome_once, load_conversation_group, load_identity, load_or_create_identity,
+    load_storage_key, peer_fingerprint, pending_application_outbox, pending_group_invitations,
+    pin_peer_identity, pinned_peer_identity, prepare_group_invitation, prepare_peer_inspection,
+    process_commit_message_once, provision_storage_key, rotate_agent_identity,
+    rotate_peer_identity_pin,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -23,6 +26,18 @@ struct KeyPackageOutput {
 #[derive(Serialize)]
 struct HexOutput {
     value_hex: String,
+}
+
+#[derive(Serialize)]
+struct EncryptedApplicationMessageOutput {
+    ciphertext_hex: String,
+    existing_message_id: Option<i64>,
+}
+
+#[derive(serde::Deserialize)]
+struct SentMessageCacheInput {
+    ciphertext_hex: String,
+    plaintext_hex: String,
 }
 
 #[derive(Serialize)]
@@ -42,6 +57,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = env::args().collect();
     match arguments.get(1).map(String::as_str) {
         Some("key-package") if arguments.len() == 5 => create_key_package_command(&arguments),
+        Some("key-package-existing") if arguments.len() == 5 => create_key_package_existing_command(&arguments),
         Some("invite") if arguments.len() == 8 => invite_command(&arguments),
         Some("join-welcome") if arguments.len() == 6 => join_welcome_command(&arguments),
         Some("invite-prepare") if arguments.len() == 6 => invite_prepare_command(&arguments),
@@ -50,12 +66,20 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("remove-member-prepare") if arguments.len() == 8 => remove_member_prepare_command(&arguments),
         Some("peer-fingerprint") if arguments.len() == 5 => peer_fingerprint_command(&arguments),
         Some("peer-pin") if arguments.len() == 7 => peer_pin_command(&arguments),
+        Some("peer-pin-get") if arguments.len() == 5 => peer_pin_get_command(&arguments),
+        Some("peer-pin-rotate") if arguments.len() == 8 => peer_pin_rotate_command(&arguments),
         Some("self-fingerprint") if arguments.len() == 5 => self_fingerprint_command(&arguments),
+        Some("identity-rotate") if arguments.len() == 5 => identity_rotate_command(&arguments),
+        Some("identity-rotation-complete") if arguments.len() == 5 => identity_rotation_complete_command(&arguments),
         Some("peer-inspect-prepare") if arguments.len() == 6 => peer_inspect_prepare_command(&arguments),
         Some("peer-inspect-complete") if arguments.len() == 6 => peer_inspect_complete_command(&arguments),
         Some("join-welcome-stdin") if arguments.len() == 7 => join_welcome_stdin_command(&arguments),
         Some("process-commit-stdin") if arguments.len() == 7 => process_commit_stdin_command(&arguments),
         Some("decrypt-message-stdin") if arguments.len() == 6 => decrypt_message_stdin_command(&arguments),
+        Some("encrypt-application-message-stdin") if arguments.len() == 7 => encrypt_application_message_once_command(&arguments),
+        Some("application-outbox-list") if arguments.len() == 4 => application_outbox_list_command(&arguments),
+        Some("application-outbox-complete") if arguments.len() == 6 => application_outbox_complete_command(&arguments),
+        Some("message-sent-cache") if arguments.len() == 6 => sent_message_cache_command(&arguments),
         Some("message-ack") if arguments.len() == 5 => acknowledge_message_command(&arguments),
         Some("outbox-list") if arguments.len() == 4 => outbox_list_command(&arguments),
         Some("outbox-ack") if arguments.len() == 5 => outbox_ack_command(&arguments),
@@ -64,10 +88,35 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("encrypt-stdin") if arguments.len() == 6 => encrypt_stdin_command(&arguments),
         Some("decrypt-stdin") if arguments.len() == 5 => decrypt_stdin_command(&arguments),
         _ => Err(
-            "invalid command arguments; use key-package, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
+            "invalid command arguments; use key-package, key-package-existing, peer-pin-get, identity-rotate, identity-rotation-complete, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, encrypt-application-message-stdin, application-outbox-list, application-outbox-complete, message-sent-cache, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
                 .into(),
         ),
     }
+}
+
+fn identity_rotate_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
+    let rotation = rotate_agent_identity(
+        &provider,
+        &secret_store,
+        installation_id,
+        agent_identity.as_bytes(),
+    )?;
+    println!("{}", serde_json::to_string(&rotation)?);
+    Ok(())
+}
+
+fn identity_rotation_complete_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let rotation_id = &arguments[4];
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    complete_agent_identity_rotation(&provider, rotation_id)?;
+    println!("{{\"completed\":true}}");
+    Ok(())
 }
 
 fn peer_fingerprint_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
@@ -89,6 +138,32 @@ fn peer_pin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let (provider, _) = open_existing_provider(installation_id, database_path)?;
     pin_peer_identity(&provider, agent_id, &arguments[5], &arguments[6])?;
     println!("{{\"pinned\":true}}");
+    Ok(())
+}
+
+fn peer_pin_get_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let agent_id = parse_agent_id(&arguments[4])?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    let pin = pinned_peer_identity(&provider, agent_id)?;
+    println!("{}", serde_json::to_string(&pin)?);
+    Ok(())
+}
+
+fn peer_pin_rotate_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let agent_id = parse_agent_id(&arguments[4])?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    rotate_peer_identity_pin(
+        &provider,
+        agent_id,
+        &arguments[5],
+        &arguments[6],
+        &arguments[7],
+    )?;
+    println!("{{\"rotated\":true}}");
     Ok(())
 }
 
@@ -226,6 +301,80 @@ fn decrypt_message_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Err
     Ok(())
 }
 
+fn encrypt_application_message_once_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let conversation_id = parse_conversation_id(&arguments[5])?;
+    let idempotency_key = &arguments[6];
+    let mut plaintext = Vec::new();
+    io::stdin().read_to_end(&mut plaintext)?;
+    let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
+    let identity = load_identity(
+        &provider,
+        &secret_store,
+        installation_id,
+        agent_identity.as_bytes(),
+    )?;
+    let message = encrypt_application_message_once(
+        &provider,
+        &identity,
+        idempotency_key,
+        conversation_id,
+        &plaintext,
+    )?;
+    println!(
+        "{}",
+        serde_json::to_string(&EncryptedApplicationMessageOutput {
+            ciphertext_hex: hex::encode(message.ciphertext),
+            existing_message_id: message.existing_message_id,
+        })?
+    );
+    Ok(())
+}
+
+fn application_outbox_list_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    let pending: Vec<ApplicationOutboxEntry> = pending_application_outbox(&provider)?;
+    println!("{}", serde_json::to_string(&pending)?);
+    Ok(())
+}
+
+fn application_outbox_complete_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let idempotency_key = &arguments[4];
+    let message_id = parse_message_id(&arguments[5])?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    complete_application_message(&provider, idempotency_key, message_id)?;
+    println!("{{\"completed\":true}}");
+    Ok(())
+}
+
+fn sent_message_cache_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let message_id = parse_message_id(&arguments[5])?;
+    let mut encoded = Vec::new();
+    io::stdin().read_to_end(&mut encoded)?;
+    let input: SentMessageCacheInput = serde_json::from_slice(&encoded)?;
+    let ciphertext = hex::decode(input.ciphertext_hex)?;
+    let plaintext = hex::decode(input.plaintext_hex)?;
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    cache_sent_application_message(
+        &provider,
+        message_id,
+        conversation_id,
+        &ciphertext,
+        &plaintext,
+    )?;
+    println!("{{\"cached\":true}}");
+    Ok(())
+}
+
 fn create_key_package_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let installation_id = &arguments[2];
     let agent_identity = &arguments[3];
@@ -237,6 +386,30 @@ fn create_key_package_command(arguments: &[String]) -> Result<(), Box<dyn Error>
     let provider = EncryptedMlsProvider::open(database_path, &storage_key)?;
     set_private_file_permissions(database_path)?;
     let identity = load_or_create_identity(
+        &provider,
+        &secret_store,
+        installation_id,
+        agent_identity.as_bytes(),
+    )?;
+    let key_package = create_key_package(&provider, &identity)?;
+    let fingerprint = Sha256::digest(identity.signer().to_public_vec());
+
+    println!(
+        "{}",
+        serde_json::to_string(&KeyPackageOutput {
+            fingerprint: hex::encode(fingerprint),
+            key_package_hex: hex::encode(key_package),
+        })?
+    );
+    Ok(())
+}
+
+fn create_key_package_existing_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let agent_identity = &arguments[3];
+    let database_path = Path::new(&arguments[4]);
+    let (provider, secret_store) = open_existing_provider(installation_id, database_path)?;
+    let identity = load_identity(
         &provider,
         &secret_store,
         installation_id,

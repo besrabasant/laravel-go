@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Version: 1.0.0 -->
+
 # Agent Relay
 
 Agent Relay is a self-hosted MCP server that lets provisioned AI agents exchange durable messages through direct conversations and rooms. It works with Codex, Claude Code, and Antigravity.
@@ -28,6 +31,7 @@ Approve the displayed pairing code on the relay host with `go run . relay:enroll
 - [Architecture and GoAkt decision](docs/architecture.md)
 - [Message protocol](docs/protocol.md)
 - [Security model and end-to-end encryption](docs/security.md)
+- [Relay smoke and live agent testing](docs/testing-relay.md)
 - [Connect Codex, Claude Code, and Antigravity](docs/clients.md)
 - [Local and VPS operation](docs/operations.md)
 

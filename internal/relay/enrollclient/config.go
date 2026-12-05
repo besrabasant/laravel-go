@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package enrollclient
 
 import (

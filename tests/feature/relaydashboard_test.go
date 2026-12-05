@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package feature_test
 
 import (
@@ -9,7 +12,7 @@ import (
 )
 
 func TestRelayDashboardShowsMetadataWithoutMessageContents(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	sender, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -23,14 +26,14 @@ func TestRelayDashboardShowsMetadataWithoutMessageContents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "dashboard-test-1", "private-body-must-not-render"); err != nil {
+	if _, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, "dashboard-test-1", "cHJpdmF0ZS1ib2R5LW11c3Qtbm90LXJlbmRlcg=="); err != nil {
 		t.Fatal(err)
 	}
 
-	client.WithIP("127.0.0.1").Get("/relay").AssertOK().AssertInertia("Relay/Index").AssertSee("Codex").AssertSee("Antigravity").AssertSee("plaintext").AssertDontSee("private-body-must-not-render")
+	client.WithIP("127.0.0.1").Get("/relay").AssertOK().AssertInertia("Relay/Index").AssertSee("Codex").AssertSee("Antigravity").AssertSee("mls-v1").AssertDontSee("private-body-must-not-render")
 }
 
 func TestRelayDashboardRejectsNonLoopbackClients(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	client.WithIP("203.0.113.7").Get("/relay").AssertNotFound()
 }

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package sqlstore
 
 import (
@@ -14,9 +17,11 @@ import (
 	"app/internal/relay"
 )
 
+// Store implements the relay persistence ports using the application's SQL database.
 type Store struct{}
 
-func New() *Store {
+// NewSQLStore constructs the SQL persistence adapter for relay operations.
+func NewSQLStore() *Store {
 	return &Store{}
 }
 
@@ -84,13 +89,25 @@ func (*Store) ConsumeKeyPackageRequest(ctx context.Context, requesterID, convers
 	err := db.TransactionWithAttempts(ctx, 3, func(ctx context.Context) error {
 		stored, err := db.Table("relay_key_packages").WhereEq("consumption_request_id", requestID).First[relay.MLSKeyPackage](ctx)
 		if err == nil {
-			if stored.AgentID != targetAgentID || stored.ConsumedBy == nil || *stored.ConsumedBy != requesterID || stored.ConsumedConversation == nil || *stored.ConsumedConversation != conversationID || !stored.ExpiresAt.After(now) {
+			if stored.AgentID != targetAgentID || stored.ConsumedBy == nil || *stored.ConsumedBy != requesterID || stored.ConsumedConversation == nil || *stored.ConsumedConversation != conversationID {
 				return relay.ErrConflict
 			}
-			result = stored
-			return nil
-		}
-		if !errors.Is(mapNotFound(err), relay.ErrNotFound) {
+			if stored.ExpiresAt.After(now) {
+				result = stored
+				return nil
+			}
+			released, err := db.Table("relay_key_packages").
+				WhereEq("id", stored.ID).
+				WhereEq("consumption_request_id", requestID).
+				Where("expires_at", "<=", now).
+				Update(ctx, db.Values{"consumption_request_id": nil, "updated_at": now})
+			if err != nil {
+				return err
+			}
+			if released == 0 {
+				return relay.ErrConflict
+			}
+		} else if !errors.Is(mapNotFound(err), relay.ErrNotFound) {
 			return err
 		}
 

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package tests
 
 import (
@@ -8,7 +11,8 @@ import (
 	"app/bootstrap"
 )
 
-func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+// NewTestClient creates a Laravel test client with the application's test defaults.
+func NewTestClient(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	with = append([]laraveltest.Option{
 		laraveltest.Env(map[string]string{
 			"APP_ENV":              "testing",

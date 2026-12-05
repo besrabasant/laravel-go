@@ -10,23 +10,26 @@ use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::RustCrypto;
 use openmls_sqlite_storage::{Codec, SqliteStorageProvider};
 use openmls_traits::{OpenMlsProvider, signatures::Signer};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::Digest;
 use tls_codec::{Deserialize, Serialize as TlsSerialize};
 
+mod application_outbox;
 mod groups;
 mod outbox;
 mod receipts;
 mod secrets;
 
+pub use application_outbox::ApplicationOutboxEntry;
 pub use groups::{
     GroupError, InvitationOperation, PeerInspectionOperation, PendingInvitation,
-    add_member_to_group, complete_peer_inspection, conversation_group_id, create_group_invitation,
-    create_group_invitation_once, create_group_member_removal, create_group_with_member,
-    join_group_from_welcome, join_group_from_welcome_once, load_conversation_group,
-    peer_fingerprint, pending_group_invitations, pin_peer_identity, prepare_group_invitation,
-    prepare_peer_inspection,
+    PinnedPeerIdentity, add_member_to_group, complete_peer_inspection, conversation_group_id,
+    create_group_invitation, create_group_invitation_once, create_group_member_removal,
+    create_group_with_member, join_group_from_welcome, join_group_from_welcome_once,
+    load_conversation_group, peer_fingerprint, pending_group_invitations, pin_peer_identity,
+    pinned_peer_identity, prepare_group_invitation, prepare_peer_inspection,
+    rotate_peer_identity_pin,
 };
 pub use outbox::LifecycleOutboxEntry;
 pub use secrets::{
@@ -62,6 +65,17 @@ pub enum MessageError {
     ReceiptConflict,
     #[error("unable to persist local MLS message receipt: {0}")]
     ReceiptStorage(String),
+    #[error("application message idempotency key must contain 1 to 256 bytes")]
+    InvalidIdempotencyKey,
+    #[error("application message idempotency key conflicts with its local send record")]
+    ApplicationOutboxConflict,
+    #[error("unable to persist local application message outbox: {0}")]
+    ApplicationOutboxStorage(String),
+}
+
+pub struct EncryptedApplicationMessage {
+    pub ciphertext: Vec<u8>,
+    pub existing_message_id: Option<i64>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -78,6 +92,16 @@ pub enum IdentityError {
     Storage(String),
     #[error("unable to create MLS key package: {0}")]
     KeyPackage(String),
+    #[error("unable to rotate MLS signing identity: {0}")]
+    Rotation(String),
+}
+
+#[derive(Debug, Serialize)]
+pub struct IdentityRotation {
+    pub rotation_id: String,
+    pub fingerprint: String,
+    pub updated_groups: usize,
+    pub resumed: bool,
 }
 
 /// A device identity whose private signing key is kept in the encrypted MLS provider.
@@ -100,7 +124,7 @@ impl AgentIdentity {
 /// If the locator exists but the encrypted state was lost, this fails closed instead of silently
 /// replacing the identity and invalidating its established fingerprint.
 pub fn load_or_create_identity(
-    provider: &impl OpenMlsProvider,
+    provider: &EncryptedMlsProvider,
     store: &impl SecretStore,
     installation_id: &str,
     agent_id: &[u8],
@@ -108,6 +132,8 @@ pub fn load_or_create_identity(
     if agent_id.is_empty() || agent_id.len() > 256 {
         return Err(IdentityError::InvalidAgentIdentity);
     }
+
+    recover_identity_locator(provider, store, installation_id)?;
 
     let public_key = load_identity_public_key(store, installation_id)
         .map_err(|error| IdentityError::Storage(error.to_string()))?;
@@ -130,7 +156,7 @@ pub fn load_or_create_identity(
 
 /// Load the existing MLS identity without creating or rotating it.
 pub fn load_identity(
-    provider: &impl OpenMlsProvider,
+    provider: &EncryptedMlsProvider,
     store: &impl SecretStore,
     installation_id: &str,
     agent_id: &[u8],
@@ -138,6 +164,7 @@ pub fn load_identity(
     if agent_id.is_empty() || agent_id.len() > 256 {
         return Err(IdentityError::InvalidAgentIdentity);
     }
+    recover_identity_locator(provider, store, installation_id)?;
     let public_key = load_identity_public_key(store, installation_id)
         .map_err(|error| IdentityError::Storage(error.to_string()))?
         .ok_or(IdentityError::MissingIdentity)?;
@@ -145,6 +172,27 @@ pub fn load_identity(
         agent_id,
         load_signer(provider, &public_key)?,
     ))
+}
+
+fn recover_identity_locator(
+    provider: &EncryptedMlsProvider,
+    store: &impl SecretStore,
+    installation_id: &str,
+) -> Result<(), IdentityError> {
+    let new_public: Option<Vec<u8>> = provider
+        .connection
+        .query_row(
+            "SELECT new_public_key FROM agent_relay_identity_rotation WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    if let Some(public_key) = new_public {
+        store_identity_public_key(store, installation_id, &public_key)
+            .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    }
+    Ok(())
 }
 
 fn load_signer(
@@ -189,6 +237,189 @@ pub fn create_key_package(
 
 pub fn identity_fingerprint(identity: &AgentIdentity) -> String {
     hex::encode(sha2::Sha256::digest(identity.signer().to_public_vec()))
+}
+
+/// Replace this installation's signing key and update every indexed MLS group.
+/// A SQLCipher journal makes the key locator update recoverable after a crash.
+pub fn rotate_agent_identity(
+    provider: &EncryptedMlsProvider,
+    store: &impl SecretStore,
+    installation_id: &str,
+    agent_id: &[u8],
+) -> Result<IdentityRotation, IdentityError> {
+    let pending: Option<(String, Vec<u8>, Vec<u8>, usize)> = provider
+        .connection
+        .query_row(
+            "SELECT rotation_id, old_public_key, new_public_key, updated_groups FROM agent_relay_identity_rotation WHERE singleton = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    if let Some((rotation_id, _old, new_public, updated_groups)) = pending {
+        store_identity_public_key(store, installation_id, &new_public)
+            .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+        let identity = agent_identity(agent_id, load_signer(provider, &new_public)?);
+        return Ok(IdentityRotation {
+            rotation_id,
+            fingerprint: identity_fingerprint(&identity),
+            updated_groups,
+            resumed: true,
+        });
+    }
+
+    let has_pending_delivery: bool = provider
+        .connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_relay_lifecycle_outbox)",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    if has_pending_delivery {
+        return Err(IdentityError::Rotation(
+            "pending MLS lifecycle messages must be delivered before starting a new identity rotation".into(),
+        ));
+    }
+
+    let old_public = load_identity_public_key(store, installation_id)
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?
+        .ok_or(IdentityError::MissingIdentity)?;
+    let old_signer = load_signer(provider, &old_public)?;
+    let new_signer = SignatureKeyPair::new(PQ_CIPHERSUITE.into())
+        .map_err(|error| IdentityError::Create(error.to_string()))?;
+    let new_public = new_signer.to_public_vec();
+    let new_identity = agent_identity(agent_id, new_signer);
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    new_identity
+        .signer()
+        .store(provider.storage())
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    let mut groups = transaction
+        .prepare("SELECT conversation_id FROM agent_relay_groups ORDER BY conversation_id")
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    let conversations = groups
+        .query_map([], |row| row.get::<_, u64>(0))
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    drop(groups);
+
+    for conversation_id in &conversations {
+        let mut group = crate::groups::load_conversation_group(provider, *conversation_id)
+            .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+        let peers = group
+            .members()
+            .filter(|member| member.signature_key.as_slice() != old_public.as_slice())
+            .map(|member| {
+                let credential = std::str::from_utf8(member.credential.serialized_content())
+                    .map_err(|_| {
+                        IdentityError::Rotation("invalid group member credential".into())
+                    })?;
+                let (_, name) = credential.split_once(':').ok_or_else(|| {
+                    IdentityError::Rotation("invalid group member identity".into())
+                })?;
+                let agent_id: i64 = provider
+                    .connection
+                    .query_row(
+                        "SELECT agent_id FROM agent_relay_peer_pins WHERE agent_name = ?1",
+                        [name],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| {
+                        IdentityError::Rotation(format!(
+                            "group member {name} is not pinned: {error}"
+                        ))
+                    })?;
+                Ok((agent_id as u64, name.to_owned()))
+            })
+            .collect::<Result<Vec<_>, IdentityError>>()?;
+        let bundle = group
+            .self_update_with_new_signer(
+                provider,
+                &old_signer,
+                NewSignerBundle {
+                    signer: new_identity.signer(),
+                    credential_with_key: new_identity.credential().clone(),
+                },
+                LeafNodeParameters::default(),
+            )
+            .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+        let commit = bundle
+            .into_commit()
+            .tls_serialize_detached()
+            .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+        group
+            .merge_pending_commit(provider)
+            .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+        for (agent_id, _) in peers {
+            outbox::enqueue(
+                &transaction,
+                *conversation_id,
+                agent_id,
+                outbox::LifecycleMessageKind::IdentityCommit,
+                &commit,
+            )
+            .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+        }
+    }
+
+    let mut rotation_id = [0u8; 24];
+    getrandom::fill(&mut rotation_id)
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    let rotation_id = hex::encode(rotation_id);
+    transaction
+        .execute(
+            "INSERT INTO agent_relay_identity_rotation (singleton, rotation_id, old_public_key, new_public_key, updated_groups) VALUES (1, ?1, ?2, ?3, ?4)",
+            rusqlite::params![rotation_id, old_public, new_public, conversations.len()],
+        )
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    store_identity_public_key(store, installation_id, &new_public)
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+
+    Ok(IdentityRotation {
+        rotation_id,
+        fingerprint: identity_fingerprint(&new_identity),
+        updated_groups: conversations.len(),
+        resumed: false,
+    })
+}
+
+/// Retire the former signing key after the caller confirms all Commit deliveries.
+pub fn complete_agent_identity_rotation(
+    provider: &EncryptedMlsProvider,
+    rotation_id: &str,
+) -> Result<(), IdentityError> {
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    let old_public: Vec<u8> = transaction
+        .query_row(
+            "SELECT old_public_key FROM agent_relay_identity_rotation WHERE singleton = 1 AND rotation_id = ?1",
+            [rotation_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    SignatureKeyPair::delete(
+        provider.storage(),
+        &old_public,
+        PQ_CIPHERSUITE.signature_algorithm(),
+    )
+    .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    transaction
+        .execute(
+            "DELETE FROM agent_relay_identity_rotation WHERE singleton = 1 AND rotation_id = ?1",
+            [rotation_id],
+        )
+        .map_err(|error| IdentityError::Rotation(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| IdentityError::Rotation(error.to_string()))
 }
 
 /// Encrypt plaintext using the supplied MLS group and signer.
@@ -272,6 +503,185 @@ pub fn decrypt_application_message_once(
         .commit()
         .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
     Ok(plaintext)
+}
+
+/// Cache a locally sent MLS application message after the relay assigns its message ID.
+/// Retained for clients upgraded from a bridge that did not persist an application outbox.
+pub fn cache_sent_application_message(
+    provider: &EncryptedMlsProvider,
+    message_id: i64,
+    conversation_id: u64,
+    ciphertext: &[u8],
+    plaintext: &[u8],
+) -> Result<(), MessageError> {
+    if message_id <= 0 || conversation_id == 0 {
+        return Err(MessageError::InvalidMessageId);
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+    if let Some(receipt) = receipts::find(&transaction, message_id)
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?
+    {
+        if receipt.conversation_id != conversation_id as i64
+            || receipt.kind != "application"
+            || receipt.payload_hash != receipts::payload_hash(ciphertext)
+            || receipt.plaintext.as_deref() != Some(plaintext)
+        {
+            return Err(MessageError::ReceiptConflict);
+        }
+    } else {
+        receipts::store(
+            &transaction,
+            message_id,
+            conversation_id,
+            "application",
+            ciphertext,
+            Some(plaintext),
+        )
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+    }
+    transaction
+        .commit()
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))
+}
+
+/// Encrypt an MLS application message once and persist it until relay delivery is recorded.
+pub fn encrypt_application_message_once(
+    provider: &EncryptedMlsProvider,
+    identity: &AgentIdentity,
+    idempotency_key: &str,
+    conversation_id: u64,
+    plaintext: &[u8],
+) -> Result<EncryptedApplicationMessage, MessageError> {
+    if idempotency_key.trim().is_empty() || idempotency_key.len() > 256 {
+        return Err(MessageError::InvalidIdempotencyKey);
+    }
+    if conversation_id == 0 {
+        return Err(MessageError::InvalidMessageId);
+    }
+
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?;
+    let payload_hash = sha2::Sha256::digest(plaintext).to_vec();
+    if let Some(existing) = application_outbox::find(&transaction, idempotency_key)
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?
+    {
+        if existing.conversation_id != conversation_id as i64
+            || existing.payload_hash != payload_hash
+        {
+            return Err(MessageError::ApplicationOutboxConflict);
+        }
+        transaction
+            .commit()
+            .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?;
+        if let Some(message_id) = existing.relay_message_id {
+            return Ok(EncryptedApplicationMessage {
+                ciphertext: Vec::new(),
+                existing_message_id: Some(message_id),
+            });
+        }
+        let ciphertext = existing
+            .ciphertext
+            .ok_or(MessageError::ApplicationOutboxConflict)?;
+        return Ok(EncryptedApplicationMessage {
+            ciphertext,
+            existing_message_id: None,
+        });
+    }
+
+    let mut group = load_conversation_group(provider, conversation_id)
+        .map_err(|error| MessageError::Process(error.to_string()))?;
+    let ciphertext =
+        encrypt_application_message(&mut group, provider, identity.signer(), plaintext)?;
+    application_outbox::enqueue(
+        &transaction,
+        idempotency_key,
+        conversation_id,
+        &payload_hash,
+        &ciphertext,
+        plaintext,
+    )
+    .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?;
+    transaction
+        .commit()
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?;
+    Ok(EncryptedApplicationMessage {
+        ciphertext,
+        existing_message_id: None,
+    })
+}
+
+pub fn pending_application_outbox(
+    provider: &EncryptedMlsProvider,
+) -> Result<Vec<ApplicationOutboxEntry>, MessageError> {
+    application_outbox::pending(&provider.connection)
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))
+}
+
+pub fn complete_application_message(
+    provider: &EncryptedMlsProvider,
+    idempotency_key: &str,
+    message_id: i64,
+) -> Result<(), MessageError> {
+    if idempotency_key.trim().is_empty() || message_id <= 0 {
+        return Err(MessageError::InvalidMessageId);
+    }
+    let transaction = provider
+        .unchecked_transaction()
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?;
+    let Some(existing) = application_outbox::find(&transaction, idempotency_key)
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?
+    else {
+        return Err(MessageError::ApplicationOutboxConflict);
+    };
+    if let Some(existing_message_id) = existing.relay_message_id {
+        if existing_message_id != message_id {
+            return Err(MessageError::ApplicationOutboxConflict);
+        }
+        transaction
+            .commit()
+            .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?;
+        return Ok(());
+    }
+    let ciphertext = existing
+        .ciphertext
+        .as_deref()
+        .ok_or(MessageError::ApplicationOutboxConflict)?;
+    let plaintext = existing
+        .plaintext
+        .as_deref()
+        .ok_or(MessageError::ApplicationOutboxConflict)?;
+    if let Some(receipt) = receipts::find(&transaction, message_id)
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?
+    {
+        if receipt.conversation_id != existing.conversation_id
+            || receipt.kind != "application"
+            || receipt.payload_hash != receipts::payload_hash(ciphertext)
+            || receipt.plaintext.as_deref() != Some(plaintext)
+        {
+            return Err(MessageError::ReceiptConflict);
+        }
+    } else {
+        receipts::store(
+            &transaction,
+            message_id,
+            existing.conversation_id as u64,
+            "application",
+            ciphertext,
+            Some(plaintext),
+        )
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+    }
+    let changed = application_outbox::mark_delivered(&transaction, idempotency_key, message_id)
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))?;
+    if changed != 1 {
+        return Err(MessageError::ApplicationOutboxConflict);
+    }
+    transaction
+        .commit()
+        .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))
 }
 
 /// Authenticate and apply one MLS group commit before processing later messages.
@@ -403,8 +813,20 @@ impl EncryptedMlsProvider {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 conversation_id INTEGER NOT NULL,
                 target_agent_id INTEGER NOT NULL,
-                kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)),
+                kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3, 4)),
                 payload BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agent_relay_application_outbox (
+                idempotency_key TEXT PRIMARY KEY CHECK (length(idempotency_key) BETWEEN 1 AND 256),
+                conversation_id INTEGER NOT NULL CHECK (conversation_id > 0),
+                payload_hash BLOB NOT NULL CHECK (length(payload_hash) = 32),
+                ciphertext BLOB,
+                plaintext BLOB,
+                relay_message_id INTEGER CHECK (relay_message_id IS NULL OR relay_message_id > 0),
+                CHECK (
+                    (relay_message_id IS NULL AND ciphertext IS NOT NULL AND plaintext IS NOT NULL)
+                    OR (relay_message_id IS NOT NULL AND ciphertext IS NULL AND plaintext IS NULL)
+                )
             );
             CREATE TABLE IF NOT EXISTS agent_relay_message_receipts (
                 message_id INTEGER PRIMARY KEY,
@@ -426,6 +848,11 @@ impl EncryptedMlsProvider {
                 agent_name TEXT NOT NULL UNIQUE,
                 fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 64)
             );
+            CREATE TABLE IF NOT EXISTS agent_relay_peer_pin_history (
+                agent_id INTEGER NOT NULL REFERENCES agent_relay_peer_pins(agent_id) ON DELETE CASCADE,
+                fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 64),
+                PRIMARY KEY (agent_id, fingerprint)
+            );
             CREATE TABLE IF NOT EXISTS agent_relay_peer_inspections (
                 conversation_id INTEGER NOT NULL,
                 target_agent_id INTEGER NOT NULL,
@@ -433,17 +860,35 @@ impl EncryptedMlsProvider {
                 PRIMARY KEY (conversation_id, target_agent_id)
             );",
         )?;
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS agent_relay_groups (
+                conversation_id INTEGER PRIMARY KEY CHECK (conversation_id > 0)
+            );
+            CREATE TABLE IF NOT EXISTS agent_relay_identity_rotation (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                rotation_id TEXT NOT NULL UNIQUE,
+                old_public_key BLOB NOT NULL,
+                new_public_key BLOB NOT NULL,
+                updated_groups INTEGER NOT NULL
+            );
+            INSERT OR IGNORE INTO agent_relay_groups (conversation_id)
+                SELECT conversation_id FROM agent_relay_invitation_operations WHERE completed = 1;
+            INSERT OR IGNORE INTO agent_relay_groups (conversation_id)
+                SELECT conversation_id FROM agent_relay_message_receipts WHERE kind IN ('welcome', 'commit');
+            INSERT OR IGNORE INTO agent_relay_groups (conversation_id)
+                SELECT conversation_id FROM agent_relay_lifecycle_outbox;",
+        )?;
         let outbox_schema: String = connection.query_row(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_relay_lifecycle_outbox'",
             [], |row| row.get(0),
         )?;
-        if !outbox_schema.contains("1, 2, 3") {
+        if !outbox_schema.contains("1, 2, 3, 4") {
             connection.execute_batch(
                 "BEGIN IMMEDIATE;
-                CREATE TABLE agent_relay_lifecycle_outbox_v2 (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL, target_agent_id INTEGER NOT NULL, kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)), payload BLOB NOT NULL);
-                INSERT INTO agent_relay_lifecycle_outbox_v2 SELECT id, conversation_id, target_agent_id, kind, payload FROM agent_relay_lifecycle_outbox;
+                CREATE TABLE agent_relay_lifecycle_outbox_v3 (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL, target_agent_id INTEGER NOT NULL, kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3, 4)), payload BLOB NOT NULL);
+                INSERT INTO agent_relay_lifecycle_outbox_v3 SELECT id, conversation_id, target_agent_id, kind, payload FROM agent_relay_lifecycle_outbox;
                 DROP TABLE agent_relay_lifecycle_outbox;
-                ALTER TABLE agent_relay_lifecycle_outbox_v2 RENAME TO agent_relay_lifecycle_outbox;
+                ALTER TABLE agent_relay_lifecycle_outbox_v3 RENAME TO agent_relay_lifecycle_outbox;
                 COMMIT;",
             )?;
         }

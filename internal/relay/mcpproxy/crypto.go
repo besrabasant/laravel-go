@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -22,6 +24,13 @@ const (
 	lifecycleWelcome lifecycleMessageKind = iota + 1
 	lifecycleCommit
 	lifecycleRemoval
+	lifecycleIdentityCommit
+)
+
+const (
+	keyPackageRefreshInterval      = 24 * time.Hour
+	keyPackageRefreshRetryInterval = 5 * time.Minute
+	keyPackageRefreshTimeout       = 15 * time.Second
 )
 
 func (kind lifecycleMessageKind) prefix() []byte {
@@ -32,19 +41,28 @@ func (kind lifecycleMessageKind) prefix() []byte {
 		return []byte("ARC1")
 	case lifecycleRemoval:
 		return []byte("ARR1")
+	case lifecycleIdentityCommit:
+		return []byte("ARI1")
 	default:
 		return nil
 	}
 }
 
 type MLSClient interface {
-	Encrypt(context.Context, int64, []byte) ([]byte, error)
+	CreateKeyPackage(context.Context) ([]byte, error)
+	EncryptApplicationMessage(context.Context, int64, string, []byte) (EncryptedApplicationMessage, error)
+	PendingApplicationMessages(context.Context) ([]ApplicationMessageDelivery, error)
+	CompleteApplicationMessage(context.Context, string, int64) error
 	Decrypt(context.Context, int64, int64, []byte) ([]byte, error)
 	PrepareInvite(context.Context, int64, int64) (string, bool, error)
 	Invite(context.Context, int64, int64, string, string, []byte) error
 	RemoveMember(context.Context, int64, int64, string) error
 	PeerFingerprint(context.Context, string, []byte) (string, error)
+	PinnedPeerIdentity(context.Context, int64) (PinnedPeerIdentity, error)
 	PinPeer(context.Context, int64, string, string) error
+	RotatePeerPin(context.Context, int64, string, string, string) error
+	RotateIdentity(context.Context) (IdentityRotation, error)
+	CompleteIdentityRotation(context.Context, string) error
 	SelfFingerprint(context.Context) (string, error)
 	PreparePeerInspection(context.Context, int64, int64) (string, error)
 	CompletePeerInspection(context.Context, int64, int64) error
@@ -64,6 +82,31 @@ type LifecycleDelivery struct {
 	Payload        []byte
 }
 
+type EncryptedApplicationMessage struct {
+	Ciphertext        []byte
+	ExistingMessageID int64
+}
+
+type ApplicationMessageDelivery struct {
+	ConversationID int64
+	IdempotencyKey string
+	Ciphertext     []byte
+}
+
+type IdentityRotation struct {
+	RotationID    string `json:"rotation_id"`
+	Fingerprint   string `json:"fingerprint"`
+	UpdatedGroups int    `json:"updated_groups"`
+	Resumed       bool   `json:"resumed"`
+}
+
+type PinnedPeerIdentity struct {
+	AgentID                int64    `json:"agent_id"`
+	AgentName              string   `json:"agent_name"`
+	CurrentFingerprint     string   `json:"current_fingerprint"`
+	HistoricalFingerprints []string `json:"historical_fingerprints"`
+}
+
 type PendingInvitation struct {
 	RequestID      string
 	ConversationID int64
@@ -78,8 +121,86 @@ type CryptoHelper struct {
 	DatabasePath   string
 }
 
+func (helper CryptoHelper) CreateKeyPackage(ctx context.Context) ([]byte, error) {
+	output, err := helper.runRaw(ctx, []string{"key-package-existing", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath}, nil)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		KeyPackageHex string `json:"key_package_hex"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		return nil, fmt.Errorf("decode local MLS KeyPackage: %w", err)
+	}
+	keyPackage, err := hex.DecodeString(result.KeyPackageHex)
+	if err != nil || len(keyPackage) == 0 {
+		return nil, errors.New("local MLS helper returned an invalid KeyPackage")
+	}
+	return keyPackage, nil
+}
+
 func (helper CryptoHelper) Encrypt(ctx context.Context, conversationID int64, plaintext []byte) ([]byte, error) {
 	return helper.run(ctx, []string{"encrypt-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10)}, plaintext)
+}
+
+func (helper CryptoHelper) EncryptApplicationMessage(ctx context.Context, conversationID int64, idempotencyKey string, plaintext []byte) (EncryptedApplicationMessage, error) {
+	output, err := helper.runRaw(ctx, []string{"encrypt-application-message-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10), idempotencyKey}, plaintext)
+	if err != nil {
+		return EncryptedApplicationMessage{}, err
+	}
+	var result struct {
+		CiphertextHex     string `json:"ciphertext_hex"`
+		ExistingMessageID int64  `json:"existing_message_id"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		return EncryptedApplicationMessage{}, errors.New("local MLS helper returned an invalid application message")
+	}
+	ciphertext, err := hex.DecodeString(result.CiphertextHex)
+	if err != nil || (result.ExistingMessageID <= 0 && len(ciphertext) == 0) || (result.ExistingMessageID > 0 && len(ciphertext) != 0) {
+		return EncryptedApplicationMessage{}, errors.New("local MLS helper returned an invalid application outbox result")
+	}
+	return EncryptedApplicationMessage{Ciphertext: ciphertext, ExistingMessageID: result.ExistingMessageID}, nil
+}
+
+func (helper CryptoHelper) PendingApplicationMessages(ctx context.Context) ([]ApplicationMessageDelivery, error) {
+	output, err := helper.runRaw(ctx, []string{"application-outbox-list", helper.InstallationID, helper.DatabasePath}, nil)
+	if err != nil {
+		return nil, err
+	}
+	var pending []struct {
+		ConversationID int64  `json:"conversation_id"`
+		IdempotencyKey string `json:"idempotency_key"`
+		CiphertextHex  string `json:"ciphertext_hex"`
+	}
+	if err := json.Unmarshal(output, &pending); err != nil {
+		return nil, errors.New("local MLS helper returned an invalid application outbox")
+	}
+	deliveries := make([]ApplicationMessageDelivery, 0, len(pending))
+	for _, item := range pending {
+		ciphertext, err := hex.DecodeString(item.CiphertextHex)
+		if err != nil || item.ConversationID <= 0 || strings.TrimSpace(item.IdempotencyKey) == "" || len(ciphertext) == 0 {
+			return nil, errors.New("local MLS helper returned an invalid pending application message")
+		}
+		deliveries = append(deliveries, ApplicationMessageDelivery{ConversationID: item.ConversationID, IdempotencyKey: item.IdempotencyKey, Ciphertext: ciphertext})
+	}
+	return deliveries, nil
+}
+
+func (helper CryptoHelper) CompleteApplicationMessage(ctx context.Context, idempotencyKey string, messageID int64) error {
+	_, err := helper.runRaw(ctx, []string{"application-outbox-complete", helper.InstallationID, helper.DatabasePath, idempotencyKey, strconv.FormatInt(messageID, 10)}, nil)
+	return err
+}
+
+func (helper CryptoHelper) CacheSentMessage(ctx context.Context, conversationID, messageID int64, ciphertext, plaintext []byte) error {
+	input, err := json.Marshal(map[string]string{
+		"ciphertext_hex": hex.EncodeToString(ciphertext),
+		"plaintext_hex":  hex.EncodeToString(plaintext),
+	})
+	if err != nil {
+		return fmt.Errorf("encode local sent-message history: %w", err)
+	}
+	_, err = helper.runRaw(ctx, []string{"message-sent-cache", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(messageID, 10)}, input)
+	return err
 }
 
 func (helper CryptoHelper) Decrypt(ctx context.Context, conversationID, messageID int64, ciphertext []byte) ([]byte, error) {
@@ -152,6 +273,39 @@ func (helper CryptoHelper) PinPeer(ctx context.Context, agentID int64, agentName
 	return err
 }
 
+func (helper CryptoHelper) PinnedPeerIdentity(ctx context.Context, agentID int64) (PinnedPeerIdentity, error) {
+	output, err := helper.runRaw(ctx, []string{"peer-pin-get", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(agentID, 10)}, nil)
+	if err != nil {
+		return PinnedPeerIdentity{}, err
+	}
+	var pin PinnedPeerIdentity
+	if err := json.Unmarshal(output, &pin); err != nil || pin.AgentID != agentID || strings.TrimSpace(pin.AgentName) == "" {
+		return PinnedPeerIdentity{}, errors.New("local MLS helper returned an invalid peer pin")
+	}
+	if err := validateFingerprint(pin.CurrentFingerprint); err != nil {
+		return PinnedPeerIdentity{}, errors.New("local MLS helper returned an invalid current peer fingerprint")
+	}
+	for _, fingerprint := range pin.HistoricalFingerprints {
+		if err := validateFingerprint(fingerprint); err != nil {
+			return PinnedPeerIdentity{}, errors.New("local MLS helper returned an invalid historical peer fingerprint")
+		}
+	}
+	return pin, nil
+}
+
+func validateFingerprint(fingerprint string) error {
+	decoded, err := hex.DecodeString(fingerprint)
+	if err != nil || len(decoded) != sha256.Size || hex.EncodeToString(decoded) != fingerprint {
+		return errors.New("invalid SHA-256 fingerprint")
+	}
+	return nil
+}
+
+func (helper CryptoHelper) RotatePeerPin(ctx context.Context, agentID int64, agentName, oldFingerprint, newFingerprint string) error {
+	_, err := helper.runRaw(ctx, []string{"peer-pin-rotate", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(agentID, 10), agentName, oldFingerprint, newFingerprint}, nil)
+	return err
+}
+
 func (helper CryptoHelper) SelfFingerprint(ctx context.Context) (string, error) {
 	output, err := helper.runRaw(ctx, []string{"self-fingerprint", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath}, nil)
 	if err != nil {
@@ -164,6 +318,26 @@ func (helper CryptoHelper) SelfFingerprint(ctx context.Context) (string, error) 
 		return "", errors.New("local MLS helper returned an invalid identity fingerprint")
 	}
 	return result.Fingerprint, nil
+}
+
+func (helper CryptoHelper) RotateIdentity(ctx context.Context) (IdentityRotation, error) {
+	output, err := helper.runRaw(ctx, []string{"identity-rotate", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath}, nil)
+	if err != nil {
+		return IdentityRotation{}, err
+	}
+	var rotation IdentityRotation
+	if err := json.Unmarshal(output, &rotation); err != nil || len(rotation.RotationID) != 48 || len(rotation.Fingerprint) != 64 {
+		return IdentityRotation{}, errors.New("local MLS helper returned an invalid identity rotation")
+	}
+	if _, err := hex.DecodeString(rotation.Fingerprint); err != nil {
+		return IdentityRotation{}, errors.New("local MLS helper returned a non-hex identity fingerprint")
+	}
+	return rotation, nil
+}
+
+func (helper CryptoHelper) CompleteIdentityRotation(ctx context.Context, rotationID string) error {
+	_, err := helper.runRaw(ctx, []string{"identity-rotation-complete", helper.InstallationID, helper.DatabasePath, rotationID}, nil)
+	return err
 }
 
 func (helper CryptoHelper) PreparePeerInspection(ctx context.Context, conversationID, targetAgentID int64) (string, error) {
@@ -331,18 +505,86 @@ func sendEncryptedMessage(ctx context.Context, remote *mcp.ClientSession, crypto
 	if input.ConversationID <= 0 || strings.TrimSpace(input.IdempotencyKey) == "" || input.Body == "" {
 		return nil, errors.New("conversation_id, idempotency_key, and body are required")
 	}
-	ciphertext, err := crypto.Encrypt(ctx, input.ConversationID, []byte(input.Body))
+	if err := flushApplicationOutbox(ctx, remote, crypto); err != nil {
+		return nil, fmt.Errorf("deliver pending encrypted messages before sending: %w", err)
+	}
+	message, err := crypto.EncryptApplicationMessage(ctx, input.ConversationID, input.IdempotencyKey, []byte(input.Body))
 	if err != nil {
 		return nil, fmt.Errorf("encrypt message locally: %w", err)
 	}
-	return remote.CallTool(ctx, &mcp.CallToolParams{
+	if message.ExistingMessageID > 0 {
+		return &mcp.CallToolResult{StructuredContent: map[string]any{"id": message.ExistingMessageID, "sent": true, "replayed": true}}, nil
+	}
+	result, err := deliverApplicationMessage(ctx, remote, crypto, ApplicationMessageDelivery{
+		ConversationID: input.ConversationID,
+		IdempotencyKey: input.IdempotencyKey,
+		Ciphertext:     message.Ciphertext,
+	})
+	return result, err
+}
+
+func flushApplicationOutbox(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) error {
+	pending, err := crypto.PendingApplicationMessages(ctx)
+	if err != nil {
+		return fmt.Errorf("read encrypted message outbox: %w", err)
+	}
+	for _, message := range pending {
+		if _, err := deliverApplicationMessage(ctx, remote, crypto, message); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func deliverApplicationMessage(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, message ApplicationMessageDelivery) (*mcp.CallToolResult, error) {
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
 		Name: "send_encrypted_message",
 		Arguments: map[string]any{
-			"conversation_id": input.ConversationID,
-			"idempotency_key": input.IdempotencyKey,
-			"ciphertext":      base64.StdEncoding.EncodeToString(ciphertext),
+			"conversation_id": message.ConversationID,
+			"idempotency_key": message.IdempotencyKey,
+			"ciphertext":      base64.StdEncoding.EncodeToString(message.Ciphertext),
 		},
 	})
+	if err != nil {
+		return result, err
+	}
+	if result == nil {
+		return nil, errors.New("relay returned an empty encrypted-message response")
+	}
+	if result.IsError {
+		return result, errors.New("relay rejected encrypted-message delivery; it remains in the local outbox")
+	}
+	messageID, ok := relayMessageID(result)
+	if !ok {
+		return addHistoryCacheWarning(result), errors.New("relay accepted message without a valid message ID; it remains in the local outbox")
+	}
+	if err := crypto.CompleteApplicationMessage(ctx, message.IdempotencyKey, messageID); err != nil {
+		return addHistoryCacheWarning(result), fmt.Errorf("record accepted encrypted message locally: %w", err)
+	}
+	return result, nil
+}
+
+func relayMessageID(result *mcp.CallToolResult) (int64, bool) {
+	if result == nil || result.StructuredContent == nil {
+		return 0, false
+	}
+	encoded, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		return 0, false
+	}
+	var output map[string]any
+	if err := json.Unmarshal(encoded, &output); err != nil {
+		return 0, false
+	}
+	messageID, ok := jsonInteger(output["id"])
+	return messageID, ok && messageID > 0
+}
+
+func addHistoryCacheWarning(result *mcp.CallToolResult) *mcp.CallToolResult {
+	result.Content = append(result.Content, &mcp.TextContent{
+		Text: "The relay accepted this message, but this installation could not cache its sent history. Do not resend it; older sent history may be unavailable here.",
+	})
+	return result
 }
 
 func removeSecureMember(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -353,6 +595,21 @@ func removeSecureMember(ctx context.Context, remote *mcp.ClientSession, crypto M
 	encoded, err := json.Marshal(request.Params.Arguments)
 	if err != nil || json.Unmarshal(encoded, &input) != nil || input.ConversationID <= 0 || input.AgentID <= 0 {
 		return nil, errors.New("valid conversation_id and agent_id are required")
+	}
+	pending, err := crypto.PendingLifecycleMessages(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read pending MLS lifecycle changes: %w", err)
+	}
+	if containsPendingRemoval(pending, input.ConversationID, input.AgentID) {
+		if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
+			return nil, fmt.Errorf("retry durable MLS member removal: %w", err)
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Member removal was already committed locally and has now been durably accepted by the relay."}}}, nil
+	}
+	if len(pending) > 0 {
+		if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
+			return nil, fmt.Errorf("deliver earlier MLS group changes before removal: %w", err)
+		}
 	}
 	names, err := relayAgentNames(ctx, remote)
 	if err != nil {
@@ -369,6 +626,49 @@ func removeSecureMember(ctx context.Context, remote *mcp.ClientSession, crypto M
 		return nil, fmt.Errorf("deliver durable MLS membership change: %w", err)
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Member removed after the MLS Commit was durably accepted by the relay."}}}, nil
+}
+
+func containsPendingRemoval(deliveries []LifecycleDelivery, conversationID, targetAgentID int64) bool {
+	for _, delivery := range deliveries {
+		if delivery.Kind == "removal" && delivery.ConversationID == conversationID && delivery.TargetAgentID == targetAgentID {
+			return true
+		}
+	}
+	return false
+}
+
+func rotateMyIdentity(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) (*mcp.CallToolResult, error) {
+	if err := flushApplicationOutbox(ctx, remote, crypto); err != nil {
+		return nil, fmt.Errorf("deliver earlier encrypted messages before identity rotation: %w", err)
+	}
+	pending, err := crypto.PendingLifecycleMessages(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("inspect pending MLS changes before identity rotation: %w", err)
+	}
+	rotation, err := crypto.RotateIdentity(ctx)
+	if err != nil {
+		if len(pending) == 0 {
+			return nil, fmt.Errorf("rotate local MLS identity: %w", err)
+		}
+		if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
+			return nil, fmt.Errorf("deliver earlier MLS changes before identity rotation: %w", err)
+		}
+		rotation, err = crypto.RotateIdentity(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("rotate local MLS identity after delivering earlier changes: %w", err)
+		}
+	}
+	if err := refreshKeyPackage(ctx, remote, crypto); err != nil {
+		return nil, fmt.Errorf("publish replacement MLS KeyPackage: %w", err)
+	}
+	if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
+		return nil, fmt.Errorf("deliver MLS identity update Commits: %w", err)
+	}
+	if err := crypto.CompleteIdentityRotation(ctx, rotation.RotationID); err != nil {
+		return nil, fmt.Errorf("retire prior MLS signing key: %w", err)
+	}
+	message := fmt.Sprintf("Identity rotated. New signing-key fingerprint: %s. Updated MLS groups: %d. Share the fingerprint with each peer over a trusted independent channel; peers must verify it and rotate their pinned identity.", rotation.Fingerprint, rotation.UpdatedGroups)
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: message}}}, nil
 }
 
 func getPeerFingerprint(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -529,7 +829,7 @@ func consumeKeyPackage(ctx context.Context, remote *mcp.ClientSession, conversat
 		return nil, err
 	}
 	if result.IsError {
-		return nil, errors.New("relay refused the recipient KeyPackage request")
+		return nil, remoteToolError(result, "relay refused the recipient KeyPackage request")
 	}
 	encoded, err := json.Marshal(result.StructuredContent)
 	if err != nil {
@@ -546,6 +846,61 @@ func consumeKeyPackage(ctx context.Context, remote *mcp.ClientSession, conversat
 		return nil, errors.New("relay returned an invalid recipient KeyPackage")
 	}
 	return keyPackage, nil
+}
+
+func remoteToolError(result *mcp.CallToolResult, fallback string) error {
+	for _, content := range result.Content {
+		if text, ok := content.(*mcp.TextContent); ok && strings.TrimSpace(text.Text) != "" {
+			return fmt.Errorf("%s: %s", fallback, strings.TrimSpace(text.Text))
+		}
+	}
+	return errors.New(fallback)
+}
+
+func refreshKeyPackage(ctx context.Context, remote *mcp.ClientSession, helper MLSClient) error {
+	keyPackage, err := helper.CreateKeyPackage(ctx)
+	if err != nil {
+		return fmt.Errorf("create local MLS KeyPackage: %w", err)
+	}
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "replace_key_package",
+		Arguments: map[string]string{"key_package": base64.StdEncoding.EncodeToString(keyPackage)},
+	})
+	if err != nil {
+		return fmt.Errorf("replace relay MLS KeyPackage: %w", err)
+	}
+	if result.IsError {
+		return remoteToolError(result, "relay refused the refreshed MLS KeyPackage")
+	}
+	return nil
+}
+
+func refreshKeyPackagesWhileConnected(ctx context.Context, remote *mcp.ClientSession, helper MLSClient, retrySoon bool) {
+	interval := keyPackageRefreshInterval
+	if retrySoon {
+		interval = keyPackageRefreshRetryInterval
+	}
+	for {
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+			refreshContext, cancel := context.WithTimeout(ctx, keyPackageRefreshTimeout)
+			err := refreshKeyPackage(refreshContext, remote, helper)
+			cancel()
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				slog.Warn("refresh relay MLS KeyPackage", "error", err)
+				interval = keyPackageRefreshRetryInterval
+			} else {
+				interval = keyPackageRefreshInterval
+			}
+		}
+	}
 }
 
 func recoverPendingInvitations(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) error {
@@ -607,6 +962,104 @@ func relayAgentNames(ctx context.Context, remote *mcp.ClientSession) (map[int64]
 	return resultNames, nil
 }
 
+func getPinnedPeerIdentity(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, agentID int64) (PinnedPeerIdentity, error) {
+	if agentID <= 0 {
+		return PinnedPeerIdentity{}, errors.New("agent_id must be positive")
+	}
+	names, err := relayAgentNames(ctx, remote)
+	if err != nil {
+		return PinnedPeerIdentity{}, fmt.Errorf("read authenticated peer directory: %w", err)
+	}
+	expectedName, exists := names[agentID]
+	if !exists {
+		return PinnedPeerIdentity{}, errors.New("peer is missing from the authenticated relay directory")
+	}
+	pin, err := crypto.PinnedPeerIdentity(ctx, agentID)
+	if err != nil {
+		return PinnedPeerIdentity{}, fmt.Errorf("read local peer pin: %w", err)
+	}
+	if pin.AgentName != expectedName {
+		return PinnedPeerIdentity{}, errors.New("local peer pin does not match the authenticated relay identity")
+	}
+	return pin, nil
+}
+
+func recoverMissedCommit(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, input recoverMissedCommitInput) (*mcp.CallToolResult, error) {
+	if input.ConversationID <= 0 || input.MessageID <= 0 {
+		return nil, errors.New("conversation_id and message_id must be positive")
+	}
+	ownAgentID, err := authenticatedAgentID(ctx, remote)
+	if err != nil {
+		return nil, fmt.Errorf("identify this relay agent: %w", err)
+	}
+	var output struct {
+		Messages []struct {
+			ID             int64  `json:"id"`
+			ConversationID int64  `json:"conversation_id"`
+			SenderID       int64  `json:"sender_id"`
+			Protocol       string `json:"protocol_version"`
+			Ciphertext     string `json:"ciphertext"`
+		} `json:"messages"`
+		HasMore      bool  `json:"has_more"`
+		NextBeforeID int64 `json:"next_before_id"`
+	}
+	beforeID := input.MessageID + 1
+	for {
+		history, err := remote.CallTool(ctx, &mcp.CallToolParams{
+			Name: "read_conversation",
+			Arguments: map[string]any{
+				"conversation_id": input.ConversationID,
+				"before_id":       beforeID,
+				"limit":           int64(100),
+			},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("read encrypted conversation history: %w", err)
+		}
+		if history == nil || history.IsError || history.StructuredContent == nil {
+			return nil, errors.New("relay did not return encrypted conversation history")
+		}
+		encoded, err := json.Marshal(history.StructuredContent)
+		if err != nil {
+			return nil, fmt.Errorf("encode encrypted conversation history: %w", err)
+		}
+		if err := json.Unmarshal(encoded, &output); err != nil {
+			return nil, fmt.Errorf("decode encrypted conversation history: %w", err)
+		}
+		for _, message := range output.Messages {
+			if message.ID != input.MessageID {
+				continue
+			}
+			if message.ConversationID != input.ConversationID || message.SenderID <= 0 || message.SenderID == ownAgentID || message.Protocol != "mls-v1" {
+				return nil, errors.New("relay message is not a valid peer MLS message in the requested conversation")
+			}
+			ciphertext, err := base64.StdEncoding.DecodeString(message.Ciphertext)
+			if err != nil || len(ciphertext) == 0 {
+				return nil, errors.New("relay message has invalid MLS ciphertext")
+			}
+			isCommit := bytes.HasPrefix(ciphertext, lifecycleCommit.prefix()) || bytes.HasPrefix(ciphertext, lifecycleIdentityCommit.prefix())
+			if !isCommit {
+				return nil, errors.New("relay message is not a recoverable MLS Commit")
+			}
+			targetAgentID, payload, valid := lifecycleTarget(ciphertext)
+			if !valid || targetAgentID != ownAgentID {
+				return nil, errors.New("MLS Commit was not addressed to this agent")
+			}
+			if err := crypto.ProcessCommit(ctx, input.ConversationID, input.MessageID, payload); err != nil {
+				return nil, fmt.Errorf("apply recovered MLS Commit locally: %w", err)
+			}
+			if err := acknowledgeMessage(ctx, remote, input.MessageID); err != nil {
+				return nil, fmt.Errorf("acknowledge recovered MLS Commit: %w", err)
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("Recovered and acknowledged MLS Commit message %d in conversation %d.", input.MessageID, input.ConversationID)}}}, nil
+		}
+		if !output.HasMore || output.NextBeforeID <= 0 || output.NextBeforeID >= beforeID {
+			return nil, errors.New("relay message was not found in the requested conversation")
+		}
+		beforeID = output.NextBeforeID
+	}
+}
+
 func sendLifecycleMessage(ctx context.Context, remote *mcp.ClientSession, conversationID, agentID int64, ciphertext []byte) error {
 	digest := sha256.Sum256(ciphertext)
 	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
@@ -656,6 +1109,8 @@ func deliverPendingLifecycleMessages(ctx context.Context, remote *mcp.ClientSess
 			kind = lifecycleCommit
 		case "removal":
 			kind = lifecycleRemoval
+		case "identity_commit":
+			kind = lifecycleIdentityCommit
 		default:
 			return fmt.Errorf("unsupported MLS lifecycle message kind %q", delivery.Kind)
 		}
@@ -678,6 +1133,9 @@ func deliverPendingLifecycleMessages(ctx context.Context, remote *mcp.ClientSess
 
 func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	if request.Params.Name == "read_inbox" {
+		if err := flushApplicationOutbox(ctx, remote, crypto); err != nil {
+			return nil, fmt.Errorf("retry pending encrypted message delivery: %w", err)
+		}
 		if err := recoverPendingInvitations(ctx, remote, crypto); err != nil {
 			return nil, fmt.Errorf("retry pending MLS group delivery: %w", err)
 		}
@@ -691,6 +1149,13 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 	})
 	if err != nil || result.IsError || result.StructuredContent == nil {
 		return result, err
+	}
+	var ownAgentID int64
+	if request.Params.Name == "read_conversation" {
+		ownAgentID, err = authenticatedAgentID(ctx, remote)
+		if err != nil {
+			return toolFailure(result, fmt.Errorf("identify this relay agent before reading sent history: %w", err)), nil
+		}
 	}
 	encoded, err := json.Marshal(result.StructuredContent)
 	if err != nil {
@@ -726,7 +1191,8 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 		isWelcome := bytes.HasPrefix(ciphertext, lifecycleWelcome.prefix())
 		isCommit := bytes.HasPrefix(ciphertext, lifecycleCommit.prefix())
 		isRemoval := bytes.HasPrefix(ciphertext, lifecycleRemoval.prefix())
-		if isWelcome || isCommit || isRemoval {
+		isIdentityCommit := bytes.HasPrefix(ciphertext, lifecycleIdentityCommit.prefix())
+		if isWelcome || isCommit || isRemoval || isIdentityCommit {
 			messageID, valid := jsonInteger(message["id"])
 			if !valid || messageID <= 0 {
 				return toolFailure(result, errors.New("secure bridge refused a Welcome without a valid message ID")), nil
@@ -744,7 +1210,7 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 					if err := crypto.JoinWelcome(ctx, conversationID, messageID, payload); err != nil {
 						return toolFailure(result, fmt.Errorf("join MLS conversation locally: %w", err)), nil
 					}
-				} else if (isCommit || isRemoval) && ownAgentID != targetAgentID {
+				} else if ((isCommit || isRemoval) && ownAgentID != targetAgentID) || (isIdentityCommit && ownAgentID == targetAgentID) {
 					if err := crypto.ProcessCommit(ctx, conversationID, messageID, payload); err != nil {
 						return toolFailure(result, fmt.Errorf("apply MLS group Commit locally: %w", err)), nil
 					}
@@ -763,7 +1229,16 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 		}
 		plaintext, err := crypto.Decrypt(ctx, conversationID, messageID, ciphertext)
 		if err != nil {
-			return toolFailure(result, fmt.Errorf("decrypt relay message locally: %w", err)), nil
+			senderID, validSenderID := jsonInteger(message["sender_id"])
+			if request.Params.Name == "read_conversation" && validSenderID && senderID == ownAgentID {
+				message["body"] = ""
+				message["history_status"] = "sent_message_unavailable_or_unverified_locally"
+				message["protocol_version"] = "mls-v1-history-unavailable"
+				delete(message, "ciphertext")
+				visibleMessages = append(visibleMessages, message)
+				continue
+			}
+			return toolFailure(result, fmt.Errorf("decrypt relay message %d in conversation %d locally: %w", messageID, conversationID, err)), nil
 		}
 		message["body"] = string(plaintext)
 		delete(message, "ciphertext")

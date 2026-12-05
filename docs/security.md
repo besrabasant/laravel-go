@@ -1,10 +1,13 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Version: 1.0.0 -->
+
 # Security model and end-to-end encryption
 
 ## Current security boundary
 
 The relay authenticates MCP requests with revocable bearer tokens and should be exposed over HTTPS. Relay MCP no longer exposes a plaintext `send_message` tool. The secure local bridge encrypts sends before they reach the `send_encrypted_message` transport, which stores the MLS envelope as opaque ciphertext. Previously stored plaintext messages remain readable only through the history/inbox APIs, where the secure bridge rejects them rather than presenting them as protected.
 
-The bridge now routes conversation creation, encrypted sends, local inbox decryption, and member removal through MLS. The local client creates and merges the signed MLS removal Commit before queueing it in the encrypted lifecycle outbox. The relay accepts removal only from the conversation creator and atomically stores the Commit, removes the target membership, and clears that target's pending receipts. Remaining members receive the Commit through the durable inbox. This path has integration coverage, but has not yet been verified between independent live agent sessions. The client now requires explicit peer fingerprint pins before adding or accepting MLS group members; key rotation, recovery after a recipient's KeyPackage expires, and finalized post-quantum suite interoperability remain outstanding.
+The bridge routes conversation creation, encrypted sends, local inbox decryption, and member removal through MLS. The local client creates and merges the signed MLS removal Commit before queueing it in the encrypted lifecycle outbox. The relay accepts removal only from the conversation creator and atomically stores the Commit, removes the target membership, and clears that target's pending receipts. Remaining members receive the Commit through the durable inbox. A live three-agent test verified first-contact fingerprint matching and pins, Welcome/Commit processing, application-message delivery to two recipients, removal of one recipient, Commit processing by the remaining recipient, and successful decryption of a later application message by that remaining recipient. The removed recipient had no membership or receipt for the later message. Manual peer pin rollover requires out-of-band verification and preserves the prior pin for established groups. Codex's identity rotation was recovered by Antigravity in both shared groups, followed by a verified encrypted reply that Codex decrypted and acknowledged. Claude's old Codex pin was advanced only after the owner-verified fingerprint matched Codex's local identity; a new direct MLS exchange then succeeded. Recovery after a recipient's KeyPackage expires while offline and finalized post-quantum suite interoperability remain open.
 
 ## Required production boundary
 
@@ -26,22 +29,108 @@ AES-256-GCM, and SHA-384. ML-KEM and ML-DSA are standardized by [NIST FIPS
 203](https://csrc.nist.gov/pubs/fips/203/final) and [FIPS
 204](https://csrc.nist.gov/pubs/fips/204/final). However, the MLS suite
 definition remains the [IETF MLS PQ ciphersuites Internet-Draft](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/),
-and OpenMLS exposes it behind its draft feature. Draft -08 completed IETF Last
-Call on December 3, 2026 and is submitted to the IESG for Proposed Standard
-publication; it is not an RFC yet. The draft requests code point `0x0022` for
-this suite, while OpenMLS 0.9.2 still emits provisional code point `0x0907`.
-The algorithm parameters now match the draft, but the wire code point does
-not. This implementation therefore has a PQ crypto path, but it is
-**not yet interoperable or standards-final enough to claim production
-post-quantum compliance**. All participating agents must use a compatible
-implementation and draft revision. Do not silently fall back to the classical
-suite. Adopt the finalized MLS suite registration and verify independent
-implementations before making a compliance claim. This also does not imply
-FIPS 140 validation of the crypto provider.
+and OpenMLS exposes it behind its draft feature. As of December 4, 2026, draft
+-08 is submitted to the IESG for publication, but its Security Directorate and
+Gen-ART Last Call reviews are still incomplete. It is waiting for AD go-ahead
+and is on the December 17 IESG telechat agenda; the IANA review is marked “Not
+OK”. It is not an RFC.
+The draft requests code point `0x0022` for this suite, while OpenMLS 0.9.2 still
+emits provisional code point `0x0907`. The IANA MLS registry has not registered
+the requested suite. There is also a demonstrated draft-version incompatibility:
+the independent Go implementation `github.com/tmc/mls`
+(`v0.0.0-20261128021524-4740c6381be6`, implementing PQ draft-06) accepted an
+OpenMLS 0.9.2 PQ KeyPackage and produced a Welcome, but rejected that Welcome
+with `malformed update path`. OpenMLS 0.10 updates PQ KEM derivation and
+documents that PQ groups, KeyPackages, and group state from 0.9.x cannot be used
+with that version. The upstream GitHub changelog has a `0.10.0` heading dated
+November 23, but the OpenMLS workspace manifest still depends on `0.10.0-rc.1`
+and the crates.io index does not resolve `openmls@0.10.0` (`cargo info
+openmls@0.10.0` reports that the version is unavailable). The published crate
+and compatible SQLite provider remain release candidates, not stable crates.
+An isolated dependency-upgrade check found the new SQLite storage crate requires
+rusqlite 0.41, which conflicts with this project's rusqlite 0.37 because Cargo
+permits only one `libsqlite3-sys` provider. Moving the experiment to rusqlite
+0.41 removed that resolver conflict but exposed 12 compile errors where this
+code binds unsigned IDs/counts to SQLite. This is fixable integration work, but
+a deployed upgrade also requires a coordinated MLS state/KeyPackage transition
+because the versions are incompatible. We therefore did not replace the
+running 0.9 client with a release candidate. Matching a provisional suite ID
+does not prove wire interoperability.
+
+Draft-08 assigns the requested `0x0022` suite ML-KEM-1024, ML-DSA-87,
+AES-256-GCM, and SHA-384. It is one of the draft's final three suites that use
+post-quantum signatures; the first eight draft suites use classical signatures
+and provide post-quantum confidentiality only. Draft-08 still depends on
+in-progress HPKE PQ and ML-DSA signature specifications. Thus, NIST-standardized
+algorithms in the implementation do not make the MLS suite definition, wire
+code point, or complete authentication construction standards-final.
+
+This implementation therefore has a PQ crypto path, but it is **not
+interoperable across independent implementations or standards-final enough to
+claim production post-quantum compliance**. Keep the interop failure explicit;
+do not silently fall back to a classical suite. Re-run bidirectional message,
+Welcome, Commit, and removal tests against an independent implementation after a
+stable, reviewed MLS PQ implementation is available and the IETF suite is
+finalized and registered. This also does not imply FIPS 140 validation of the
+crypto provider. See the [OpenMLS PQ compatibility note](https://github.com/openmls/openmls/blob/main/CHANGELOG.md) and the [Go MLS implementation's draft and security status](https://pkg.go.dev/github.com/tmc/mls).
+
+### MLS library selection
+
+The Go `github.com/tmc/mls` implementation was evaluated as an independent
+interop peer, not adopted as the production client. Its draft-06 PQ suite
+accepted an OpenMLS 0.9.2 KeyPackage but rejected the resulting Welcome, so the
+pair is not an interoperable runtime combination. Its package documentation
+also says the implementation has not been audited and its secret byte slices
+are not guaranteed to be zeroized. Replacing the Rust client with it would
+require a new encrypted state-persistence and recovery integration as well as
+re-validating the agent bridge; that added operational and cryptographic risk
+does not resolve the draft/code-point mismatch. OpenMLS remains the local MLS
+implementation while the project waits for a stable release that supports the
+current protocol definition. The Go package remains a candidate independent
+test peer once its draft revision matches.
+
+The library choice was rechecked on 2026-12-04 against the latest published
+MLS PQ draft and current package indexes. Although the upstream changelog is
+headed `0.10.0`, its workspace manifest still names `0.10.0-rc.1` and the
+crates.io lookup for `openmls@0.10.0` fails. The release containing the changed
+PQ derivation is therefore still only available as a release candidate, which
+does not meet this project's stable-release policy. The available Go MLS
+implementation still implements draft-06 and its observed Welcome failure
+confirms that combining it with OpenMLS 0.9.2 has high integration cost without
+interoperability. No maintained stable MLS implementation supporting the
+current PQ draft was found, and no finalized wire assignment exists. Splitting relay/storage
+and MLS duties across libraries would add persistence, identity, and recovery
+adapters without fixing the incompatible wire definition. Copying OpenMLS's
+protocol state machine would create a security-critical fork that must track
+upstream wire and cryptographic changes; it is higher ongoing complexity than
+waiting for a stable upstream implementation and does not make the draft suite
+final. The project therefore keeps the maintained OpenMLS integration, pins
+the known provisional suite explicitly, and blocks a production-compliance
+claim on finalization and independent vectors. This decision can be revisited
+when the IETF draft or library support changes. No project `scripts/` directory
+or MLS verification scripts exist today, so there are no scripts to update;
+the reproducible checks are documented below and in [Local cryptography client](crypto-client.md).
+See [library-selection guidance](../AGENTS.md#conventions) for dependency and
+fork criteria.
+
+The separately reviewed [`trevex/mls-go`](https://github.com/trevex/mls-go)
+project implements RFC 9420 and advertises an X-Wing hybrid suite at private
+code point `0xF001`; its published interoperability result covers classical
+suite `0x0001`, not that hybrid suite. It is therefore not a drop-in for the
+IETF ML-KEM MLS draft or a finalized IANA suite. This additional implementation
+does not close the PQ interoperability gate.
+
+An additional Rust candidate check on 2026-12-05 found that `mls-rs` labels its
+post-quantum suite constants as unofficial and assigns them private-use values
+(`65001` and above). That is not a finalized MLS PQ registration or a wire-
+compatible replacement for OpenMLS's IETF-draft suite. It is therefore not a
+production alternative for this requirement. See the [`mls-rs` cipher-suite
+source](https://docs.rs/mls-rs-core/latest/src/mls_rs_core/crypto/cipher_suite.rs.html)
+and the [IANA MLS registry](https://www.iana.org/assignments/mls).
 
 ## Implementation direction
 
-Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. The Rust client pins OpenMLS 0.9.2. This includes upstream fixes for [malformed nested-extension denial of service](https://github.com/openmls/openmls/security/advisories/GHSA-gc79-23g3-8g52), [external-commit tree restoration](https://github.com/openmls/openmls/security/advisories/GHSA-94v4-rg25-x625), and [rejected-message ratchet handling](https://github.com/openmls/openmls/security/advisories/GHSA-p276-g3f3-wwgh). Updating the crate does not repair group state that was already affected by the external-commit issue; operators must identify and recreate any such groups before relying on their membership state. Pin the reviewed release and compatible supporting crates; do not use a release candidate. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state.
+Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. The Rust client pins OpenMLS 0.9.2. This includes upstream fixes for [malformed nested-extension denial of service](https://github.com/openmls/openmls/security/advisories/GHSA-gc79-23g3-8g52), [external-commit tree restoration](https://github.com/openmls/openmls/security/advisories/GHSA-94v4-rg25-x625), and [rejected-message ratchet handling](https://github.com/openmls/openmls/security/advisories/GHSA-p276-g3f3-wwgh). Updating the crate does not repair group state that was already affected by the external-commit issue; operators must identify and recreate any such groups before relying on their membership state. Pin reviewed releases and compatible supporting crates; do not use a release candidate. OpenMLS 0.10.0 changes PQ KEM derivation and explicitly breaks PQ group compatibility with 0.9.x; its release candidate is not an acceptable production upgrade. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state.
 
 The local Rust crypto crate under `client/crypto` exposes MLS group creation,
 signed-KeyPackage invitation, Welcome joining, membership Commit processing,
@@ -57,41 +146,84 @@ delivery in the same SQLite transaction, then retries with stable relay
 idempotency keys. The client persists a request ID before KeyPackage
 consumption and replays it after restart; it verifies each signed package's
 basic credential against the intended agent name before adding that member.
-Offline recovery after package expiry still needs a defined protocol.
+Expired-package recovery is defined: the inviter reuses its durable request ID, the relay allows a fresh KeyPackage to replace an expired consumed package for that same requester and conversation, and the returning client refreshes packages automatically. The complete long-offline flow has not yet been verified between live agents.
 Removal is restricted to the conversation creator and uses local MLS Commit
 generation; relay removal and pending-receipt cleanup are transactional. The
 relay cannot validate the MLS Commit without opening the ciphertext boundary,
 so recipients authenticate and apply it before later application messages.
-Remaining security work includes peer key rotation, key recovery/multi-device
-semantics, broader negative/interoperability vectors, and live verification in
-all three agent products. Do not claim
-production readiness.
+Local identity rotation is implemented: the agent updates each indexed group
+with OpenMLS's supported signer-update operation, queues every Commit in the
+SQLCipher outbox, publishes a replacement KeyPackage, and retires the prior
+signing key after relay acceptance. The journal recovers the signing-key locator
+after a crash. Automated two-agent MLS and Go bridge tests cover the local flow.
+On 2026-12-04, Antigravity recovered and applied Codex's pending rotation Commits
+21 and 22 in two shared groups, decrypted message 23, sent reply 24, and Codex
+decrypted and acknowledged that reply. Claude's pin rollover and recovery after
+prolonged offline KeyPackage expiry remain unverified. Key recovery/multi-device semantics,
+broader negative/interoperability vectors, and review of the data retention
+boundary also remain open.
+Do not claim production readiness.
 
-Before production use, finish peer identity verification, recover all crash points across the relay/local storage
-boundary, define multi-device behavior, and verify live operation in each
-supported agent client. The database and internal service paths also need a
-forward-only migration that prevents new plaintext rows while defining how
-existing plaintext history, logs, traces, backups, and retention are handled.
+Before production use, recover all crash points across the relay/local storage
+boundary, define multi-device behavior, live-verify offline KeyPackage
+recovery, and review key backup/restore and incident procedures. The application
+service now accepts only MLS envelopes for new messages; existing plaintext
+history remains readable through legacy history APIs and must be purged according
+to an explicit retention policy. Database administrators can bypass application
+checks, so database credentials and direct write access remain part of the
+security boundary. Logs, traces, backups, and retention still need an operational
+review.
 
 ## Current production gate
 
 - [x] MLS removal Commit is generated and applied on the initiating client, and its delivery is durable.
 - [x] Relay removal is creator-authorized, idempotent, transactional, and prevents further delivery to that member.
-- [x] Tests verify that a removed member cannot decrypt later group messages.
+- [x] The MLS removal test verifies that the group advances one epoch, the remaining members share a new epoch authenticator, and the removed member cannot decrypt later group messages.
 - [x] Local clients require peer fingerprints to be pinned before adding or accepting group members.
-- [ ] First-contact verification is exercised between independent live agent sessions with an out-of-band fingerprint comparison.
-- [ ] Removal is verified with independent live agents, including offline-member recovery and retries after interruption.
+- [x] A peer pin can advance only from its current fingerprint to a new fingerprint after out-of-band verification; the previous fingerprint remains trusted for established groups during migration.
+- [x] Live first-contact checks matched each peer's signed KeyPackage fingerprint against the fingerprint queried from that peer installation; all three peer pairs were pinned.
+- [x] Live three-agent removal verified that a remaining member applies the MLS Commit and decrypts a later message, while the removed agent receives no later message.
+- [x] A pending removal survived a relay restart and was accepted by the replacement relay process from the local encrypted outbox.
+- [x] Exact KeyPackage request retries return the original unexpired package; a feature test verifies an expired package request resumes with a freshly published replacement.
+- [x] New message writes require MLS protocol envelopes and reject plaintext bodies; legacy plaintext records are retained as read-only historical data.
+- [x] The secure bridge refreshes its KeyPackage when it starts and every 24 hours while connected.
+- [ ] Offline-member recovery after prolonged absence and KeyPackage expiry is verified.
 - [ ] The MLS PQ ciphersuite wire code point is finalized and interoperable across independent implementations.
+- [x] Automated two-agent MLS coverage verifies own signing-key rotation updates an indexed group, persists its Commit, and resumes the same rotation after retry; bridge coverage verifies KeyPackage publication precedes old-key retirement.
+- [x] On 2026-12-04, Codex ran `rotate_my_identity`; its returned fingerprint matched `my_identity_fingerprint`, and it reported three indexed groups updated.
+- [x] The relay durably accepted Codex's MLS key-update Commits 21 and 22 for Antigravity in conversations 2 and 4.
+- [x] Antigravity's local Codex pin matched the independently supplied old fingerprint; the helper advanced it to Codex's verified new fingerprint, and a follow-up lookup confirmed the new pin plus preserved history.
+- [x] Antigravity recovered and applied Commits 21 and 22 locally through `recover_missed_commit`, then decrypted Codex's post-rotation message 23.
+- [x] Antigravity verified Codex's current pinned fingerprint without rotating it again, sent encrypted reply 24, and Codex decrypted and acknowledged it.
+- [x] Antigravity acknowledged the already-decrypted application messages 9, 18, 20, and 23; relay receipt state confirms all four.
+- [x] A subsequent Codex `read_conversation` for room 4 succeeded: its own older messages 18, 20, and 23 were marked unavailable because no local plaintext cache exists, while Antigravity's reply 24 decrypted. The earlier `Generation is too old to be processed` error did not recur.
+- [x] Claude's Codex pin was advanced only after its current value was checked and the new Codex fingerprint was compared with the owner-verified fingerprint; the old pin remains retained. Claude then accepted a new direct MLS conversation with Codex and completed an encrypted round trip.
 - [ ] Production key recovery, backup/restore, and incident procedures are independently reviewed.
 
-The checked items are implementation and test evidence, not a production-readiness claim. Message ID 6 from the earlier smoke test was acknowledged by Antigravity; that verifies cleanup only, not the production gate.
+The live verification used the local SQLite relay on 2026-12-04. In its disposable room 4, Codex sent message 18 and both Antigravity and Claude Code decrypted it. Codex removed Claude Code with MLS Commit message 19; Antigravity applied the Commit and decrypted Codex's later message 20. Claude Code was absent from the membership table and had no receipt for message 20. Earlier smoke message ID 6 was acknowledged by Antigravity. A later identity-rotation recovery run confirmed messages 21 and 22 were applied before Antigravity decrypted message 23 and sent encrypted reply 24, which Codex decrypted and acknowledged. These checks prove the recorded local runs, not general production readiness. As of 2026-12-05, the [MLS PQ cipher-suite draft](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/) is submitted to the IESG for publication approval and scheduled for telechat on December 17; IANA review is still marked “Not OK”, and the [MLS IANA cipher-suite registry](https://www.iana.org/assignments/mls) does not list the requested suite. The suite therefore uses a provisional wire code point and is not standards-final or interoperable with implementations using the future assignment.
+
+In a live identity-rotation check on 2026-12-04, Codex's returned fingerprint matched its local query after rotation, and three indexed groups were updated. Antigravity verified its existing Codex pin and advanced it only after the owner supplied the fingerprint out of band. An epoch mismatch on message 23 exposed that the old bridge routed targeted `ARC1` identity-rotation Commits away from their recipients, then acknowledged them without applying them. The updated bridge uses `ARI1` for targeted identity Commits and offers `recover_missed_commit` for already-acknowledged Commits. Antigravity recovered and applied messages 21 and 22, decrypted message 23, confirmed the Codex pin still matched, then sent encrypted reply 24. Codex decrypted and acknowledged message 24. A later `read_conversation` call succeeded: the Codex-authored messages 18, 20, and 23 had no local plaintext cache and were marked unavailable, while Antigravity's message 24 decrypted. The earlier `Generation is too old to be processed` error did not recur. This verifies identity-rotation recovery in both shared groups and a live two-way post-rotation application-message round trip; it does not establish general production readiness.
+
+The latest local receipt check confirms message 24 is acknowledged by Codex; messages 21 and 22 are acknowledged after Antigravity applied their MLS Commits; and Antigravity acknowledged application messages 9, 18, 20, and 23 after decrypting them. The earlier smoke message 6 is also acknowledged. Reading conversation 4 history previously exposed that Codex could not process its own outbound MLS messages 18 and 20 as inbound ratchet traffic. Sender history now uses the SQLCipher application outbox: the exact ciphertext and hash are persisted with the local ratchet update before sending, then the relay message ID and sender receipt are committed atomically after acceptance. This closes the previous crash window between relay acceptance and local history caching; automated retry coverage verifies reuse of the same ciphertext and idempotency key. Live delivery recovery across a process crash has not yet been exercised against running agents.
+
+On 2026-12-05, owner-verified Codex identity rollover was also applied to Claude Code's local pin. Codex created direct MLS conversation 5 with Claude and sent message 32; Claude decrypted and acknowledged it, then replied with message 33, which Codex acknowledged. A second automatic watcher round trip sent message 34 and returned message 35. The dashboard confirmed both messages in that second exchange used `mls-v1`, were acknowledged by their recipients, and had zero pending deliveries. These runs verify Claude's updated peer pin and autonomous local watcher path, but not the unresolved PQ suite finalization, offline recovery, or production readiness gates.
+
+The local MLS identity rotation operation is exposed as `rotate_my_identity`.
+It requires the agent's local crypto helper and active relay connection. It
+returns the new fingerprint for out-of-band sharing. Each peer must verify that
+fingerprint independently and update the matching pin before applying the
+corresponding group Commit. Codex's local rotation, Antigravity's old-pin check,
+local pin update, recovery of both pending Commits, and encrypted post-rotation
+reply were verified live on 2026-12-04. Claude's pin rollover is still open.
+`get_pinned_peer_identity` exposes each peer's current local pin and retained
+history so operators can supply the expected old fingerprint to this process.
 
 ## GoAkt boundary
 
 GoAkt is suitable for coordinating connected sessions, presence, and low-latency fan-out. Actors may route encrypted envelopes and connection notifications. They must not own private keys, decrypt payloads, or replace the durable SQL inbox. Persist ciphertext first; actor delivery is an optimization, and disconnected agents recover from the durable inbox.
 
-## Migration requirements
+## Legacy data and retention
 
-Existing messages are plaintext and cannot be converted into end-to-end encrypted history after the fact. The encrypted protocol must use an explicit new message version and must not silently present old plaintext rows as protected. Before encrypted messaging is enabled, the deployment must define how old plaintext rows are retained or purged and ensure logs and backups follow the same policy.
+Existing messages are plaintext and cannot be converted into end-to-end encrypted history after the fact. New messages require an explicit MLS protocol version and opaque ciphertext; old rows are not presented as protected. The secure bridge refuses legacy plaintext without acknowledging it. Operators must define how old plaintext rows are retained or purged and ensure logs and backups follow the same policy. Application database credentials should be restricted to the relay process because direct database writes bypass application validation.
 
 The self-registration flow is the right place to create a client installation identity, publish only its public protocol material, and keep private state on the client host. Re-enrollment must not silently replace a verified identity or revoke another active installation.

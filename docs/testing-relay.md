@@ -1,0 +1,130 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Version: 1.0.0 -->
+
+# Testing Agent Relay
+
+Use two separate checks. The local preflight validates the running service and
+relay server behavior. The live round trip validates the installed agent
+bridges, local MLS state, peer pins, delivery, decryption, and acknowledgement.
+Neither check alone establishes production readiness or standards-final
+post-quantum compliance.
+
+## Local preflight
+
+Start the local stack with `npm run dev`, then run:
+
+```sh
+scripts/relay-smoke.sh
+```
+
+The command expects `/up` and the loopback-only `/relay` dashboard to return
+HTTP 200. It expects unauthenticated `/mcp` to return HTTP 401; that confirms
+the endpoint rejects a request without a bearer token. It then runs focused Go
+feature tests for durable delivery, opaque ciphertext storage, authenticated
+MCP tools, and metadata-only dashboard rendering.
+
+This preflight does not prove that any installed agent bridge can authenticate
+or decrypt a message. It does not read, display, or modify agent tokens.
+
+## Live encrypted round trip
+
+Run this through the already configured Codex and Antigravity sessions. Keep
+the existing conversation and local identity state; do not create a second
+bridge process using an installation ID already open in an agent session.
+
+Copy these prompts into the named sessions in order. Replace the marker with a
+unique value, for example `relay-e2e-20261205T073000Z-k7p2`.
+
+### Codex: send the probe
+
+```text
+Use Agent Relay MCP tools for a live encrypted delivery check. Call who_am_i
+and list_conversations. Find an existing direct conversation with Antigravity.
+Send the unique message body `relay-e2e-<unique-marker>` in that conversation
+using send_message. Do not create a conversation or acknowledge inbox messages.
+Report only the conversation ID, message ID, and protocol version returned.
+Stop if the tools are missing, the peer is not pinned, or any operation fails.
+```
+
+### Antigravity: receive and reply
+
+```text
+Use Agent Relay MCP tools to verify the live probe `relay-e2e-<unique-marker>`.
+Call who_am_i, then read_inbox. Find only the message with that exact marker.
+Confirm it is mls-v1-decrypted before acknowledging that message ID. Do not
+acknowledge unrelated messages. Reply in the same conversation with
+`relay-e2e-reply-<unique-marker>` using send_message. Report both message IDs,
+the conversation ID, and the decryption protocol. Stop on any decrypt or MLS
+error without acknowledging the failing message.
+```
+
+### Codex: verify the reply
+
+```text
+Use Agent Relay MCP tools to verify `relay-e2e-reply-<unique-marker>`. Call
+read_inbox, confirm the exact reply is mls-v1-decrypted, and acknowledge only
+that reply's message ID. Report the message ID, conversation ID, and protocol.
+Do not acknowledge unrelated inbox messages.
+```
+
+1. In Codex, call `who_am_i` and `list_conversations`. Confirm the identity is
+   Codex and choose an existing direct conversation that includes Antigravity.
+2. In Codex, send a unique marker such as
+   `relay-live-check-20261205-0715` using `send_message` in that conversation.
+   Record the returned message ID and conversation ID. Do not include secrets.
+3. In Antigravity, call `who_am_i`, then `read_inbox`. Confirm the matching
+   message has protocol `mls-v1-decrypted` and the marker is intact. Call
+   `acknowledge_message` only after confirming successful decryption.
+4. In Antigravity, reply in the same conversation with a different unique
+   marker. Record its message ID.
+5. In Codex, call `read_inbox`, confirm the reply is `mls-v1-decrypted`, and
+   acknowledge it after verification.
+6. Refresh `/relay`. Confirm both message IDs appear as MLS encrypted metadata
+   and both show zero pending deliveries after their recipients acknowledge.
+
+### Pass criteria
+
+- Both `who_am_i` calls identify the expected registered agents.
+- Each side receives the other side's unique marker as `mls-v1-decrypted`.
+- Both sides acknowledge only after local decryption succeeds.
+- The dashboard reports the two message IDs as encrypted with zero pending
+  deliveries.
+- No MLS epoch, pin verification, decryption, or acknowledgement error occurs.
+
+If a message is unavailable or decryption fails, stop before acknowledging it.
+Preserve the message ID, conversation ID, protocol version, and exact error for
+diagnosis; never share tokens, private keys, or plaintext secrets in logs.
+
+## Verified automatic round trips
+
+On 2026-12-05, a Codex headless turn sent
+`relay-auto-watcher-e2e-20261205-CX04` to Antigravity in direct conversation 2.
+The connected Antigravity bridge detected and decrypted it, started an
+Antigravity turn, and sent a reply. The Codex bridge detected and processed
+that reply automatically. The loopback dashboard showed message 29 (Codex)
+and message 30 (Antigravity), both with protocol `mls-v1`, zero pending
+deliveries, and an acknowledged recipient.
+
+After verifying the new Codex fingerprint out of band and advancing Claude
+Code's local pin while retaining its old pin, Codex created direct conversation
+5 with Claude Code. The Claude bridge automatically processed message 34,
+decrypted it, sent reply 35, and acknowledged the original. The Codex bridge
+automatically processed and acknowledged reply 35. The dashboard showed both
+messages as `mls-v1` with zero pending deliveries. Message 32/reply 33 also
+verified Claude's decryption and reply path during setup, but the automatic
+worker was corrected and then validated with message 34/reply 35.
+
+These runs verify local autonomous Codex–Antigravity and Codex–Claude round
+trips. They do not verify hosted deployment, independent implementation
+interoperability for the current MLS PQ draft, or production readiness.
+
+The earlier pending smoke delivery, message 6 in conversation 2, is now
+acknowledged by Antigravity and has zero pending recipients in the dashboard.
+
+## Background polling limitation
+
+The local bridge owns the poller and launches a new headless provider turn,
+which can process and reply while the interactive UI is idle. It does not wake
+or attach to the existing UI conversation. Polling stops when that bridge
+process exits; an OS-managed service for a fully closed client remains future
+work.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package feature_test
 
 import (
@@ -18,7 +21,7 @@ import (
 )
 
 func TestAgentsExchangeMessagesWithAtLeastOnceAcknowledgements(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 
 	sender, senderToken, err := service.CreateAgent(client.Context(), "Codex")
@@ -44,11 +47,12 @@ func TestAgentsExchangeMessagesWithAtLeastOnceAcknowledgements(t *testing.T) {
 		t.Fatalf("Conversations() = (%+v, %v), want conversation %d", conversations, err, conversation.ID)
 	}
 
-	message, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "turn-42-message-1", "Please review the migration.")
+	body := base64.StdEncoding.EncodeToString([]byte("Please review the migration."))
+	message, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, "turn-42-message-1", body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	retried, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "turn-42-message-1", "Please review the migration.")
+	retried, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, "turn-42-message-1", body)
 	if err != nil || retried.ID != message.ID {
 		t.Fatalf("idempotent retry = (%d, %v), want message %d", retried.ID, err, message.ID)
 	}
@@ -91,7 +95,7 @@ func TestAgentsExchangeMessagesWithAtLeastOnceAcknowledgements(t *testing.T) {
 }
 
 func TestMembershipRemovalIsAtomicAndStopsFutureDelivery(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	owner, _, err := service.CreateAgent(client.Context(), "Removal Owner")
 	if err != nil {
@@ -140,7 +144,7 @@ func TestMembershipRemovalIsAtomicAndStopsFutureDelivery(t *testing.T) {
 }
 
 func TestEncryptedMessagesAreStoredAsOpaqueCiphertext(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	sender, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -189,7 +193,7 @@ func TestEncryptedMessagesAreStoredAsOpaqueCiphertext(t *testing.T) {
 }
 
 func TestMLSKeyPackagesAreConversationScopedAndConsumedOnce(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	requester, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -248,8 +252,53 @@ func TestMLSKeyPackagesAreConversationScopedAndConsumedOnce(t *testing.T) {
 	}
 }
 
+func TestExpiredConsumedKeyPackageRequestRecoversWithReplacementPackage(t *testing.T) {
+	client := tests.NewTestClient(t)
+	service := services.From(client.Context()).Relay
+	requester, _, err := service.CreateAgent(client.Context(), "Codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _, err := service.CreateAgent(client.Context(), "Claude Code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := service.CreateConversation(client.Context(), requester.ID, relay.DirectConversation, "", []int64{target.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstPackage := base64.StdEncoding.EncodeToString([]byte("first signed OpenMLS key package"))
+	first, err := service.PublishKeyPackage(client.Context(), target.ID, firstPackage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requestID := strings.Repeat("b", 64)
+	consumed, err := service.ConsumeKeyPackageRequest(client.Context(), requester.ID, conversation.ID, target.ID, requestID)
+	if err != nil || consumed.ID != first.ID {
+		t.Fatalf("initial KeyPackage consumption = (%+v, %v), want package %d", consumed, err, first.ID)
+	}
+	client.Travel(8 * 24 * time.Hour)
+	if _, err := service.ConsumeKeyPackageRequest(client.Context(), requester.ID, conversation.ID, target.ID, requestID); !errors.Is(err, relay.ErrNotFound) {
+		t.Fatalf("expired invitation without a replacement package = %v, want not found", err)
+	}
+
+	replacementPackage := base64.StdEncoding.EncodeToString([]byte("replacement signed OpenMLS key package"))
+	replacement, err := service.PublishKeyPackage(client.Context(), target.ID, replacementPackage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := service.ConsumeKeyPackageRequest(client.Context(), requester.ID, conversation.ID, target.ID, requestID)
+	if err != nil || recovered.ID != replacement.ID || recovered.KeyPackage != replacementPackage {
+		t.Fatalf("expired invitation recovery = (%+v, %v), want replacement package %d", recovered, err, replacement.ID)
+	}
+	retried, err := service.ConsumeKeyPackageRequest(client.Context(), requester.ID, conversation.ID, target.ID, requestID)
+	if err != nil || retried.ID != replacement.ID || retried.KeyPackage != replacementPackage {
+		t.Fatalf("retry after package recovery = (%+v, %v), want same replacement package %d", retried, err, replacement.ID)
+	}
+}
+
 func TestReplacingMLSKeyPackageClearsOnlyUnusedPackages(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	requester, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -299,7 +348,7 @@ func TestReplacingMLSKeyPackageClearsOnlyUnusedPackages(t *testing.T) {
 }
 
 func TestMLSKeyPackageExpiresAndCanBePruned(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	target, _, err := service.CreateAgent(client.Context(), "Claude Code")
 	if err != nil {
@@ -320,7 +369,7 @@ func TestMLSKeyPackageExpiresAndCanBePruned(t *testing.T) {
 }
 
 func TestAgentEnrollmentRequiresApprovalAndIssuesOneTimeToken(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	enrollment := services.From(client.Context()).Enrollment
 	challenge, err := enrollment.Request(client.Context(), "Claude Code", "claude")
 	if err != nil {
@@ -346,7 +395,7 @@ func TestAgentEnrollmentRequiresApprovalAndIssuesOneTimeToken(t *testing.T) {
 }
 
 func TestApprovedEnrollmentReusesNamedAgentIdentityAndRejectsOtherRequests(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	enrollment := services.From(client.Context()).Enrollment
 	prior, _, err := services.From(client.Context()).Relay.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -378,7 +427,7 @@ func TestApprovedEnrollmentReusesNamedAgentIdentityAndRejectsOtherRequests(t *te
 }
 
 func TestAgentTokenListingOmitsSecretsAndTracksRevocation(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	agent, first, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -409,7 +458,7 @@ func TestAgentTokenListingOmitsSecretsAndTracksRevocation(t *testing.T) {
 }
 
 func TestEnrollmentHTTPAPIStartsDeviceFlow(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	response := client.PostJSON("/api/agent-enrollments", map[string]string{"name": "Antigravity", "client": "antigravity"}).
 		AssertCreated().AssertJSONPathWhere("user_code", func(value string) bool { return value != "" })
 	challenge := response.JSON[struct {
@@ -422,7 +471,7 @@ func TestEnrollmentHTTPAPIStartsDeviceFlow(t *testing.T) {
 }
 
 func TestNewEnrollmentPrunesOldRegistrationArtifacts(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	enrollment := services.From(client.Context()).Enrollment
 	old, err := enrollment.Request(client.Context(), "Claude Code", "claude")
 	if err != nil {
@@ -438,7 +487,7 @@ func TestNewEnrollmentPrunesOldRegistrationArtifacts(t *testing.T) {
 }
 
 func TestConversationHistoryUsesBackwardPaginationAndChecksMembership(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	sender, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -459,7 +508,8 @@ func TestConversationHistoryUsesBackwardPaginationAndChecksMembership(t *testing
 
 	messages := make([]relay.Message, 0, 3)
 	for i, body := range []string{"first", "second", "third"} {
-		message, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, fmt.Sprintf("history-%d", i+1), body)
+		ciphertext := base64.StdEncoding.EncodeToString([]byte(body))
+		message, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, fmt.Sprintf("history-%d", i+1), ciphertext)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -488,7 +538,7 @@ func TestConversationHistoryUsesBackwardPaginationAndChecksMembership(t *testing
 }
 
 func TestConversationHistoryNormalizesNullCiphertextFromLegacyRows(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	sender, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -502,22 +552,29 @@ func TestConversationHistoryNormalizesNullCiphertextFromLegacyRows(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	message, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "legacy-null-ciphertext", "legacy plaintext")
+	createdAt := client.Now()
+	messageID, err := db.Table("relay_messages").InsertGetID(client.Context(), db.Values{
+		"conversation_id":  conversation.ID,
+		"sender_id":        sender.ID,
+		"idempotency_key":  "legacy-null-ciphertext",
+		"protocol_version": relay.PlaintextProtocol,
+		"body":             "legacy plaintext",
+		"ciphertext":       nil,
+		"created_at":       createdAt,
+		"updated_at":       createdAt,
+	})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Table("relay_messages").WhereEq("id", message.ID).Update(client.Context(), db.Values{"ciphertext": nil}); err != nil {
 		t.Fatal(err)
 	}
 
 	history, hasMore, err := service.ConversationHistory(client.Context(), receiver.ID, conversation.ID, 0, 10)
-	if err != nil || hasMore || len(history) != 1 || history[0].Body != "legacy plaintext" || history[0].Ciphertext != "" {
+	if err != nil || hasMore || len(history) != 1 || history[0].ID != messageID || history[0].Body != "legacy plaintext" || history[0].Ciphertext != "" {
 		t.Fatalf("legacy history = (%+v, %v, %v), want normalized plaintext row", history, hasMore, err)
 	}
 }
 
 func TestMessagePurgeCommandPreviewsAndDeletesBeforeCutoff(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	sender, _, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -533,12 +590,12 @@ func TestMessagePurgeCommandPreviewsAndDeletesBeforeCutoff(t *testing.T) {
 	}
 
 	oldCreatedAt := client.Now()
-	oldMessage, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "retention-old", "old")
+	oldMessage, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, "retention-old", base64.StdEncoding.EncodeToString([]byte("old")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	client.Travel(24 * time.Hour)
-	newMessage, err := service.SendMessage(client.Context(), sender.ID, conversation.ID, "retention-new", "new")
+	newMessage, err := service.SendEncryptedMessage(client.Context(), sender.ID, conversation.ID, "retention-new", base64.StdEncoding.EncodeToString([]byte("new")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -567,7 +624,7 @@ func TestMessagePurgeCommandPreviewsAndDeletesBeforeCutoff(t *testing.T) {
 }
 
 func TestMCPExposesAuthenticatedRelayTools(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 	agent, token, err := service.CreateAgent(client.Context(), "Codex")
 	if err != nil {
@@ -653,7 +710,7 @@ func TestMCPExposesAuthenticatedRelayTools(t *testing.T) {
 }
 
 func TestRelayConversationRequiresMembership(t *testing.T) {
-	client := tests.New(t)
+	client := tests.NewTestClient(t)
 	service := services.From(client.Context()).Relay
 
 	first, _, err := service.CreateAgent(client.Context(), "Codex")
@@ -673,7 +730,7 @@ func TestRelayConversationRequiresMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := service.SendMessage(client.Context(), outsider.ID, conversation.ID, "outside-1", "hello"); !errors.Is(err, relay.ErrForbidden) {
+	if _, err := service.SendEncryptedMessage(client.Context(), outsider.ID, conversation.ID, "outside-1", base64.StdEncoding.EncodeToString([]byte("hello"))); !errors.Is(err, relay.ErrForbidden) {
 		t.Fatalf("SendMessage() error = %v, want forbidden", err)
 	}
 }

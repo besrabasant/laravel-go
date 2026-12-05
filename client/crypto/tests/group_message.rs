@@ -1,13 +1,17 @@
 use agent_relay_crypto::{
-    EncryptedMlsProvider, SecretStore, add_member_to_group, conversation_group_id,
-    create_group_member_removal, create_group_with_member, create_key_package,
-    decrypt_application_message, decrypt_application_message_once, encrypt_application_message,
-    join_group_from_welcome, load_conversation_group, load_or_create_identity,
-    process_commit_message,
+    EncryptedMlsProvider, SecretStore, add_member_to_group, cache_sent_application_message,
+    complete_application_message, conversation_group_id, create_group_member_removal,
+    create_group_with_member, create_key_package, decrypt_application_message,
+    decrypt_application_message_once, encrypt_application_message,
+    encrypt_application_message_once, join_group_from_welcome, load_conversation_group,
+    load_or_create_identity, peer_fingerprint, pending_application_outbox, pin_peer_identity,
+    process_commit_message, process_commit_message_once, rotate_peer_identity_pin,
 };
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
+use sha2::Digest;
 use std::{collections::HashMap, sync::Mutex};
+use tls_codec::Serialize;
 
 #[derive(Default)]
 struct MemorySecretStore(Mutex<HashMap<String, Vec<u8>>>);
@@ -122,13 +126,64 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
             .expect("join Carol from Welcome after the Commit");
 
     let plaintext = b"Please review the secure enrollment flow.";
-    let wire = encrypt_application_message(
-        &mut alice_group,
+    let queued = encrypt_application_message_once(
         &alice_provider,
-        alice_identity.signer(),
+        &alice_identity,
+        "retry-405",
+        1,
         plaintext,
     )
-    .expect("encrypt message");
+    .expect("encrypt and persist message before relay delivery");
+    let wire = queued.ciphertext;
+    assert_eq!(queued.existing_message_id, None);
+    let pending = pending_application_outbox(&alice_provider).expect("read pending app outbox");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].idempotency_key, "retry-405");
+    assert_eq!(pending[0].conversation_id, 1);
+    let retried = encrypt_application_message_once(
+        &alice_provider,
+        &alice_identity,
+        "retry-405",
+        1,
+        plaintext,
+    )
+    .expect("retry uses the exact persisted MLS ciphertext");
+    assert_eq!(retried.ciphertext, wire);
+    assert_eq!(retried.existing_message_id, None);
+    assert!(
+        encrypt_application_message_once(
+            &alice_provider,
+            &alice_identity,
+            "retry-405",
+            1,
+            b"different plaintext",
+        )
+        .is_err()
+    );
+    complete_application_message(&alice_provider, "retry-405", 405)
+        .expect("atomically record relay acceptance and sender history");
+    assert!(
+        pending_application_outbox(&alice_provider)
+            .expect("read completed app outbox")
+            .is_empty()
+    );
+    let delivered_retry = encrypt_application_message_once(
+        &alice_provider,
+        &alice_identity,
+        "retry-405",
+        1,
+        plaintext,
+    )
+    .expect("delivered idempotency key resolves to its relay message ID");
+    assert_eq!(delivered_retry.existing_message_id, Some(405));
+    assert!(delivered_retry.ciphertext.is_empty());
+    cache_sent_application_message(&alice_provider, 405, 1, &wire, plaintext)
+        .expect("cache accepted sender history locally");
+    assert_eq!(
+        decrypt_application_message_once(&alice_provider, 405, 1, &wire)
+            .expect("sender history is read from the local receipt cache"),
+        plaintext
+    );
     assert!(
         !wire
             .windows(plaintext.len())
@@ -162,6 +217,8 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
         b"The group membership was updated."
     );
 
+    let epoch_before_removal = alice_group.epoch().as_u64();
+    let authenticator_before_removal = alice_group.epoch_authenticator().as_slice().to_vec();
     create_group_member_removal(&alice_provider, &alice_identity, 1, 2, "agent-claude")
         .expect("remove Bob from the group and durably queue the Commit");
     let pending = alice_provider
@@ -175,6 +232,20 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
     process_commit_message(&mut carol_group, &carol_provider, &removal_commit)
         .expect("Carol authenticates the removal Commit");
     let mut alice_group = load_conversation_group(&alice_provider, 1).expect("reload Alice group");
+    assert_eq!(alice_group.epoch().as_u64(), epoch_before_removal + 1);
+    assert_ne!(
+        alice_group.epoch_authenticator().as_slice(),
+        authenticator_before_removal
+    );
+    assert_eq!(carol_group.epoch(), alice_group.epoch());
+    assert_eq!(
+        carol_group.epoch_authenticator().as_slice(),
+        alice_group.epoch_authenticator().as_slice()
+    );
+    assert_ne!(
+        bob_group.epoch_authenticator().as_slice(),
+        alice_group.epoch_authenticator().as_slice()
+    );
     let after_removal = encrypt_application_message(
         &mut alice_group,
         &alice_provider,
@@ -223,4 +294,143 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn peer_signing_key_rotation_preserves_existing_groups_until_their_updates_apply() {
+    let alice_directory = tempfile::tempdir().expect("create Alice storage directory");
+    let bob_directory = tempfile::tempdir().expect("create Bob storage directory");
+    let alice_provider =
+        EncryptedMlsProvider::open(alice_directory.path().join("mls.sqlite3"), &[0x51; 32])
+            .expect("open Alice encrypted state");
+    let bob_provider =
+        EncryptedMlsProvider::open(bob_directory.path().join("mls.sqlite3"), &[0x52; 32])
+            .expect("open Bob encrypted state");
+    let alice_identity = load_or_create_identity(
+        &alice_provider,
+        &MemorySecretStore::default(),
+        "alice-rotation",
+        b"codex:Alice",
+    )
+    .expect("create Alice identity");
+    let bob_identity = load_or_create_identity(
+        &bob_provider,
+        &MemorySecretStore::default(),
+        "bob-rotation",
+        b"claude:Bob",
+    )
+    .expect("create Bob identity");
+
+    let first_package =
+        create_key_package(&bob_provider, &bob_identity).expect("create first Bob KeyPackage");
+    let (_, first_welcome) = create_group_with_member(
+        &alice_provider,
+        &alice_identity,
+        conversation_group_id(101),
+        &first_package,
+    )
+    .expect("create first group");
+    let mut bob_first_group =
+        join_group_from_welcome(&bob_provider, &conversation_group_id(101), &first_welcome)
+            .expect("join first group");
+
+    let second_package =
+        create_key_package(&bob_provider, &bob_identity).expect("create second Bob KeyPackage");
+    let (_, second_welcome) = create_group_with_member(
+        &alice_provider,
+        &alice_identity,
+        conversation_group_id(102),
+        &second_package,
+    )
+    .expect("create second group");
+    let mut bob_second_group =
+        join_group_from_welcome(&bob_provider, &conversation_group_id(102), &second_welcome)
+            .expect("join second group");
+
+    let old_fingerprint =
+        peer_fingerprint(&alice_provider, "Bob", &first_package).expect("verify old Bob identity");
+    pin_peer_identity(&alice_provider, 2, "Bob", &old_fingerprint).expect("pin old Bob identity");
+    let new_signer =
+        SignatureKeyPair::new(Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87.into())
+            .expect("create Bob's rotated signer");
+    new_signer
+        .store(bob_provider.storage())
+        .expect("persist Bob's rotated signer");
+    let new_credential = CredentialWithKey {
+        credential: BasicCredential::new(b"claude:Bob".to_vec()).into(),
+        signature_key: new_signer.to_public_vec().into(),
+    };
+    let new_fingerprint = hex::encode(sha2::Sha256::digest(new_signer.to_public_vec()));
+
+    let update = bob_first_group
+        .self_update_with_new_signer(
+            &bob_provider,
+            bob_identity.signer(),
+            NewSignerBundle {
+                signer: &new_signer,
+                credential_with_key: new_credential,
+            },
+            LeafNodeParameters::default(),
+        )
+        .expect("create authenticated signing-key update");
+    let (update_message, _, _) = update.into_contents();
+    let update_bytes = update_message
+        .tls_serialize_detached()
+        .expect("serialize key update Commit");
+    bob_first_group
+        .merge_pending_commit(&bob_provider)
+        .expect("advance Bob's first group");
+
+    rotate_peer_identity_pin(
+        &alice_provider,
+        2,
+        "Bob",
+        &old_fingerprint,
+        &new_fingerprint,
+    )
+    .expect("pin the OOB-verified new key and retain the old group key");
+    process_commit_message_once(&alice_provider, 501, 101, "codex:Alice", &update_bytes)
+        .expect("apply Bob's key update in the first group");
+    let rotated_message = encrypt_application_message(
+        &mut bob_first_group,
+        &bob_provider,
+        &new_signer,
+        b"message after key rotation",
+    )
+    .expect("send with Bob's new signer");
+    let received = decrypt_application_message_once(&alice_provider, 502, 101, &rotated_message)
+        .expect("decrypt after key rotation");
+    assert_eq!(received, b"message after key rotation");
+
+    let legacy_commit = bob_second_group
+        .self_update(
+            &bob_provider,
+            bob_identity.signer(),
+            LeafNodeParameters::default(),
+        )
+        .expect("create update in the second, not-yet-rotated group");
+    let (legacy_message, _, _) = legacy_commit.into_contents();
+    let legacy_bytes = legacy_message
+        .tls_serialize_detached()
+        .expect("serialize second-group Commit");
+    bob_second_group
+        .merge_pending_commit(&bob_provider)
+        .expect("advance Bob's second group");
+    process_commit_message_once(&alice_provider, 503, 102, "codex:Alice", &legacy_bytes)
+        .expect("accept the old key only for its still-active MLS group");
+
+    let alice_first_group =
+        load_conversation_group(&alice_provider, 101).expect("load updated first group");
+    let alice_second_group =
+        load_conversation_group(&alice_provider, 102).expect("load still-pinned second group");
+    let first_members: Vec<_> = alice_first_group.members().collect();
+    assert!(first_members.iter().any(|member| {
+        member.credential.serialized_content() == b"claude:Bob"
+            && member.signature_key.as_slice() == new_signer.to_public_vec()
+    }));
+    let second_members: Vec<_> = alice_second_group.members().collect();
+    assert!(second_members.iter().any(|member| {
+        member.credential.serialized_content() == b"claude:Bob"
+            && member.signature_key.as_slice() == bob_identity.signer().to_public_vec()
+    }));
 }

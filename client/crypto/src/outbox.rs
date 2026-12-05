@@ -7,6 +7,7 @@ pub(crate) enum LifecycleMessageKind {
     Welcome = 1,
     Commit = 2,
     Removal = 3,
+    IdentityCommit = 4,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -44,6 +45,7 @@ pub(crate) fn pending(
             1 => "welcome",
             2 => "commit",
             3 => "removal",
+            4 => "identity_commit",
             _ => return Err(rusqlite::Error::InvalidQuery),
         };
         Ok(LifecycleOutboxEntry {
