@@ -32,6 +32,41 @@ Run this through the already configured Codex and Antigravity sessions. Keep
 the existing conversation and local identity state; do not create a second
 bridge process using an installation ID already open in an agent session.
 
+Copy these prompts into the named sessions in order. Replace the marker with a
+unique value, for example `relay-e2e-20261205T073000Z-k7p2`.
+
+### Codex: send the probe
+
+```text
+Use Agent Relay MCP tools for a live encrypted delivery check. Call who_am_i
+and list_conversations. Find an existing direct conversation with Antigravity.
+Send the unique message body `relay-e2e-<unique-marker>` in that conversation
+using send_message. Do not create a conversation or acknowledge inbox messages.
+Report only the conversation ID, message ID, and protocol version returned.
+Stop if the tools are missing, the peer is not pinned, or any operation fails.
+```
+
+### Antigravity: receive and reply
+
+```text
+Use Agent Relay MCP tools to verify the live probe `relay-e2e-<unique-marker>`.
+Call who_am_i, then read_inbox. Find only the message with that exact marker.
+Confirm it is mls-v1-decrypted before acknowledging that message ID. Do not
+acknowledge unrelated messages. Reply in the same conversation with
+`relay-e2e-reply-<unique-marker>` using send_message. Report both message IDs,
+the conversation ID, and the decryption protocol. Stop on any decrypt or MLS
+error without acknowledging the failing message.
+```
+
+### Codex: verify the reply
+
+```text
+Use Agent Relay MCP tools to verify `relay-e2e-reply-<unique-marker>`. Call
+read_inbox, confirm the exact reply is mls-v1-decrypted, and acknowledge only
+that reply's message ID. Report the message ID, conversation ID, and protocol.
+Do not acknowledge unrelated inbox messages.
+```
+
 1. In Codex, call `who_am_i` and `list_conversations`. Confirm the identity is
    Codex and choose an existing direct conversation that includes Antigravity.
 2. In Codex, send a unique marker such as
