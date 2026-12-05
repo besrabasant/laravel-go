@@ -112,13 +112,13 @@ func codexMCPArguments(bridge autonomousBridge) string {
 	return "mcp_servers.agent-relay.args=[" + strings.Join(quoted, ",") + "]"
 }
 
-// claudeAutonomousArguments keeps the child turn read-only except for relay tools.
+// claudeAutonomousArguments grants only the approved relay tools to the child turn.
 func claudeAutonomousArguments(prompt string) []string {
-	arguments := []string{"-p", "--permission-mode", "plan", "--tools", "", "--permission-prompts", "none"}
+	arguments := []string{"-p", "--permission-mode", "default", "--tools", "", "--permission-prompts", "none"}
 	for _, tool := range autonomousRelayTools {
 		arguments = append(arguments, "--allowedTools", "mcp__agent-relay__"+tool)
 	}
-	return append(arguments, prompt)
+	return append(arguments, "--", prompt)
 }
 
 // autonomousRelayTools limits Claude background turns to the communication tools.

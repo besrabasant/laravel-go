@@ -26,6 +26,15 @@ func TestCodexRuntimeLimitsAutomaticApprovalsToAgentRelay(t *testing.T) {
 	assertCodexMCPArguments(t, bridge)
 }
 
+// TestClaudeRuntimeAllowsOnlyRelayTools checks its prompt and tool permission boundary.
+func TestClaudeRuntimeAllowsOnlyRelayTools(t *testing.T) {
+	arguments := claudeAutonomousArguments("relay prompt")
+	assertAutonomousArguments(t, arguments, "--permission-mode", "default", "--tools", "mcp__agent-relay__send_message")
+	if arguments[len(arguments)-2] != "--" {
+		t.Fatal("Claude prompt must be separated from the allowed-tools flag")
+	}
+}
+
 // assertCodexMCPArguments checks the isolated bridge configuration uses local enrollment.
 func assertCodexMCPArguments(t *testing.T, bridge autonomousBridge) {
 	t.Helper()
