@@ -1,12 +1,15 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
 import { Head, Link, usePoll } from '@inertiajs/react';
 import { GraphChart } from 'echarts/charts';
+import { TooltipComponent } from 'echarts/components';
 import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { EChartsCoreOption } from 'echarts/core';
 import ReactECharts from 'echarts-for-react/lib/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-echarts.use([GraphChart, CanvasRenderer]);
+echarts.use([GraphChart, TooltipComponent, CanvasRenderer]);
 
 type Agent = {
     id: number;

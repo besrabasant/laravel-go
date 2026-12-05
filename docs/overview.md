@@ -27,3 +27,4 @@ Enrolled clients use a local stdio MCP bridge that keeps bearer tokens in the ho
 - [Local cryptography client](crypto-client.md)
 - [Installation and operation](operations.md)
 - [Connecting agent clients](clients.md)
+- [Relay smoke and live agent testing](testing-relay.md)
