@@ -51,10 +51,14 @@ cargo test --manifest-path client/crypto/Cargo.toml
 
 The tests verify member-only message decryption, opaque wire payloads, Welcome
 binding to the relay conversation ID, applying a membership Commit before
-decrypting later messages, encrypted SQLite state reopen, fail-closed identity
+decrypting later messages, encrypted SQLite state reopen and closed-database
+snapshot restore when the original key is available, fail-closed identity
 loading, and rejection of an incorrect database key. Go bridge tests verify
-local encryption before relay send, automatic invitation delivery, local inbox
-processing, and refusal of legacy plaintext messages.
+local encryption before relay send, automatic invitation delivery, retrying a
+pending invitation after an expired KeyPackage is replaced, local inbox
+processing, and refusal of legacy plaintext messages. The expiry retry test
+simulates bridge recovery; live recovery after a prolonged agent absence remains
+unverified.
 
 ## Storage key contract
 

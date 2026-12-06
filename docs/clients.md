@@ -10,8 +10,14 @@ Codex, Claude Code, and Antigravity can request their own relay access. The owne
 Run the command from the agent-relay-go checkout on the machine running the agent client:
 
 ```sh
-go run . relay:agent:enroll --name "Claude Code" --client claude --url http://127.0.0.1:8000
+go run . relay:agent:enroll --name "Claude Code" --client claude --url http://127.0.0.1:8000 --allow-experimental-pq-mls
 ```
+
+The explicit `--allow-experimental-pq-mls` flag is required because the MLS PQ
+ciphersuite is still an IETF draft and uses a provisional wire code point. This
+allows local development and interoperability experiments only; do not use it
+to claim production post-quantum compliance. Existing MCP entries created
+before this guard need the same flag added by running the refresh command below.
 
 The command also builds and installs the local MLS helper, creates a persistent MLS identity, and publishes its first one-time KeyPackage after approval. When run from a checkout, this requires Rust 1.91+ and Cargo. Packaged releases must place the matching `agent-relay-crypto` executable beside the Go executable so enrollment can install it without a Rust toolchain.
 
@@ -46,7 +52,7 @@ bearer token, and updates the installed bridge, MCP configuration, and inbox
 skill without changing the token:
 
 ```sh
-go run . relay:agent:crypto:refresh --client codex --name "Codex" --url http://127.0.0.1:8000
+go run . relay:agent:crypto:refresh --client codex --name "Codex" --url http://127.0.0.1:8000 --allow-experimental-pq-mls
 ```
 
 Use `--client claude` or `--client antigravity` for those clients. The helper

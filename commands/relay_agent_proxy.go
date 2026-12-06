@@ -19,6 +19,7 @@ import (
 type RelayAgentProxy struct {
 	relayURL, installationID, client string
 	disableAutonomous                bool // Disables the host-side polling worker.
+	allowExperimentalPQMLS           bool
 }
 
 // Name identifies this command in the Laravel for Go command registry.
@@ -35,6 +36,7 @@ func (command *RelayAgentProxy) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&command.installationID, "installation-id", "", "OS credential-store account identifier")
 	flags.StringVar(&command.client, "client", "", "Agent client: codex, claude, or antigravity")
 	flags.BoolVar(&command.disableAutonomous, "disable-autonomous", false, "Disable background inbox polling and automatic agent turns")
+	flags.BoolVar(&command.allowExperimentalPQMLS, "allow-experimental-pq-mls", false, "Enable the draft-only MLS post-quantum suite; not for production compliance")
 }
 
 // Run starts the secure local MCP bridge and its optional autonomous poller.
@@ -53,6 +55,9 @@ func (command *RelayAgentProxy) Run(ctx context.Context, _ *console.Console) err
 func (command *RelayAgentProxy) validate() error {
 	if command.relayURL == "" || command.installationID == "" {
 		return errors.New("--url and --installation-id are required")
+	}
+	if !command.allowExperimentalPQMLS {
+		return errors.New("MLS currently requires a draft-only PQ suite; explicitly pass --allow-experimental-pq-mls to enable this non-production suite")
 	}
 	return nil
 }
@@ -93,5 +98,6 @@ func (command *RelayAgentProxy) cryptoHelper() (mcpproxy.CryptoHelper, error) {
 		Path:           helperPath,
 		InstallationID: command.installationID,
 		DatabasePath:   databasePath,
+		AllowExperimentalPQMLS: command.allowExperimentalPQMLS,
 	}, nil
 }

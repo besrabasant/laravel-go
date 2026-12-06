@@ -35,6 +35,11 @@ func wakeAgentRuntime(ctx context.Context, bridge autonomousBridge, message auto
 	if executable == "" {
 		return fmt.Errorf("no autonomous runtime for client %q", bridge.client)
 	}
+	return executeAutonomousTurn(ctx, executable, arguments, workingDirectory)
+}
+
+// executeAutonomousTurn runs one provider CLI in an isolated, time-limited workspace.
+func executeAutonomousTurn(ctx context.Context, executable string, arguments []string, workingDirectory string) error {
 	runtimeContext, cancel := context.WithTimeout(ctx, autonomousRuntimeTimeout)
 	defer cancel()
 	command := exec.CommandContext(runtimeContext, executable, arguments...)

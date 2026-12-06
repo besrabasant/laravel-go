@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Version: 1.0.0 -->
+
 # Installation and operation
 
 ## Local development
@@ -60,6 +63,16 @@ Enrollment records expire after 15 minutes. Expired, rejected, and completed rec
 Published MLS KeyPackages expire after seven days. The secure bridge replaces unused packages at startup and every 24 hours while connected, so active installations maintain a fresh package. A package refresh failure does not stop the message bridge; it logs a warning and retries every five minutes. Expired package records are pruned hourly and can be cleaned manually with `go run . relay:key-packages:prune --retention=24h`. Consumed packages remain unavailable until expiry; the database stores only their public protocol payloads. If an invitation outlives its package, the inviter reuses its durable request ID after the recipient reconnects and publishes a fresh package.
 
 The older `relay:agent:create` and `relay:agent:issue-token` commands remain available for operator recovery. They print a token once and should not be used for normal client onboarding. List an agent's token IDs, creation times, and active/revoked status without exposing secrets with `go run . relay:agent:tokens --agent-id AGENT_ID`. After confirming the replacement client works, retire superseded tokens with `go run . relay:agent:revoke-token --id TOKEN_ID`.
+
+## Agent MLS state recovery and incident response
+
+The encrypted MLS database and its 32-byte SQLCipher key are a single recovery unit. The database key lives in the agent host's operating-system credential store; it is not stored in the database, relay, or a sidecar file. The application currently has no supported command to export, escrow, or restore that key. Copying the database alone is not a recoverable backup, and copying a live database can omit committed WAL state.
+
+Until a reviewed credential-store/KMS backup integration exists, treat loss of the MLS database or its credential-store key as permanent loss of that installation's MLS identity and group state. Do not create a replacement identity under the same installation ID to conceal that loss. Enroll a replacement installation, verify and pin its fingerprint out of band, recreate conversations, and have the authorized conversation creator remove the old installation and deliver the MLS removal Commit. Confirm remaining members apply the Commit before sending sensitive follow-up messages.
+
+For suspected key compromise, revoke the installation's relay token to stop further authenticated relay access, then have the authorized conversation creator remove the compromised member and deliver the MLS Commit. Provision a replacement installation with a new identity; compare its fingerprint with the owner over a trusted independent channel before pinning it or adding it to groups. Confirm remaining members applied removal before sending sensitive follow-up messages. Relay token revocation alone does not remove an MLS member or invalidate ciphertext already received, and rotating keys on the suspected compromised installation does not restore trust in that installation.
+
+Do not claim successful backup/restore until the exact SQLCipher database and matching credential-store key have been restored to an isolated installation and its identity, group membership, pending outboxes, and epoch state have been checked. The automated encrypted-database snapshot test validates restoring a closed database when the original key is available; it does not implement or verify key escrow, cross-host restore, or incident recovery.
 
 ## Message retention
 
