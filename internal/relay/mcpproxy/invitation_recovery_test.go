@@ -20,10 +20,13 @@ const expiredInvitationRequestID = "0123456789abcdef0123456789abcdef0123456789ab
 // expired-package lookup leaves the durable invitation eligible for retry.
 func TestPendingInvitationRecoveryRetriesAfterPackageExpiry(t *testing.T) {
 	var attempts atomic.Int32
-	remote := newExpiringInvitationRelay(t, &attempts)
+	backend := newExpiringInvitationRelay(&attempts)
+	remote := connectInvitationRelay(t, backend)
 	crypto := pendingRecoveryClient()
 	assertInvitationWaitsForReplacement(t, remote, crypto)
-	assertInvitationResumesWithReplacement(t, remote, crypto)
+	_ = remote.Close()
+	restartedRemote := connectInvitationRelay(t, backend)
+	assertInvitationResumesWithReplacement(t, restartedRemote, pendingRecoveryClient())
 }
 
 // pendingRecoveryClient models one SQLCipher invitation journal surviving a restart.
@@ -54,13 +57,12 @@ func assertInvitationResumesWithReplacement(t *testing.T, remote *mcp.ClientSess
 }
 
 // newExpiringInvitationRelay returns a local MCP relay that publishes a package on retry.
-func newExpiringInvitationRelay(t *testing.T, attempts *atomic.Int32) *mcp.ClientSession {
-	t.Helper()
+func newExpiringInvitationRelay(attempts *atomic.Int32) *mcp.Server {
 	backend := mcp.NewServer(&mcp.Implementation{Name: "test-relay", Version: "test"}, nil)
 	relay := expiringInvitationRelay{attempts: attempts}
 	mcp.AddTool[struct{}, map[string]any](backend, &mcp.Tool{Name: "list_agents"}, relay.listAgents)
 	mcp.AddTool[invitationPackageRequest, map[string]string](backend, &mcp.Tool{Name: "consume_key_package"}, relay.consumePackage)
-	return connectInvitationRelay(t, backend)
+	return backend
 }
 
 // connectInvitationRelay establishes and registers cleanup for the in-memory MCP pair.
