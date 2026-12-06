@@ -156,11 +156,12 @@ type Service struct {
 	messages      MessageStore
 	keyPackages   KeyPackageStore
 	memberships   MembershipStore
+	notifier      MessageNotifier
 }
 
 // NewRelayService constructs the application service from its storage ports.
-func NewRelayService(agents AgentStore, conversations ConversationStore, messages MessageStore, keyPackages KeyPackageStore, memberships MembershipStore) *Service {
-	return &Service{agents: agents, conversations: conversations, messages: messages, keyPackages: keyPackages, memberships: memberships}
+func NewRelayService(agents AgentStore, conversations ConversationStore, messages MessageStore, keyPackages KeyPackageStore, memberships MembershipStore, notifier MessageNotifier) *Service {
+	return &Service{agents: agents, conversations: conversations, messages: messages, keyPackages: keyPackages, memberships: memberships, notifier: notifier}
 }
 
 func (s *Service) RemoveMember(ctx context.Context, ownerID, conversationID, targetID int64, key, ciphertext string) (Message, error) {
@@ -175,7 +176,11 @@ func (s *Service) RemoveMember(ctx context.Context, ownerID, conversationID, tar
 	if err != nil || len(wire) == 0 || len(wire) > 64*1024 || base64.StdEncoding.EncodeToString(wire) != ciphertext {
 		return Message{}, fmt.Errorf("%w: removal commit must be canonical base64", ErrInvalid)
 	}
-	return s.memberships.RemoveMember(ctx, Message{ConversationID: conversationID, SenderID: ownerID, IdempotencyKey: key, ProtocolVersion: MLSProtocolV1, Ciphertext: ciphertext}, targetID)
+	message, err := s.memberships.RemoveMember(ctx, Message{ConversationID: conversationID, SenderID: ownerID, IdempotencyKey: key, ProtocolVersion: MLSProtocolV1, Ciphertext: ciphertext}, targetID)
+	if err == nil {
+		s.notifyConversationRecipients(ctx, conversationID, ownerID)
+	}
+	return message, err
 }
 
 func (s *Service) CreateAgent(ctx context.Context, name string) (Agent, IssuedToken, error) {
@@ -395,7 +400,7 @@ func (s *Service) send(ctx context.Context, senderID, conversationID int64, key 
 	if err != nil {
 		return Message{}, err
 	}
-	return s.messages.Send(ctx, Message{
+	stored, err := s.messages.Send(ctx, Message{
 		ConversationID:  conversationID,
 		SenderID:        senderID,
 		IdempotencyKey:  key,
@@ -403,6 +408,10 @@ func (s *Service) send(ctx context.Context, senderID, conversationID int64, key 
 		Body:            message.Body,
 		Ciphertext:      message.Ciphertext,
 	}, recipients)
+	if err == nil {
+		s.notifyMessageRecipients(ctx, recipients)
+	}
+	return stored, err
 }
 
 func validateIdempotencyKey(key string) (string, error) {

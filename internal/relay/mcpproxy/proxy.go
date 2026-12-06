@@ -57,11 +57,11 @@ func RunSecure(ctx context.Context, relayURL, token string, client relay.AgentCl
 		return err
 	}
 	defer remote.Close()
-	return runSecureBridge(ctx, remote, relayURL, client, crypto, autonomous)
+	return runSecureBridge(ctx, remote, relayURL, token, client, crypto, autonomous)
 }
 
 // runSecureBridge prepares and serves one authenticated local bridge session.
-func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL string, client relay.AgentClient, crypto CryptoHelper, autonomous bool) error {
+func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, autonomous bool) error {
 	crypto, err := prepareSecureIdentity(ctx, remote, client, crypto)
 	if err != nil {
 		return err
@@ -70,21 +70,21 @@ func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL st
 	if err != nil {
 		return err
 	}
-	return runPreparedSecureBridge(ctx, remote, relayURL, client, crypto, autonomous, server)
+	return runPreparedSecureBridge(ctx, remote, relayURL, token, client, crypto, autonomous, server)
 }
 
 // runPreparedSecureBridge owns background delivery workers for the active bridge lifecycle.
-func runPreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL string, client relay.AgentClient, crypto CryptoHelper, autonomous bool, server *mcp.Server) error {
+func runPreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, autonomous bool, server *mcp.Server) error {
 	return runSecureBridgeLifetime(ctx, func(bridgeContext context.Context) error {
-		return servePreparedSecureBridge(bridgeContext, remote, relayURL, client, crypto, autonomous, server)
+		return servePreparedSecureBridge(bridgeContext, remote, relayURL, token, client, crypto, autonomous, server)
 	})
 }
 
 // servePreparedSecureBridge runs key maintenance and inbox polling until MCP stdio closes.
-func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL string, client relay.AgentClient, crypto CryptoHelper, autonomous bool, server *mcp.Server) error {
+func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, autonomous bool, server *mcp.Server) error {
 	stopKeyPackageRefresh := startKeyPackageRefresh(ctx, remote, crypto)
 	defer stopKeyPackageRefresh()
-	bridge := autonomousBridge{client: client, relayURL: relayURL, installationID: crypto.InstallationID}
+	bridge := autonomousBridge{client: client, relayURL: relayURL, token: token, installationID: crypto.InstallationID}
 	if err := startOptionalAutonomousInbox(ctx, server, bridge, autonomous); err != nil {
 		return err
 	}

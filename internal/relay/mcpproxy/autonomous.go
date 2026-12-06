@@ -20,6 +20,7 @@ import (
 
 // autonomousPollInterval bounds normal inbox detection latency for an open bridge.
 const autonomousPollInterval = 5 * time.Second
+const autonomousInboxReconcileInterval = 5 * time.Second
 
 // autonomousPollFailureLimit restarts a watcher after repeated inbox transport failures.
 const autonomousPollFailureLimit = 3
@@ -28,6 +29,7 @@ const autonomousPollFailureLimit = 3
 type autonomousBridge struct {
 	client         relay.AgentClient
 	relayURL       string
+	token          string
 	installationID string
 }
 
@@ -123,10 +125,18 @@ func connectAutonomousClient(ctx context.Context, transport mcp.Transport) (*mcp
 
 // processAutonomousInbox polls until the host closes its MCP bridge.
 func processAutonomousInbox(ctx context.Context, session *mcp.ClientSession, bridge autonomousBridge, statePath string, seen map[int64]time.Time) error {
+	wakeups := make(chan struct{}, 1)
+	client, err := connectAutonomousWakeClient(ctx, bridge, wakeups)
+	if err != nil {
+		slog.Warn("connect autonomous Socket.IO wake client; retaining inbox polling", "error", err)
+	} else {
+		defer client.Close()
+	}
 	poll := func(pollContext context.Context) error {
 		return pollAutonomousInbox(pollContext, session, bridge, statePath, seen)
 	}
-	return processAutonomousInboxWith(ctx, poll, waitForAutonomousPoll)
+	wait := func(waitContext context.Context) { waitForAutonomousWake(waitContext, wakeups) }
+	return processAutonomousInboxWith(ctx, poll, wait)
 }
 
 // processAutonomousInboxWith applies the repeated-failure restart policy to injectable poll operations.
@@ -202,6 +212,17 @@ func waitForAutonomousPoll(ctx context.Context) {
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
+	case <-timer.C:
+	}
+}
+
+// waitForAutonomousWake reconciles the durable inbox after a wake event or timeout.
+func waitForAutonomousWake(ctx context.Context, wakeups <-chan struct{}) {
+	timer := time.NewTimer(autonomousInboxReconcileInterval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-wakeups:
 	case <-timer.C:
 	}
 }

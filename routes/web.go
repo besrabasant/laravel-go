@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package routes
 
 import (
@@ -13,6 +16,7 @@ import (
 	"app/services"
 )
 
+// Web registers browser-facing application pages and the not-found fallback.
 func Web(route *routing.Router, cfg *config.Config) {
 	if cfg.App.Env == config.Local || cfg.App.Env == config.Testing {
 		route.Get("/", welcome.ShowWithDashboard)
@@ -28,8 +32,12 @@ func Web(route *routing.Router, cfg *config.Config) {
 	})
 }
 
+// Bare registers protocol endpoints that must bypass the web middleware stack.
 func Bare(route *routing.Router, cfg *config.Config) {
 	route.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		services.From(r.Context()).MCP.ServeHTTP(w, r)
+	}))
+	route.Handle("/socket.io/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		services.From(r.Context()).SocketIO.ServeHTTP(w, r)
 	}))
 }
