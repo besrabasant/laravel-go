@@ -5,6 +5,7 @@ package mcpproxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -19,6 +20,9 @@ import (
 
 // autonomousPollInterval bounds normal inbox detection latency for an open bridge.
 const autonomousPollInterval = 5 * time.Second
+
+// autonomousPollFailureLimit restarts a watcher after repeated inbox transport failures.
+const autonomousPollFailureLimit = 3
 
 // autonomousBridge carries the local provider identity and secure relay connection.
 type autonomousBridge struct {
@@ -120,21 +124,41 @@ func connectAutonomousClient(ctx context.Context, transport mcp.Transport) (*mcp
 
 // processAutonomousInbox polls until the host closes its MCP bridge.
 func processAutonomousInbox(ctx context.Context, session *mcp.ClientSession, bridge autonomousBridge, statePath string, seen map[int64]time.Time) error {
+	failures := 0
 	for ctx.Err() == nil {
-		pollAutonomousInbox(ctx, session, bridge, statePath, seen)
+		if err := pollAutonomousInbox(ctx, session, bridge, statePath, seen); err != nil {
+			failures++
+			if failures >= autonomousPollFailureLimit {
+				return fmt.Errorf("autonomous inbox polling failed repeatedly: %w", err)
+			}
+		} else {
+			failures = 0
+		}
 		waitForAutonomousPoll(ctx)
 	}
 	return nil
 }
 
 // pollAutonomousInbox reads and decrypts pending messages through the secure tools.
-func pollAutonomousInbox(ctx context.Context, session *mcp.ClientSession, bridge autonomousBridge, statePath string, seen map[int64]time.Time) {
+func pollAutonomousInbox(ctx context.Context, session *mcp.ClientSession, bridge autonomousBridge, statePath string, seen map[int64]time.Time) error {
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "read_inbox", Arguments: map[string]any{}})
 	if err != nil || result == nil || result.IsError {
 		logAutonomousPollFailure(err, result)
-		return
+		return autonomousPollError(err, result)
 	}
 	processAutonomousMessages(ctx, session, result, bridge, statePath, seen)
+	return nil
+}
+
+// autonomousPollError ensures supervisors restart after transport or secure-inbox failures.
+func autonomousPollError(err error, result *mcp.CallToolResult) error {
+	if err != nil {
+		return err
+	}
+	if result == nil || result.IsError {
+		return errors.New("secure inbox tool returned an error")
+	}
+	return nil
 }
 
 // logAutonomousPollFailure reports poll errors without including relay message contents.
