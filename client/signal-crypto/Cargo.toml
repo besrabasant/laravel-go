@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Version: 1.0.0
+
+[package]
+name = "agent-relay-signal-crypto"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.93.1"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+agent-relay-storage-key = { path = "../storage-key" }
+async-trait = "=0.1.92"
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal.git", rev = "10415b1cce9e96880e6c0161d0380ec133790efc" }
+rand = "=0.9.4"
+hex = "=0.4.3"
+keyring = { version = "=4.2.0", features = ["v1"] }
+rusqlite = { version = "=0.37.0", features = ["bundled-sqlcipher-vendored-openssl"] }
+sha2 = "=0.10.9"
+thiserror = "=2.0.18"
+uuid = "=1.29.3"
+zeroize = "=1.9.2"
+
+[dev-dependencies]
+futures = "=0.3.31"
+tempfile = "=3.25.0"

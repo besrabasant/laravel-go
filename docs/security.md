@@ -144,6 +144,12 @@ and the [IANA MLS registry](https://www.iana.org/assignments/mls).
 The production-protocol migration candidates and their integration/license
 gates are tracked in the [post-quantum protocol adoption decision](security-protocol-decision.md).
 
+Signal integration is underway in an isolated AGPL-3.0-only Rust adapter. The
+existing OpenMLS bridge remains the active relay client until adapter, durable
+outbox, group lifecycle, and live interoperability gates pass. The local
+pairwise Signal and SQLCipher tests are not evidence that the relay has switched
+protocols or that the complete application is production-ready.
+
 The current client uses Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. The Rust client pins OpenMLS 0.9.2. This includes upstream fixes for [malformed nested-extension denial of service](https://github.com/openmls/openmls/security/advisories/GHSA-gc79-23g3-8g52), [external-commit tree restoration](https://github.com/openmls/openmls/security/advisories/GHSA-94v4-rg25-x625), and [rejected-message ratchet handling](https://github.com/openmls/openmls/security/advisories/GHSA-p276-g3f3-wwgh). Updating the crate does not repair group state that was already affected by the external-commit issue; operators must identify and recreate any such groups before relying on their membership state. Pin reviewed releases and compatible supporting crates; do not use a release candidate. OpenMLS 0.10.0 changes PQ KEM derivation and explicitly breaks PQ group compatibility with 0.9.x; its release candidate is not an acceptable production upgrade. The Go relay remains Go. A Rust based, local MCP bridge keeps plaintext and private group state off the server.
 
 The local Rust crypto crate under `client/crypto` exposes MLS group creation,
@@ -237,6 +243,28 @@ reply were verified live on 2026-12-04. Claude's owner-verified pin rollover
 and two-way encrypted exchange were verified on 2026-12-05.
 `get_pinned_peer_identity` exposes each peer's current local pin and retained
 history so operators can supply the expected old fingerprint to this process.
+
+## Signal migration status
+
+The Go bridge still runs the OpenMLS draft suite for current conversations.
+The isolated `client/signal-crypto` crate is not yet selected by enrollment or
+the bridge. It pins Signal's upstream source revision and now has SQLCipher
+identity/prekey/ratchet storage, a separate OS credential namespace, explicit
+peer pins, and a ciphertext outbox that can be committed with ratchet state.
+Tests cover a two-client encrypted request/reply across database reopen,
+credential-key persistence, outbox rollback/retry bytes, and rejection of
+conflicting idempotency keys. These are local adapter tests, not end-to-end
+relay tests. The credential-store tests use an in-memory backend; OS-specific
+keyring behavior has not yet been exercised on supported platforms.
+
+Signal's pairwise Triple Ratchet does not implement MLS group membership. A
+reviewed relay-hub fan-out and authorization design, removal with fresh pairwise
+keys, roster-change identity signatures, migration of existing MLS rooms, and
+independent wire vectors are still required. PQXDH authentication is classical,
+so this library alone does not meet the post-quantum identity-authentication
+requirement. The pinned upstream Rust API is best-effort for non-Signal use and
+requires ongoing compatibility and security review. Production readiness and
+post-quantum compliance remain unproven. See the [protocol decision](security-protocol-decision.md).
 
 ## GoAkt boundary
 

@@ -10,3 +10,6 @@
 /storage/framework/air-queue
 /storage/database.sqlite*
 /.serena/
+/database/database.sqlite
+/client/signal-crypto/target/
+/client/storage-key/target/

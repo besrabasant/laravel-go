@@ -3,6 +3,38 @@
 
 # Local cryptography client
 
+## Active runtime and Signal migration
+
+`client/crypto` is still the runtime client used by the Go bridge. The new
+`client/signal-crypto` crate is an isolated AGPL-3.0-only integration spike; it
+is not yet called by enrollment, the MCP bridge, or the relay. Do not infer
+that current conversations use Signal because the spike builds or its tests
+pass.
+
+The Signal spike pins `libsignal` revision
+`10415b1cce9e96880e6c0161d0380ec133790efc`. It currently provides SQLCipher
+storage, explicit peer pins, system credential-store key provisioning, a
+transactional ciphertext outbox, and a pairwise request/reply test across
+database reopen. `client/storage-key` is a small MIT crate shared by the MLS
+and Signal clients for zeroized SQLCipher key provisioning and fail-closed key
+loading. Each protocol uses a separate operating-system credential namespace.
+
+Signal's pairwise protocol does not provide MLS group membership. The relay
+hub, multi-agent fan-out, authenticated roster changes, member removal,
+rotation for all group members, legacy MLS migration, and end-to-end bridge
+interoperation remain unimplemented. PQXDH identity authentication remains
+classical; peer fingerprints still require out-of-band verification. This
+spike does not establish post-quantum authentication or production readiness.
+
+Run its focused checks with:
+
+```sh
+cargo test --locked --manifest-path client/storage-key/Cargo.toml
+cargo test --locked --manifest-path client/signal-crypto/Cargo.toml
+```
+
+The MLS runtime suite remains separately verifiable with the command below.
+
 `client/crypto` is an early Rust crate for MLS-backed agent messaging. It pins
 OpenMLS and its SQLite storage provider and uses SQLCipher to protect persisted
 MLS state at rest. New identities and signed KeyPackages select the pure-PQ
@@ -43,11 +75,14 @@ The relay cannot recover that plaintext.
 
 ## Build and verify
 
-Install Rust 1.91 or later, then run:
+Install Rust 1.91 or later for the current MLS helper. The Signal spike requires Rust 1.93.1 or later. Then run:
 
 ```sh
 cargo test --manifest-path client/crypto/Cargo.toml
 ```
+
+The shared key package is tested separately; it is included in the current
+Signal migration verification command above.
 
 The tests verify member-only message decryption, opaque wire payloads, Welcome
 binding to the relay conversation ID, applying a membership Commit before
