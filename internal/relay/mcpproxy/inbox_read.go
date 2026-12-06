@@ -31,7 +31,12 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 	if err != nil || result.IsError || result.StructuredContent == nil {
 		return result, err
 	}
-	readContext, err := readContextForTool(ctx, remote, request.Params.Name)
+	return decryptRelayReadResult(ctx, remote, crypto, request.Params.Name, result)
+}
+
+// decryptRelayReadResult applies MLS to relay records and preserves non-message response fields.
+func decryptRelayReadResult(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, toolName string, result *mcp.CallToolResult) (*mcp.CallToolResult, error) {
+	readContext, err := readContextForTool(ctx, remote, toolName)
 	if err != nil {
 		return toolFailure(result, err), nil
 	}
@@ -123,6 +128,11 @@ func processRelayMessage(ctx context.Context, remote *mcp.ClientSession, crypto 
 	if err := validateRelayMessageVersion(message); err != nil {
 		return nil, false, err
 	}
+	return processRelayMessagePayload(ctx, remote, crypto, readContext, message)
+}
+
+// processRelayMessagePayload routes one validated MLS record to its lifecycle or data handler.
+func processRelayMessagePayload(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, readContext relayReadContext, message map[string]any) (map[string]any, bool, error) {
 	ciphertext, conversationID, err := readRelayCiphertext(message)
 	if err != nil {
 		return nil, false, err

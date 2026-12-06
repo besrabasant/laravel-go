@@ -26,8 +26,6 @@ func (helper CryptoHelper) SelfFingerprint(ctx context.Context) (string, error) 
 }
 
 // RotateIdentity journals a new signer and queues group Commits before retiring the old signer.
-
-// RotateIdentity journals a new signer and queues group Commits before retiring the old signer.
 func (helper CryptoHelper) RotateIdentity(ctx context.Context) (IdentityRotation, error) {
 	output, err := helper.runRaw(ctx, []string{"identity-rotate", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath}, nil)
 	if err != nil {
@@ -42,8 +40,6 @@ func (helper CryptoHelper) RotateIdentity(ctx context.Context) (IdentityRotation
 	}
 	return rotation, nil
 }
-
-// CompleteIdentityRotation retires the old signer after relay acceptance of every queued Commit.
 
 // CompleteIdentityRotation retires the old signer after relay acceptance of every queued Commit.
 func (helper CryptoHelper) CompleteIdentityRotation(ctx context.Context, rotationID string) error {

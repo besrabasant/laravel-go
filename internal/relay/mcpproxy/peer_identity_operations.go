@@ -27,26 +27,41 @@ func getPeerFingerprint(ctx context.Context, remote *mcp.ClientSession, crypto M
 
 // inspectPeerFingerprint retrieves and validates the peer's signed MLS KeyPackage.
 func inspectPeerFingerprint(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, input peerFingerprintInput) (string, string, error) {
-	name, err := authenticatedPeerName(ctx, remote, input.AgentID)
+	name, requestID, inspection, err := peerVerificationRequest(ctx, remote, crypto, input)
 	if err != nil {
 		return "", "", err
 	}
-	requestID, inspection, err := peerInspectionRequest(ctx, crypto, input)
+	fingerprint, err := inspectPeerKeyPackage(ctx, remote, crypto, input, name, requestID)
 	if err != nil {
 		return "", "", err
-	}
-	keyPackage, err := consumeKeyPackage(ctx, remote, input.ConversationID, input.AgentID, requestID)
-	if err != nil {
-		return "", "", fmt.Errorf("retrieve peer KeyPackage for verification: %w", err)
-	}
-	fingerprint, err := crypto.PeerFingerprint(ctx, name, keyPackage)
-	if err != nil {
-		return "", "", fmt.Errorf("verify peer KeyPackage identity: %w", err)
 	}
 	if err := completePeerInspection(ctx, crypto, input, inspection); err != nil {
 		return "", "", err
 	}
 	return name, fingerprint, nil
+}
+
+// peerVerificationRequest binds the durable package request to the authenticated peer name.
+func peerVerificationRequest(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, input peerFingerprintInput) (string, string, bool, error) {
+	name, err := authenticatedPeerName(ctx, remote, input.AgentID)
+	if err != nil {
+		return "", "", false, err
+	}
+	requestID, inspection, err := peerInspectionRequest(ctx, crypto, input)
+	return name, requestID, inspection, err
+}
+
+// inspectPeerKeyPackage fetches and cryptographically verifies one signed peer package.
+func inspectPeerKeyPackage(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, input peerFingerprintInput, name, requestID string) (string, error) {
+	keyPackage, err := consumeKeyPackage(ctx, remote, input.ConversationID, input.AgentID, requestID)
+	if err != nil {
+		return "", fmt.Errorf("retrieve peer KeyPackage for verification: %w", err)
+	}
+	fingerprint, err := crypto.PeerFingerprint(ctx, name, keyPackage)
+	if err != nil {
+		return "", fmt.Errorf("verify peer KeyPackage identity: %w", err)
+	}
+	return fingerprint, nil
 }
 
 // decodePeerFingerprintInput validates the target conversation and peer identifiers.
@@ -81,16 +96,24 @@ func peerInspectionRequest(ctx context.Context, crypto MLSClient, input peerFing
 	if err != nil {
 		return "", false, fmt.Errorf("read local invitation requests: %w", err)
 	}
-	for _, invitation := range pending {
-		if invitation.ConversationID == input.ConversationID && invitation.TargetAgentID == input.AgentID {
-			return invitation.RequestID, false, nil
-		}
+	if requestID := matchingInvitationRequest(pending, input); requestID != "" {
+		return requestID, false, nil
 	}
 	requestID, err := crypto.PreparePeerInspection(ctx, input.ConversationID, input.AgentID)
 	if err != nil {
 		return "", false, fmt.Errorf("prepare durable peer verification: %w", err)
 	}
 	return requestID, true, nil
+}
+
+// matchingInvitationRequest reuses a durable request for this exact peer and conversation.
+func matchingInvitationRequest(pending []PendingInvitation, input peerFingerprintInput) string {
+	for _, invitation := range pending {
+		if invitation.ConversationID == input.ConversationID && invitation.TargetAgentID == input.AgentID {
+			return invitation.RequestID
+		}
+	}
+	return ""
 }
 
 // completePeerInspection clears the durable request only after verification succeeds.
@@ -115,11 +138,7 @@ func getPinnedPeerIdentity(ctx context.Context, remote *mcp.ClientSession, crypt
 	if agentID <= 0 {
 		return PinnedPeerIdentity{}, errors.New("agent_id must be positive")
 	}
-	names, err := relayAgentNames(ctx, remote)
-	if err != nil {
-		return PinnedPeerIdentity{}, fmt.Errorf("read authenticated peer directory: %w", err)
-	}
-	expectedName, err := expectedPeerName(names, agentID)
+	expectedName, err := authenticatedPinPeerName(ctx, remote, agentID)
 	if err != nil {
 		return PinnedPeerIdentity{}, err
 	}
@@ -128,6 +147,15 @@ func getPinnedPeerIdentity(ctx context.Context, remote *mcp.ClientSession, crypt
 		return PinnedPeerIdentity{}, fmt.Errorf("read local peer pin: %w", err)
 	}
 	return validatePinnedPeerName(pin, expectedName)
+}
+
+// authenticatedPinPeerName resolves a pinned peer from the authenticated relay directory.
+func authenticatedPinPeerName(ctx context.Context, remote *mcp.ClientSession, agentID int64) (string, error) {
+	names, err := relayAgentNames(ctx, remote)
+	if err != nil {
+		return "", fmt.Errorf("read authenticated peer directory: %w", err)
+	}
+	return expectedPeerName(names, agentID)
 }
 
 // expectedPeerName requires the requested peer in the authenticated relay directory.

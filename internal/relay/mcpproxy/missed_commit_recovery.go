@@ -23,21 +23,24 @@ func recoverMissedCommit(ctx context.Context, remote *mcp.ClientSession, crypto 
 	if err != nil {
 		return nil, fmt.Errorf("identify this relay agent: %w", err)
 	}
-	message, err := findConversationMessage(ctx, remote, input.ConversationID, input.MessageID)
-	if err != nil {
-		return nil, err
-	}
-	payload, err := validateRecoveredCommit(message, input, ownAgentID)
-	if err != nil {
-		return nil, err
-	}
-	if err := applyAndAcknowledgeRecoveredCommit(ctx, remote, crypto, input, payload); err != nil {
+	if err := recoverTargetedCommit(ctx, remote, crypto, input, ownAgentID); err != nil {
 		return nil, err
 	}
 	return recoveredCommitResult(input), nil
 }
 
-// recoveredConversationMessage is the minimal relay history needed to validate a missed Commit.
+// recoverTargetedCommit validates the selected relay record before local MLS application.
+func recoverTargetedCommit(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, input recoverMissedCommitInput, ownAgentID int64) error {
+	message, err := findConversationMessage(ctx, remote, input.ConversationID, input.MessageID)
+	if err != nil {
+		return err
+	}
+	payload, err := validateRecoveredCommit(message, input, ownAgentID)
+	if err != nil {
+		return err
+	}
+	return applyAndAcknowledgeRecoveredCommit(ctx, remote, crypto, input, payload)
+}
 
 // recoveredConversationMessage is the minimal relay history needed to validate a missed Commit.
 type recoveredConversationMessage struct {
@@ -54,8 +57,6 @@ type recoveredConversationMessage struct {
 }
 
 // conversationHistoryPage carries pagination state while searching for one exact relay message.
-
-// conversationHistoryPage carries pagination state while searching for one exact relay message.
 type conversationHistoryPage struct {
 	// Messages contains the current backward-history page.
 	Messages []recoveredConversationMessage `json:"messages"`
@@ -66,29 +67,51 @@ type conversationHistoryPage struct {
 }
 
 // findConversationMessage pages backward and returns only the requested history record.
-
-// findConversationMessage pages backward and returns only the requested history record.
 func findConversationMessage(ctx context.Context, remote *mcp.ClientSession, conversationID, messageID int64) (recoveredConversationMessage, error) {
 	beforeID := messageID + 1
 	for {
-		page, err := readConversationHistoryPage(ctx, remote, conversationID, beforeID)
+		message, nextID, found, err := findConversationMessagePage(ctx, remote, conversationID, beforeID, messageID)
 		if err != nil {
 			return recoveredConversationMessage{}, err
 		}
-		for _, message := range page.Messages {
-			if message.ID != messageID {
-				continue
-			}
+		if found {
 			return message, nil
 		}
-		if !page.HasMore || page.NextBeforeID <= 0 || page.NextBeforeID >= beforeID {
-			return recoveredConversationMessage{}, errors.New("relay message was not found in the requested conversation")
-		}
-		beforeID = page.NextBeforeID
+		beforeID = nextID
 	}
 }
 
-// readConversationHistoryPage fetches and decodes one relay page without trusting its contents.
+// findConversationMessagePage finds one record and returns a validated older-page cursor.
+func findConversationMessagePage(ctx context.Context, remote *mcp.ClientSession, conversationID, beforeID, messageID int64) (recoveredConversationMessage, int64, bool, error) {
+	page, err := readConversationHistoryPage(ctx, remote, conversationID, beforeID)
+	if err != nil {
+		return recoveredConversationMessage{}, 0, false, err
+	}
+	message, found := conversationMessage(page.Messages, messageID)
+	if found {
+		return message, 0, true, nil
+	}
+	nextID, err := nextHistoryCursor(page, beforeID)
+	return recoveredConversationMessage{}, nextID, false, err
+}
+
+// nextHistoryCursor validates backward pagination before another history request.
+func nextHistoryCursor(page conversationHistoryPage, beforeID int64) (int64, error) {
+	if !page.HasMore || page.NextBeforeID <= 0 || page.NextBeforeID >= beforeID {
+		return 0, errors.New("relay message was not found in the requested conversation")
+	}
+	return page.NextBeforeID, nil
+}
+
+// conversationMessage selects a matching relay record without interpreting its payload.
+func conversationMessage(messages []recoveredConversationMessage, messageID int64) (recoveredConversationMessage, bool) {
+	for _, message := range messages {
+		if message.ID == messageID {
+			return message, true
+		}
+	}
+	return recoveredConversationMessage{}, false
+}
 
 // readConversationHistoryPage fetches and decodes one relay page without trusting its contents.
 func readConversationHistoryPage(ctx context.Context, remote *mcp.ClientSession, conversationID, beforeID int64) (conversationHistoryPage, error) {
@@ -101,8 +124,6 @@ func readConversationHistoryPage(ctx context.Context, remote *mcp.ClientSession,
 	}
 	return decodeConversationHistoryPage(result.StructuredContent)
 }
-
-// decodeConversationHistoryPage validates the relay response shape before examining ciphertext.
 
 // decodeConversationHistoryPage validates the relay response shape before examining ciphertext.
 func decodeConversationHistoryPage(value any) (conversationHistoryPage, error) {
@@ -118,8 +139,6 @@ func decodeConversationHistoryPage(value any) (conversationHistoryPage, error) {
 }
 
 // validateRecoveredCommit checks peer origin, MLS version, lifecycle kind, and target installation.
-
-// validateRecoveredCommit checks peer origin, MLS version, lifecycle kind, and target installation.
 func validateRecoveredCommit(message recoveredConversationMessage, input recoverMissedCommitInput, ownAgentID int64) ([]byte, error) {
 	if message.ConversationID != input.ConversationID || message.SenderID <= 0 || message.SenderID == ownAgentID || message.Protocol != "mls-v1" {
 		return nil, errors.New("relay message is not a valid peer MLS message in the requested conversation")
@@ -130,8 +149,6 @@ func validateRecoveredCommit(message recoveredConversationMessage, input recover
 	}
 	return targetedCommitPayload(ciphertext, ownAgentID)
 }
-
-// targetedCommitPayload accepts only MLS Commit envelopes addressed to this local agent.
 
 // targetedCommitPayload accepts only MLS Commit envelopes addressed to this local agent.
 func targetedCommitPayload(ciphertext []byte, ownAgentID int64) ([]byte, error) {
@@ -147,8 +164,6 @@ func targetedCommitPayload(ciphertext []byte, ownAgentID int64) ([]byte, error) 
 }
 
 // applyAndAcknowledgeRecoveredCommit mutates local epoch state before acknowledging relay delivery.
-
-// applyAndAcknowledgeRecoveredCommit mutates local epoch state before acknowledging relay delivery.
 func applyAndAcknowledgeRecoveredCommit(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, input recoverMissedCommitInput, payload []byte) error {
 	if err := crypto.ProcessCommit(ctx, input.ConversationID, input.MessageID, payload); err != nil {
 		return fmt.Errorf("apply recovered MLS Commit locally: %w", err)
@@ -158,8 +173,6 @@ func applyAndAcknowledgeRecoveredCommit(ctx context.Context, remote *mcp.ClientS
 	}
 	return nil
 }
-
-// recoveredCommitResult reports the exact relay record recovered and acknowledged.
 
 // recoveredCommitResult reports the exact relay record recovered and acknowledged.
 func recoveredCommitResult(input recoverMissedCommitInput) *mcp.CallToolResult {

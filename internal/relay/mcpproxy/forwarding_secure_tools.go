@@ -191,4 +191,3 @@ func runSecureReadOperation(ctx context.Context, remote *mcp.ClientSession, cryp
 	result, err := readDecryptedMessages(ctx, remote, crypto, request)
 	return result, true, err
 }
-

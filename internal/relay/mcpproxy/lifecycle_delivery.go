@@ -16,36 +16,33 @@ import (
 // sendLifecycleMessage submits an opaque Welcome or Commit with a stable ciphertext-derived key.
 func sendLifecycleMessage(ctx context.Context, remote *mcp.ClientSession, conversationID, agentID int64, ciphertext []byte) error {
 	digest := sha256.Sum256(ciphertext)
-	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
-		Name: "send_encrypted_message",
-		Arguments: map[string]any{
-			"conversation_id": conversationID,
-			"idempotency_key": fmt.Sprintf("lifecycle-%d-%x", agentID, digest[:16]),
-			"ciphertext":      base64.StdEncoding.EncodeToString(ciphertext),
-		},
-	})
-	if err != nil {
-		return err
-	}
-	if result.IsError {
-		return errors.New("relay rejected the MLS lifecycle message")
-	}
-	return nil
+	params := &mcp.CallToolParams{Name: "send_encrypted_message", Arguments: map[string]any{
+		"conversation_id": conversationID,
+		"idempotency_key": fmt.Sprintf("lifecycle-%d-%x", agentID, digest[:16]),
+		"ciphertext":      base64.StdEncoding.EncodeToString(ciphertext),
+	}}
+	return submitLifecycleRequest(ctx, remote, params, "relay rejected the MLS lifecycle message")
 }
 
 // sendRemovalCommit asks the relay to atomically remove membership and queue the authenticated Commit.
 func sendRemovalCommit(ctx context.Context, remote *mcp.ClientSession, conversationID, agentID int64, ciphertext []byte) error {
 	digest := sha256.Sum256(ciphertext)
-	result, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: "remove_member", Arguments: map[string]any{
+	params := &mcp.CallToolParams{Name: "remove_member", Arguments: map[string]any{
 		"conversation_id": conversationID, "agent_id": agentID,
 		"idempotency_key": fmt.Sprintf("removal-%d-%x", agentID, digest[:16]),
 		"ciphertext":      base64.StdEncoding.EncodeToString(ciphertext),
-	}})
+	}}
+	return submitLifecycleRequest(ctx, remote, params, "relay rejected the MLS membership removal")
+}
+
+// submitLifecycleRequest confirms that the relay accepted one prepared lifecycle request.
+func submitLifecycleRequest(ctx context.Context, remote *mcp.ClientSession, params *mcp.CallToolParams, rejection string) error {
+	result, err := remote.CallTool(ctx, params)
 	if err != nil {
 		return err
 	}
 	if result.IsError {
-		return errors.New("relay rejected the MLS membership removal")
+		return errors.New(rejection)
 	}
 	return nil
 }

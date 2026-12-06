@@ -19,6 +19,11 @@ func (helper CryptoHelper) CreateKeyPackage(ctx context.Context) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
+	return decodeKeyPackageHex(output)
+}
+
+// decodeKeyPackageHex validates the serialized recipient package returned by the helper.
+func decodeKeyPackageHex(output []byte) ([]byte, error) {
 	var result struct {
 		KeyPackageHex string `json:"key_package_hex"`
 	}
@@ -43,6 +48,11 @@ func (helper CryptoHelper) EncryptApplicationMessage(ctx context.Context, conver
 	if err != nil {
 		return EncryptedApplicationMessage{}, err
 	}
+	return decodeEncryptedApplicationMessage(output)
+}
+
+// decodeEncryptedApplicationMessage checks that retry results never expose conflicting state.
+func decodeEncryptedApplicationMessage(output []byte) (EncryptedApplicationMessage, error) {
 	var result struct {
 		CiphertextHex     string `json:"ciphertext_hex"`
 		ExistingMessageID int64  `json:"existing_message_id"`
@@ -68,23 +78,35 @@ func (helper CryptoHelper) PendingApplicationMessages(ctx context.Context) ([]Ap
 
 // decodePendingApplicationMessages turns helper JSON into trusted outbox deliveries.
 func decodePendingApplicationMessages(output []byte) ([]ApplicationMessageDelivery, error) {
-	var pending []struct {
-		ConversationID int64  `json:"conversation_id"`
-		IdempotencyKey string `json:"idempotency_key"`
-		CiphertextHex  string `json:"ciphertext_hex"`
-	}
+	var pending []pendingApplicationRecord
 	if err := json.Unmarshal(output, &pending); err != nil {
 		return nil, errors.New("local MLS helper returned an invalid application outbox")
 	}
 	deliveries := make([]ApplicationMessageDelivery, 0, len(pending))
 	for _, item := range pending {
-		ciphertext, err := hex.DecodeString(item.CiphertextHex)
-		if err != nil || item.ConversationID <= 0 || strings.TrimSpace(item.IdempotencyKey) == "" || len(ciphertext) == 0 {
-			return nil, errors.New("local MLS helper returned an invalid pending application message")
+		delivery, err := applicationDeliveryFromRecord(item)
+		if err != nil {
+			return nil, err
 		}
-		deliveries = append(deliveries, ApplicationMessageDelivery{ConversationID: item.ConversationID, IdempotencyKey: item.IdempotencyKey, Ciphertext: ciphertext})
+		deliveries = append(deliveries, delivery)
 	}
 	return deliveries, nil
+}
+
+// pendingApplicationRecord mirrors one encrypted local outbox row.
+type pendingApplicationRecord struct {
+	ConversationID int64  `json:"conversation_id"`
+	IdempotencyKey string `json:"idempotency_key"`
+	CiphertextHex  string `json:"ciphertext_hex"`
+}
+
+// applicationDeliveryFromRecord validates one pending local ciphertext before relay delivery.
+func applicationDeliveryFromRecord(item pendingApplicationRecord) (ApplicationMessageDelivery, error) {
+	ciphertext, err := hex.DecodeString(item.CiphertextHex)
+	if err != nil || item.ConversationID <= 0 || strings.TrimSpace(item.IdempotencyKey) == "" || len(ciphertext) == 0 {
+		return ApplicationMessageDelivery{}, errors.New("local MLS helper returned an invalid pending application message")
+	}
+	return ApplicationMessageDelivery{ConversationID: item.ConversationID, IdempotencyKey: item.IdempotencyKey, Ciphertext: ciphertext}, nil
 }
 
 // CompleteApplicationMessage records relay acceptance and clears the protected plaintext cache.

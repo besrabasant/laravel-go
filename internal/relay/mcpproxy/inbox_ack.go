@@ -87,7 +87,12 @@ func authenticatedAgent(ctx context.Context, remote *mcp.ClientSession) (int64, 
 	if result.IsError {
 		return 0, "", errors.New("relay refused the authenticated identity request")
 	}
-	encoded, err := json.Marshal(result.StructuredContent)
+	return decodeAuthenticatedAgent(result.StructuredContent)
+}
+
+// decodeAuthenticatedAgent validates the who_am_i payload used for identity decisions.
+func decodeAuthenticatedAgent(value any) (int64, string, error) {
+	encoded, err := json.Marshal(value)
 	if err != nil {
 		return 0, "", err
 	}

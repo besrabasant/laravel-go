@@ -21,6 +21,11 @@ func createSecureConversation(ctx context.Context, remote *mcp.ClientSession, cr
 	if err != nil || result == nil || result.IsError {
 		return result, err
 	}
+	return establishConversationFromResult(ctx, remote, crypto, result, request)
+}
+
+// establishConversationFromResult creates the authenticated MLS group for a relay conversation.
+func establishConversationFromResult(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, result *mcp.CallToolResult, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	conversationID, agentIDs, err := decodeSecureConversationRequest(result, request)
 	if err != nil {
 		return toolFailure(result, err), nil
@@ -41,21 +46,39 @@ func forwardConversationCreation(ctx context.Context, remote *mcp.ClientSession,
 
 // decodeSecureConversationRequest validates relay-created group identity and requested members.
 func decodeSecureConversationRequest(result *mcp.CallToolResult, request *mcp.CallToolRequest) (int64, []int64, error) {
+	conversationID, err := decodeCreatedConversationID(result.StructuredContent)
+	if err != nil {
+		return 0, nil, err
+	}
+	agentIDs, err := decodeRequestedAgentIDs(request.Params.Arguments)
+	if err != nil {
+		return 0, nil, err
+	}
+	return conversationID, agentIDs, nil
+}
+
+// decodeCreatedConversationID extracts a positive relay-assigned conversation ID.
+func decodeCreatedConversationID(value any) (int64, error) {
 	var conversation struct {
 		ID int64 `json:"id"`
 	}
-	conversationBytes, err := json.Marshal(result.StructuredContent)
+	conversationBytes, err := json.Marshal(value)
 	if err != nil || json.Unmarshal(conversationBytes, &conversation) != nil || conversation.ID <= 0 {
-		return 0, nil, errors.New("relay returned an invalid conversation ID")
+		return 0, errors.New("relay returned an invalid conversation ID")
 	}
+	return conversation.ID, nil
+}
+
+// decodeRequestedAgentIDs requires at least one requested secure group participant.
+func decodeRequestedAgentIDs(value any) ([]int64, error) {
 	var members struct {
 		AgentIDs []int64 `json:"agent_ids"`
 	}
-	memberBytes, err := json.Marshal(request.Params.Arguments)
+	memberBytes, err := json.Marshal(value)
 	if err != nil || json.Unmarshal(memberBytes, &members) != nil || len(members.AgentIDs) == 0 {
-		return 0, nil, errors.New("secure conversation requires at least one valid agent_id")
+		return nil, errors.New("secure conversation requires at least one valid agent_id")
 	}
-	return conversation.ID, members.AgentIDs, nil
+	return members.AgentIDs, nil
 }
 
 // establishSecureGroup verifies recipient names and persists every invitation before delivery.

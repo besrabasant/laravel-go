@@ -19,6 +19,11 @@ func (helper CryptoHelper) PeerFingerprint(ctx context.Context, expectedAgentNam
 	if err != nil {
 		return "", err
 	}
+	return decodePeerFingerprintResult(output)
+}
+
+// decodePeerFingerprintResult requires a canonical SHA-256 digest from the crypto helper.
+func decodePeerFingerprintResult(output []byte) (string, error) {
 	var result struct {
 		Fingerprint string `json:"fingerprint"`
 	}
@@ -32,14 +37,10 @@ func (helper CryptoHelper) PeerFingerprint(ctx context.Context, expectedAgentNam
 }
 
 // PinPeer stores a fingerprint only after an owner verifies it out of band.
-
-// PinPeer stores a fingerprint only after an owner verifies it out of band.
 func (helper CryptoHelper) PinPeer(ctx context.Context, agentID int64, agentName, fingerprint string) error {
 	_, err := helper.runRaw(ctx, []string{"peer-pin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(agentID, 10), agentName, fingerprint}, nil)
 	return err
 }
-
-// PinnedPeerIdentity returns the local peer pin and validates its retained fingerprint history.
 
 // PinnedPeerIdentity returns the local peer pin and validates its retained fingerprint history.
 func (helper CryptoHelper) PinnedPeerIdentity(ctx context.Context, agentID int64) (PinnedPeerIdentity, error) {
@@ -47,6 +48,11 @@ func (helper CryptoHelper) PinnedPeerIdentity(ctx context.Context, agentID int64
 	if err != nil {
 		return PinnedPeerIdentity{}, err
 	}
+	return decodePinnedPeerIdentity(output, agentID)
+}
+
+// decodePinnedPeerIdentity validates the current pin and all retained prior fingerprints.
+func decodePinnedPeerIdentity(output []byte, agentID int64) (PinnedPeerIdentity, error) {
 	var pin PinnedPeerIdentity
 	if err := json.Unmarshal(output, &pin); err != nil || pin.AgentID != agentID || strings.TrimSpace(pin.AgentName) == "" {
 		return PinnedPeerIdentity{}, errors.New("local MLS helper returned an invalid peer pin")
@@ -54,15 +60,21 @@ func (helper CryptoHelper) PinnedPeerIdentity(ctx context.Context, agentID int64
 	if err := validateFingerprint(pin.CurrentFingerprint); err != nil {
 		return PinnedPeerIdentity{}, errors.New("local MLS helper returned an invalid current peer fingerprint")
 	}
-	for _, fingerprint := range pin.HistoricalFingerprints {
-		if err := validateFingerprint(fingerprint); err != nil {
-			return PinnedPeerIdentity{}, errors.New("local MLS helper returned an invalid historical peer fingerprint")
-		}
+	if err := validateHistoricalFingerprints(pin.HistoricalFingerprints); err != nil {
+		return PinnedPeerIdentity{}, err
 	}
 	return pin, nil
 }
 
-// validateFingerprint requires a canonical lowercase SHA-256 hex encoding.
+// validateHistoricalFingerprints rejects malformed rollover history from local storage.
+func validateHistoricalFingerprints(fingerprints []string) error {
+	for _, fingerprint := range fingerprints {
+		if err := validateFingerprint(fingerprint); err != nil {
+			return errors.New("local MLS helper returned an invalid historical peer fingerprint")
+		}
+	}
+	return nil
+}
 
 // validateFingerprint requires a canonical lowercase SHA-256 hex encoding.
 func validateFingerprint(fingerprint string) error {
@@ -72,8 +84,6 @@ func validateFingerprint(fingerprint string) error {
 	}
 	return nil
 }
-
-// RotatePeerPin advances a pin only when the caller supplies its current value.
 
 // RotatePeerPin advances a pin only when the caller supplies its current value.
 func (helper CryptoHelper) RotatePeerPin(ctx context.Context, agentID int64, agentName, oldFingerprint, newFingerprint string) error {

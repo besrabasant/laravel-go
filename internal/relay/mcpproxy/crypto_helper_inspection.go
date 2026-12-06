@@ -26,8 +26,6 @@ func (helper CryptoHelper) PreparePeerInspection(ctx context.Context, conversati
 }
 
 // CompletePeerInspection clears local inspection intent only after fingerprint verification.
-
-// CompletePeerInspection clears local inspection intent only after fingerprint verification.
 func (helper CryptoHelper) CompletePeerInspection(ctx context.Context, conversationID, targetAgentID int64) error {
 	_, err := helper.runRaw(ctx, []string{"peer-inspect-complete", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(targetAgentID, 10)}, nil)
 	return err

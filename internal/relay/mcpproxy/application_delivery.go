@@ -124,20 +124,37 @@ func sendApplicationEnvelope(ctx context.Context, remote *mcp.ClientSession, mes
 
 // completeApplicationDelivery records the relay message ID before deleting the local payload.
 func completeApplicationDelivery(ctx context.Context, crypto MLSClient, message ApplicationMessageDelivery, result *mcp.CallToolResult) (*mcp.CallToolResult, error) {
-	if result == nil {
-		return nil, errors.New("relay returned an empty encrypted-message response")
-	}
-	if result.IsError {
-		return result, errors.New("relay rejected encrypted-message delivery; it remains in the local outbox")
-	}
-	messageID, ok := relayMessageID(result)
-	if !ok {
-		return addHistoryCacheWarning(result), errors.New("relay accepted message without a valid message ID; it remains in the local outbox")
+	messageID, err := acceptedApplicationMessageID(result)
+	if err != nil {
+		return incompleteApplicationDelivery(result, err)
 	}
 	if err := crypto.CompleteApplicationMessage(ctx, message.IdempotencyKey, messageID); err != nil {
 		return addHistoryCacheWarning(result), fmt.Errorf("record accepted encrypted message locally: %w", err)
 	}
 	return result, nil
+}
+
+// acceptedApplicationMessageID requires relay acceptance and a usable receipt identifier.
+func acceptedApplicationMessageID(result *mcp.CallToolResult) (int64, error) {
+	if result == nil {
+		return 0, errors.New("relay returned an empty encrypted-message response")
+	}
+	if result.IsError {
+		return 0, errors.New("relay rejected encrypted-message delivery; it remains in the local outbox")
+	}
+	messageID, ok := relayMessageID(result)
+	if !ok {
+		return 0, errors.New("relay accepted message without a valid message ID; it remains in the local outbox")
+	}
+	return messageID, nil
+}
+
+// incompleteApplicationDelivery retains locally pending state after an invalid relay response.
+func incompleteApplicationDelivery(result *mcp.CallToolResult, err error) (*mcp.CallToolResult, error) {
+	if result != nil && !result.IsError {
+		return addHistoryCacheWarning(result), err
+	}
+	return result, err
 }
 
 // relayMessageID extracts a positive message identifier from the relay's structured response.

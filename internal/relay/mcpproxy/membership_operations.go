@@ -155,6 +155,11 @@ func retryIdentityRotation(ctx context.Context, remote *mcp.ClientSession, crypt
 	if len(pending) == 0 {
 		return IdentityRotation{}, fmt.Errorf("rotate local MLS identity: %w", rotationErr)
 	}
+	return deliverAndRetryIdentityRotation(ctx, remote, crypto)
+}
+
+// deliverAndRetryIdentityRotation commits earlier outbox entries before retrying rotation.
+func deliverAndRetryIdentityRotation(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) (IdentityRotation, error) {
 	if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
 		return IdentityRotation{}, fmt.Errorf("deliver earlier MLS changes before identity rotation: %w", err)
 	}

@@ -66,6 +66,11 @@ func decodeKeyPackageResult(result *mcp.CallToolResult) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode recipient KeyPackage: %w", err)
 	}
+	return decodeKeyPackageResponse(encoded)
+}
+
+// decodeKeyPackageResponse validates base64 KeyPackage data from the relay response.
+func decodeKeyPackageResponse(encoded []byte) ([]byte, error) {
 	var output struct {
 		KeyPackage string `json:"key_package"`
 	}
@@ -95,10 +100,12 @@ func refreshKeyPackage(ctx context.Context, remote *mcp.ClientSession, helper ML
 	if err != nil {
 		return fmt.Errorf("create local MLS KeyPackage: %w", err)
 	}
-	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "replace_key_package",
-		Arguments: map[string]string{"key_package": base64.StdEncoding.EncodeToString(keyPackage)},
-	})
+	return replaceRemoteKeyPackage(ctx, remote, keyPackage)
+}
+
+// replaceRemoteKeyPackage publishes one fresh package and surfaces authenticated relay errors.
+func replaceRemoteKeyPackage(ctx context.Context, remote *mcp.ClientSession, keyPackage []byte) error {
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: "replace_key_package", Arguments: map[string]string{"key_package": base64.StdEncoding.EncodeToString(keyPackage)}})
 	if err != nil {
 		return fmt.Errorf("replace relay MLS KeyPackage: %w", err)
 	}

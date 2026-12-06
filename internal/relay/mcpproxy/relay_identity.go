@@ -31,17 +31,28 @@ func relayAgentNames(ctx context.Context, remote *mcp.ClientSession) (map[int64]
 
 // decodeRelayAgentNames rejects invalid identities before they can authorize peer operations.
 func decodeRelayAgentNames(encoded []byte) (map[int64]string, error) {
-	var output struct {
-		Agents []struct {
-			ID   int64  `json:"id"`
-			Name string `json:"name"`
-		} `json:"agents"`
-	}
+	var output relayAgentDirectory
 	if err := json.Unmarshal(encoded, &output); err != nil {
 		return nil, fmt.Errorf("decode relay agent directory: %w", err)
 	}
-	resultNames := make(map[int64]string, len(output.Agents))
-	for _, agent := range output.Agents {
+	return validateRelayAgentNames(output.Agents)
+}
+
+// relayAgentDirectory mirrors the authenticated list_agents response.
+type relayAgentDirectory struct {
+	Agents []relayAgentRecord `json:"agents"`
+}
+
+// relayAgentRecord carries the relay-assigned identity used for peer verification.
+type relayAgentRecord struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// validateRelayAgentNames rejects invalid identities before peer operations use them.
+func validateRelayAgentNames(agents []relayAgentRecord) (map[int64]string, error) {
+	resultNames := make(map[int64]string, len(agents))
+	for _, agent := range agents {
 		if agent.ID <= 0 || strings.TrimSpace(agent.Name) == "" {
 			return nil, errors.New("relay returned an invalid agent identity")
 		}

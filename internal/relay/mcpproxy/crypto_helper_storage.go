@@ -50,16 +50,22 @@ func decodePendingLifecycleMessages(output []byte) ([]LifecycleDelivery, error) 
 	}
 	deliveries := make([]LifecycleDelivery, 0, len(pending))
 	for _, item := range pending {
-		payload, err := hex.DecodeString(item.PayloadHex)
-		if err != nil || item.ID <= 0 || item.ConversationID <= 0 || item.TargetAgentID <= 0 || len(payload) == 0 {
-			return nil, errors.New("local MLS helper returned an invalid lifecycle outbox entry")
+		delivery, err := lifecycleDeliveryFromRecord(item)
+		if err != nil {
+			return nil, err
 		}
-		deliveries = append(deliveries, LifecycleDelivery{
-			ID: item.ID, ConversationID: item.ConversationID, TargetAgentID: item.TargetAgentID,
-			Kind: item.Kind, Payload: payload,
-		})
+		deliveries = append(deliveries, delivery)
 	}
 	return deliveries, nil
+}
+
+// lifecycleDeliveryFromRecord validates and decodes one persisted encrypted delivery.
+func lifecycleDeliveryFromRecord(item pendingLifecycleRecord) (LifecycleDelivery, error) {
+	payload, err := hex.DecodeString(item.PayloadHex)
+	if err != nil || item.ID <= 0 || item.ConversationID <= 0 || item.TargetAgentID <= 0 || len(payload) == 0 {
+		return LifecycleDelivery{}, errors.New("local MLS helper returned an invalid lifecycle outbox entry")
+	}
+	return LifecycleDelivery{ID: item.ID, ConversationID: item.ConversationID, TargetAgentID: item.TargetAgentID, Kind: item.Kind, Payload: payload}, nil
 }
 
 // AcknowledgeLifecycleMessage clears one outbox item only after relay acceptance.
@@ -77,6 +83,11 @@ func (helper CryptoHelper) run(ctx context.Context, arguments []string, input []
 	if err != nil {
 		return nil, err
 	}
+	return decodeHexOperationResult(output)
+}
+
+// decodeHexOperationResult decodes a nonempty hexadecimal local MLS result.
+func decodeHexOperationResult(output []byte) ([]byte, error) {
 	var result struct {
 		ValueHex string `json:"value_hex"`
 	}
@@ -98,7 +109,12 @@ func (helper CryptoHelper) runRaw(ctx context.Context, arguments []string, input
 	if helper.Path == "" || helper.InstallationID == "" || helper.DatabasePath == "" {
 		return nil, errors.New("MLS helper configuration is incomplete")
 	}
-	command := exec.CommandContext(ctx, helper.Path, arguments...)
+	return executeMLSCommand(ctx, helper.Path, arguments, input, helper)
+}
+
+// executeMLSCommand captures stdout and redacts stderr before returning local errors.
+func executeMLSCommand(ctx context.Context, path string, arguments []string, input []byte, helper CryptoHelper) ([]byte, error) {
+	command := exec.CommandContext(ctx, path, arguments...)
 	command.Stdin = bytes.NewReader(input)
 	output, err := command.Output()
 	if err != nil {

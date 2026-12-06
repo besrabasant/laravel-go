@@ -19,6 +19,11 @@ func (helper CryptoHelper) PrepareInvite(ctx context.Context, conversationID, ta
 	if err != nil {
 		return "", false, err
 	}
+	return decodePreparedInvitation(output)
+}
+
+// decodePreparedInvitation validates the durable invitation request from the helper.
+func decodePreparedInvitation(output []byte) (string, bool, error) {
 	var operation struct {
 		RequestID string `json:"request_id"`
 		Completed bool   `json:"completed"`
@@ -33,14 +38,17 @@ func (helper CryptoHelper) PrepareInvite(ctx context.Context, conversationID, ta
 }
 
 // Invite validates the peer identity and commits group state with its durable Welcome outbox.
-
-// Invite validates the peer identity and commits group state with its durable Welcome outbox.
 func (helper CryptoHelper) Invite(ctx context.Context, conversationID, targetAgentID int64, requestID, expectedAgentName string, keyPackage []byte) error {
 	arguments := []string{"invite-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(targetAgentID, 10), requestID, expectedAgentName}
 	output, err := helper.runRaw(ctx, arguments, keyPackage)
 	if err != nil {
 		return err
 	}
+	return validateInvitationResult(output)
+}
+
+// validateInvitationResult rejects a group update that was neither queued nor completed.
+func validateInvitationResult(output []byte) error {
 	var result struct {
 		Queued    bool `json:"queued"`
 		Completed bool `json:"completed"`
@@ -53,8 +61,6 @@ func (helper CryptoHelper) Invite(ctx context.Context, conversationID, targetAge
 	}
 	return nil
 }
-
-// RemoveMember creates a local MLS removal Commit after checking the pinned peer identity.
 
 // RemoveMember creates a local MLS removal Commit after checking the pinned peer identity.
 func (helper CryptoHelper) RemoveMember(ctx context.Context, conversationID, targetAgentID int64, expectedAgentName string) error {
@@ -75,15 +81,11 @@ func (helper CryptoHelper) PendingInvites(ctx context.Context) ([]PendingInvitat
 }
 
 // pendingInvitationRecord mirrors one durable local invite intent.
-
-// pendingInvitationRecord mirrors one durable local invite intent.
 type pendingInvitationRecord struct {
 	RequestID      string `json:"request_id"`
 	ConversationID int64  `json:"conversation_id"`
 	TargetAgentID  int64  `json:"target_agent_id"`
 }
-
-// decodePendingInvitations validates persisted intent before requesting replacement packages.
 
 // decodePendingInvitations validates persisted intent before requesting replacement packages.
 func decodePendingInvitations(output []byte) ([]PendingInvitation, error) {
@@ -102,8 +104,6 @@ func decodePendingInvitations(output []byte) ([]PendingInvitation, error) {
 }
 
 // validatePendingInvitation rejects malformed IDs before local state can be changed.
-
-// validatePendingInvitation rejects malformed IDs before local state can be changed.
 func validatePendingInvitation(item pendingInvitationRecord) error {
 	if item.ConversationID <= 0 || item.TargetAgentID <= 0 || len(item.RequestID) != 64 {
 		return errors.New("local MLS helper returned an invalid pending invitation")
@@ -115,15 +115,11 @@ func validatePendingInvitation(item pendingInvitationRecord) error {
 }
 
 // JoinWelcome applies the recipient's Welcome locally before the relay message is acknowledged.
-
-// JoinWelcome applies the recipient's Welcome locally before the relay message is acknowledged.
 func (helper CryptoHelper) JoinWelcome(ctx context.Context, conversationID, messageID int64, welcome []byte) error {
 	arguments := []string{"join-welcome-stdin", helper.InstallationID, helper.AgentIdentity, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(messageID, 10)}
 	_, err := helper.runRaw(ctx, arguments, welcome)
 	return err
 }
-
-// ProcessCommit authenticates and merges a received MLS Commit into local group state.
 
 // ProcessCommit authenticates and merges a received MLS Commit into local group state.
 func (helper CryptoHelper) ProcessCommit(ctx context.Context, conversationID, messageID int64, commit []byte) error {
