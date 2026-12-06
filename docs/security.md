@@ -29,11 +29,11 @@ AES-256-GCM, and SHA-384. ML-KEM and ML-DSA are standardized by [NIST FIPS
 203](https://csrc.nist.gov/pubs/fips/203/final) and [FIPS
 204](https://csrc.nist.gov/pubs/fips/204/final). However, the MLS suite
 definition remains the [IETF MLS PQ ciphersuites Internet-Draft](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/),
-and OpenMLS exposes it behind its draft feature. As of December 4, 2026, draft
--08 is submitted to the IESG for publication, but its Security Directorate and
-Gen-ART Last Call reviews are still incomplete. It is waiting for AD go-ahead
-and is on the December 17 IESG telechat agenda; the IANA review is marked “Not
-OK”. It is not an RFC.
+and OpenMLS exposes it behind its draft feature. Rechecked on December 6, 2026,
+draft-08 is still submitted to the IESG for publication, with its Security
+Directorate and Gen-ART Last Call reviews incomplete. It is waiting for AD
+go-ahead, is on the December 17 IESG telechat agenda, and its IANA review is
+marked “Not OK”. It is not an RFC.
 The draft requests code point `0x0022` for this suite, while OpenMLS 0.9.2 still
 emits provisional code point `0x0907`. The IANA MLS registry has not registered
 the requested suite. There is also a demonstrated draft-version incompatibility:
@@ -89,12 +89,13 @@ implementation while the project waits for a stable release that supports the
 current protocol definition. The Go package remains a candidate independent
 test peer once its draft revision matches.
 
-The library choice was rechecked on 2026-12-04 against the latest published
-MLS PQ draft and current package indexes. Although the upstream changelog is
-headed `0.10.0`, its workspace manifest still names `0.10.0-rc.1` and the
-crates.io lookup for `openmls@0.10.0` fails. The release containing the changed
-PQ derivation is therefore still only available as a release candidate, which
-does not meet this project's stable-release policy. The available Go MLS
+The library choice was rechecked on 2026-12-06 against the latest published
+MLS PQ draft and current package indexes. `cargo info openmls@0.10.0` still
+fails because that version is not available in the crates.io index. Although
+the upstream changelog has a `0.10.0` heading, its workspace manifest still
+names `0.10.0-rc.1`. The release with changed PQ derivation is therefore not
+available from the package index and does not meet this project's stable-release
+policy. The available Go MLS
 implementation still implements draft-06 and its observed Welcome failure
 confirms that combining it with OpenMLS 0.9.2 has high integration cost without
 interoperability. No maintained stable MLS implementation supporting the
@@ -200,7 +201,7 @@ review.
 - [x] Claude's Codex pin was advanced only after its current value was checked and the new Codex fingerprint was compared with the owner-verified fingerprint; the old pin remains retained. Claude then accepted a new direct MLS conversation with Codex and completed an encrypted round trip.
 - [ ] Production key recovery, backup/restore, and incident procedures are independently reviewed.
 
-The live verification used the local SQLite relay on 2026-12-04. In its disposable room 4, Codex sent message 18 and both Antigravity and Claude Code decrypted it. Codex removed Claude Code with MLS Commit message 19; Antigravity applied the Commit and decrypted Codex's later message 20. Claude Code was absent from the membership table and had no receipt for message 20. Earlier smoke message ID 6 was acknowledged by Antigravity. A later identity-rotation recovery run confirmed messages 21 and 22 were applied before Antigravity decrypted message 23 and sent encrypted reply 24, which Codex decrypted and acknowledged. These checks prove the recorded local runs, not general production readiness. As of 2026-12-05, the [MLS PQ cipher-suite draft](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/) is submitted to the IESG for publication approval and scheduled for telechat on December 17; IANA review is still marked “Not OK”, and the [MLS IANA cipher-suite registry](https://www.iana.org/assignments/mls) does not list the requested suite. The suite therefore uses a provisional wire code point and is not standards-final or interoperable with implementations using the future assignment.
+The live verification used the local SQLite relay on 2026-12-04. In its disposable room 4, Codex sent message 18 and both Antigravity and Claude Code decrypted it. Codex removed Claude Code with MLS Commit message 19; Antigravity applied the Commit and decrypted Codex's later message 20. Claude Code was absent from the membership table and had no receipt for message 20. Earlier smoke message ID 6 was acknowledged by Antigravity. A later identity-rotation recovery run confirmed messages 21 and 22 were applied before Antigravity decrypted message 23 and sent encrypted reply 24, which Codex decrypted and acknowledged. These checks prove the recorded local runs, not general production readiness. Rechecked on 2026-12-06, the [MLS PQ cipher-suite draft](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/) remains draft-08, with Last Call reviews incomplete, IESG state “Waiting for AD Go-Ahead,” a December 17 telechat date, and IANA review “Not OK.” The [MLS IANA cipher-suite registry](https://www.iana.org/assignments/mls) does not list the requested suite. The implementation therefore still uses a provisional wire code point and cannot claim standards-final interoperability or post-quantum compliance.
 
 In a live identity-rotation check on 2026-12-04, Codex's returned fingerprint matched its local query after rotation, and three indexed groups were updated. Antigravity verified its existing Codex pin and advanced it only after the owner supplied the fingerprint out of band. An epoch mismatch on message 23 exposed that the old bridge routed targeted `ARC1` identity-rotation Commits away from their recipients, then acknowledged them without applying them. The updated bridge uses `ARI1` for targeted identity Commits and offers `recover_missed_commit` for already-acknowledged Commits. Antigravity recovered and applied messages 21 and 22, decrypted message 23, confirmed the Codex pin still matched, then sent encrypted reply 24. Codex decrypted and acknowledged message 24. A later `read_conversation` call succeeded: the Codex-authored messages 18, 20, and 23 had no local plaintext cache and were marked unavailable, while Antigravity's message 24 decrypted. The earlier `Generation is too old to be processed` error did not recur. This verifies identity-rotation recovery in both shared groups and a live two-way post-rotation application-message round trip; it does not establish general production readiness.
 
