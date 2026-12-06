@@ -200,6 +200,7 @@ review.
 - [x] The provisional MLS PQ suite fails closed unless an explicit non-production opt-in is provided during enrollment, refresh, and bridge startup.
 - [x] The secure bridge refreshes its KeyPackage when it starts and every 24 hours while connected.
 - [x] Automated relay and bridge tests verify a persisted invitation request resumes with a replacement after its consumed KeyPackage expires.
+- [x] Rust MLS integration coverage creates a genuinely expired signed KeyPackage, restarts both encrypted client providers, resumes the same pinned invitation with a fresh package, applies its Welcome, and decrypts a post-recovery application message.
 - [ ] Live offline-member recovery after prolonged absence and KeyPackage expiry is verified.
 - [ ] The MLS PQ ciphersuite wire code point is finalized and interoperable across independent implementations.
 - [x] Automated two-agent MLS coverage verifies own signing-key rotation updates an indexed group, persists its Commit, and resumes the same rotation after retry; bridge coverage verifies KeyPackage publication precedes old-key retirement.
