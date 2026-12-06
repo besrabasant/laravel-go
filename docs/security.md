@@ -47,15 +47,17 @@ November 23, but the OpenMLS workspace manifest still depends on `0.10.0-rc.1`
 and the crates.io index does not resolve `openmls@0.10.0` (`cargo info
 openmls@0.10.0` reports that the version is unavailable). The published crate
 and compatible SQLite provider remain release candidates, not stable crates.
-An isolated dependency-upgrade check found the new SQLite storage crate requires
-rusqlite 0.41, which conflicts with this project's rusqlite 0.37 because Cargo
-permits only one `libsqlite3-sys` provider. Moving the experiment to rusqlite
-0.41 removed that resolver conflict but exposed 12 compile errors where this
-code binds unsigned IDs/counts to SQLite. This is fixable integration work, but
-a deployed upgrade also requires a coordinated MLS state/KeyPackage transition
-because the versions are incompatible. We therefore did not replace the
-running 0.9 client with a release candidate. Matching a provisional suite ID
-does not prove wire interoperability.
+An isolated, test-only interoperability harness now verifies the newer candidate
+against the independent Go implementation: OpenMLS 0.10.0-rc.1 accepts the Go PQ
+KeyPackage, Go joins the OpenMLS Welcome and decrypts an application message,
+then OpenMLS decrypts a Go reply. Run it with `go run .` from
+`client/interop/pq-mls/go`. The probe uses provisional suite assignments and
+does not exercise the relay, authenticated pins, or group-removal workflow. A
+separate disposable client-upgrade build also passed the existing Rust MLS tests
+after resolving the rusqlite 0.41 ID conversion errors. We did not replace the
+running 0.9 client: OpenMLS documents 0.9.x PQ group and KeyPackage state as
+incompatible, so migration requires a coordinated new-group transition. This
+candidate fixes the observed interop mismatch; it does not finalize the suite.
 
 Draft-08 assigns the requested `0x0022` suite ML-KEM-1024, ML-DSA-87,
 AES-256-GCM, and SHA-384. It is one of the draft's final three suites that use
@@ -65,14 +67,14 @@ in-progress HPKE PQ and ML-DSA signature specifications. Thus, NIST-standardized
 algorithms in the implementation do not make the MLS suite definition, wire
 code point, or complete authentication construction standards-final.
 
-This implementation therefore has a PQ crypto path, but it is **not
-interoperable across independent implementations or standards-final enough to
-claim production post-quantum compliance**. Keep the interop failure explicit;
-do not silently fall back to a classical suite. Re-run bidirectional message,
-Welcome, Commit, and removal tests against an independent implementation after a
-stable, reviewed MLS PQ implementation is available and the IETF suite is
-finalized and registered. This also does not imply FIPS 140 validation of the
-crypto provider. See the [OpenMLS PQ compatibility note](https://github.com/openmls/openmls/blob/main/CHANGELOG.md) and the [Go MLS implementation's draft and security status](https://pkg.go.dev/github.com/tmc/mls).
+The active 0.9 client still has a recorded interop failure. The 0.10 release
+candidate passes a two-client Welcome/message/reply probe, but it remains
+unstable and incompatible with persisted 0.9 PQ groups. Neither result makes
+the draft suite standards-final. This project is **not production post-quantum
+compliant**. Do not silently fall back to a classical suite. The stable library
+upgrade, finalized and registered suite, and independent Commit/removal vectors
+remain required. This also does not imply FIPS 140 validation of the crypto
+provider. See the [OpenMLS PQ compatibility note](https://github.com/openmls/openmls/blob/main/CHANGELOG.md), the [Go MLS implementation status](https://pkg.go.dev/github.com/tmc/mls), and the [test-only interop probe](../client/interop/pq-mls/README.md).
 
 The local bridge fails closed unless `--allow-experimental-pq-mls` is passed.
 Enrollment and crypto refresh require the same explicit flag and put it into the

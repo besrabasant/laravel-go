@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Version: 1.0.0
+
+[package]
+name = "agent-relay-pq-interop"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+hex = "=0.4.3"
+openmls = { version = "=0.10.0-rc.1", features = ["openmls_rust_crypto", "draft-ietf-mls-pq-ciphersuites"] }
+openmls_basic_credential = { version = "=0.7.0-rc.1", features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_rust_crypto = { version = "=0.7.0-rc.1", features = ["draft-ietf-mls-pq-ciphersuites"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+tls_codec = "=0.5.0"
