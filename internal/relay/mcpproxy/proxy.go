@@ -75,13 +75,15 @@ func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL st
 
 // runPreparedSecureBridge owns background delivery workers for the active bridge lifecycle.
 func runPreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL string, client relay.AgentClient, crypto CryptoHelper, autonomous bool, server *mcp.Server) error {
-	stopKeyPackageRefresh := startKeyPackageRefresh(ctx, remote, crypto)
+	bridgeContext, stopBridge := context.WithCancel(ctx)
+	defer stopBridge()
+	stopKeyPackageRefresh := startKeyPackageRefresh(bridgeContext, remote, crypto)
 	defer stopKeyPackageRefresh()
 	bridge := autonomousBridge{client: client, relayURL: relayURL, installationID: crypto.InstallationID}
-	if err := startOptionalAutonomousInbox(ctx, server, bridge, autonomous); err != nil {
+	if err := startOptionalAutonomousInbox(bridgeContext, server, bridge, autonomous); err != nil {
 		return err
 	}
-	return serveSecureBridge(ctx, server)
+	return serveSecureBridge(bridgeContext, server)
 }
 
 // prepareSecureIdentity validates the relay client and binds its MLS identity.
@@ -112,13 +114,10 @@ func startKeyPackageRefresh(ctx context.Context, remote *mcp.ClientSession, cryp
 
 // startOptionalAutonomousInbox starts polling only for normal enrolled bridge processes.
 func startOptionalAutonomousInbox(ctx context.Context, server *mcp.Server, bridge autonomousBridge, enabled bool) error {
-	if !enabled {
+	if !enabled || autonomousWorkerDisabled() {
 		return nil
 	}
-	_, _, err := startAutonomousInbox(ctx, server, bridge)
-	if err != nil {
-		return fmt.Errorf("start autonomous relay inbox: %w", err)
-	}
+	go superviseAutonomousInbox(ctx, server, bridge)
 	return nil
 }
 

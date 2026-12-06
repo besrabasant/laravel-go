@@ -31,8 +31,7 @@ type autonomousBridge struct {
 	installationID string
 }
 
-// errAutonomousMessageUnacknowledged distinguishes a safe refusal from a failed tool call.
-// startAutonomousInbox adds a private polling client to the secure MCP server.
+// startAutonomousInbox attempts one worker start and returns its completion channel and ownership result.
 func startAutonomousInbox(ctx context.Context, server *mcp.Server, bridge autonomousBridge) (<-chan error, bool, error) {
 	if autonomousWorkerDisabled() {
 		return nil, false, nil
@@ -43,6 +42,43 @@ func startAutonomousInbox(ctx context.Context, server *mcp.Server, bridge autono
 	}
 	done, err := connectAutonomousWorker(ctx, server, bridge, statePath, seen, lock)
 	return done, err == nil, err
+}
+
+// superviseAutonomousInbox restarts polling after worker failures while the bridge remains connected.
+func superviseAutonomousInbox(ctx context.Context, server *mcp.Server, bridge autonomousBridge) {
+	for ctx.Err() == nil {
+		done, started, err := startAutonomousInbox(ctx, server, bridge)
+		if err != nil {
+			slog.Warn("start autonomous relay inbox", "error", err)
+		} else if started {
+			err = waitForAutonomousWorker(ctx, done)
+			logAutonomousWorkerExit(err)
+		}
+		waitForAutonomousPoll(ctx)
+	}
+}
+
+// waitForAutonomousWorker waits for shutdown or reports an unexpected worker exit.
+func waitForAutonomousWorker(ctx context.Context, done <-chan error) error {
+	select {
+	case <-ctx.Done():
+		return nil
+	case err := <-done:
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err == nil {
+			return errors.New("autonomous relay inbox worker exited unexpectedly")
+		}
+		return err
+	}
+}
+
+// logAutonomousWorkerExit reports worker failures without logging message contents.
+func logAutonomousWorkerExit(err error) {
+	if err != nil {
+		slog.Warn("autonomous relay inbox worker stopped; restarting", "error", err)
+	}
 }
 
 // prepareAutonomousWorker acquires the per-installation lock and restores retry state.
@@ -59,7 +95,7 @@ func prepareAutonomousWorker(installationID string) (*flock.Flock, string, map[i
 	return lock, statePath, seen, nil
 }
 
-// connectAutonomousWorker attaches a polling client and releases its lease on exit.
+// connectAutonomousWorker attaches a polling client and reports completion after releasing its lease.
 func connectAutonomousWorker(ctx context.Context, server *mcp.Server, bridge autonomousBridge, statePath string, seen map[int64]time.Time, lock *flock.Flock) (<-chan error, error) {
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(ctx, serverTransport, nil)
