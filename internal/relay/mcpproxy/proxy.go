@@ -75,15 +75,27 @@ func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL st
 
 // runPreparedSecureBridge owns background delivery workers for the active bridge lifecycle.
 func runPreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL string, client relay.AgentClient, crypto CryptoHelper, autonomous bool, server *mcp.Server) error {
-	bridgeContext, stopBridge := context.WithCancel(ctx)
-	defer stopBridge()
-	stopKeyPackageRefresh := startKeyPackageRefresh(bridgeContext, remote, crypto)
+	return runSecureBridgeLifetime(ctx, func(bridgeContext context.Context) error {
+		return servePreparedSecureBridge(bridgeContext, remote, relayURL, client, crypto, autonomous, server)
+	})
+}
+
+// servePreparedSecureBridge runs key maintenance and inbox polling until MCP stdio closes.
+func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL string, client relay.AgentClient, crypto CryptoHelper, autonomous bool, server *mcp.Server) error {
+	stopKeyPackageRefresh := startKeyPackageRefresh(ctx, remote, crypto)
 	defer stopKeyPackageRefresh()
 	bridge := autonomousBridge{client: client, relayURL: relayURL, installationID: crypto.InstallationID}
-	if err := startOptionalAutonomousInbox(bridgeContext, server, bridge, autonomous); err != nil {
+	if err := startOptionalAutonomousInbox(ctx, server, bridge, autonomous); err != nil {
 		return err
 	}
-	return serveSecureBridge(bridgeContext, server)
+	return serveSecureBridge(ctx, server)
+}
+
+// runSecureBridgeLifetime cancels every bridge-owned worker when the MCP session ends.
+func runSecureBridgeLifetime(ctx context.Context, serve func(context.Context) error) error {
+	bridgeContext, cancel := context.WithCancel(ctx)
+	defer cancel()
+	return serve(bridgeContext)
 }
 
 // prepareSecureIdentity validates the relay client and binds its MLS identity.

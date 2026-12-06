@@ -44,43 +44,6 @@ func startAutonomousInbox(ctx context.Context, server *mcp.Server, bridge autono
 	return done, err == nil, err
 }
 
-// superviseAutonomousInbox restarts polling after worker failures while the bridge remains connected.
-func superviseAutonomousInbox(ctx context.Context, server *mcp.Server, bridge autonomousBridge) {
-	for ctx.Err() == nil {
-		done, started, err := startAutonomousInbox(ctx, server, bridge)
-		if err != nil {
-			slog.Warn("start autonomous relay inbox", "error", err)
-		} else if started {
-			err = waitForAutonomousWorker(ctx, done)
-			logAutonomousWorkerExit(err)
-		}
-		waitForAutonomousPoll(ctx)
-	}
-}
-
-// waitForAutonomousWorker waits for shutdown or reports an unexpected worker exit.
-func waitForAutonomousWorker(ctx context.Context, done <-chan error) error {
-	select {
-	case <-ctx.Done():
-		return nil
-	case err := <-done:
-		if ctx.Err() != nil {
-			return nil
-		}
-		if err == nil {
-			return errors.New("autonomous relay inbox worker exited unexpectedly")
-		}
-		return err
-	}
-}
-
-// logAutonomousWorkerExit reports worker failures without logging message contents.
-func logAutonomousWorkerExit(err error) {
-	if err != nil {
-		slog.Warn("autonomous relay inbox worker stopped; restarting", "error", err)
-	}
-}
-
 // prepareAutonomousWorker acquires the per-installation lock and restores retry state.
 func prepareAutonomousWorker(installationID string) (*flock.Flock, string, map[int64]time.Time, error) {
 	lock, statePath, err := acquireAutonomousLock(installationID)
@@ -160,9 +123,17 @@ func connectAutonomousClient(ctx context.Context, transport mcp.Transport) (*mcp
 
 // processAutonomousInbox polls until the host closes its MCP bridge.
 func processAutonomousInbox(ctx context.Context, session *mcp.ClientSession, bridge autonomousBridge, statePath string, seen map[int64]time.Time) error {
+	poll := func(pollContext context.Context) error {
+		return pollAutonomousInbox(pollContext, session, bridge, statePath, seen)
+	}
+	return processAutonomousInboxWith(ctx, poll, waitForAutonomousPoll)
+}
+
+// processAutonomousInboxWith applies the repeated-failure restart policy to injectable poll operations.
+func processAutonomousInboxWith(ctx context.Context, poll autonomousInboxPoll, wait autonomousRetryWaiter) error {
 	failures := 0
 	for ctx.Err() == nil {
-		if err := pollAutonomousInbox(ctx, session, bridge, statePath, seen); err != nil {
+		if err := poll(ctx); err != nil {
 			failures++
 			if failures >= autonomousPollFailureLimit {
 				return fmt.Errorf("autonomous inbox polling failed repeatedly: %w", err)
@@ -170,7 +141,7 @@ func processAutonomousInbox(ctx context.Context, session *mcp.ClientSession, bri
 		} else {
 			failures = 0
 		}
-		waitForAutonomousPoll(ctx)
+		wait(ctx)
 	}
 	return nil
 }

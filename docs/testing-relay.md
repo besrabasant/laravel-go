@@ -26,6 +26,12 @@ MCP tools, and metadata-only dashboard rendering.
 This preflight does not prove that any installed agent bridge can authenticate
 or decrypt a message. It does not read, display, or modify agent tokens.
 
+## Agent-host watcher lifecycle tests
+
+Run `go test -race ./internal/relay/mcpproxy -run 'Autonomous(Supervisor|Inbox|RuntimeCancellation|WorkerLock|AckCheck)|SecureBridgeLifetime' -count=1` to exercise the watcher without a live relay or provider account. These tests verify recovery after worker exits and lock conflicts, bounded retries after consecutive inbox failures, bridge-context cancellation, and cancellation of only an isolated provider child process. They do not signal or attach to running Codex, Claude, or Antigravity sessions.
+
+The full Go suite also covers the application integration: `go test ./... -count=1`.
+
 ## Live encrypted round trip
 
 Run this through the already configured Codex and Antigravity sessions. Keep
