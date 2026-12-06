@@ -40,18 +40,42 @@ func decodeMemberRemovalRequest(request *mcp.CallToolRequest) (memberRemovalInpu
 
 // processSecureMemberRemoval retries durable state or creates and delivers a new removal Commit.
 func processSecureMemberRemoval(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, input memberRemovalInput) (*mcp.CallToolResult, error) {
+	result, handled, err := retryOrPrepareRemoval(ctx, remote, crypto, input)
+	if handled || err != nil {
+		return result, err
+	}
+	return createAndDeliverRemoval(ctx, remote, crypto, input)
+}
+
+// retryOrPrepareRemoval prevents a retried request from generating a second Commit.
+func retryOrPrepareRemoval(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, input memberRemovalInput) (*mcp.CallToolResult, bool, error) {
 	pending, err := crypto.PendingLifecycleMessages(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read pending MLS lifecycle changes: %w", err)
+		return nil, false, fmt.Errorf("read pending MLS lifecycle changes: %w", err)
 	}
 	if containsPendingRemoval(pending, input.ConversationID, input.AgentID) {
-		return retryPendingRemoval(ctx, remote, crypto)
+		result, err := retryPendingRemoval(ctx, remote, crypto)
+		return result, true, err
 	}
-	if len(pending) > 0 {
-		if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
-			return nil, fmt.Errorf("deliver earlier MLS group changes before removal: %w", err)
-		}
+	if err := deliverEarlierLifecycleChanges(ctx, remote, crypto, len(pending)); err != nil {
+		return nil, false, err
 	}
+	return nil, false, nil
+}
+
+// deliverEarlierLifecycleChanges preserves MLS epoch order before starting a removal.
+func deliverEarlierLifecycleChanges(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, pendingCount int) error {
+	if pendingCount == 0 {
+		return nil
+	}
+	if err := deliverPendingLifecycleMessages(ctx, remote, crypto); err != nil {
+		return fmt.Errorf("deliver earlier MLS group changes before removal: %w", err)
+	}
+	return nil
+}
+
+// createAndDeliverRemoval commits one authenticated member removal and awaits relay durability.
+func createAndDeliverRemoval(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, input memberRemovalInput) (*mcp.CallToolResult, error) {
 	name, err := authenticatedRemovalTargetName(ctx, remote, input.AgentID)
 	if err != nil {
 		return nil, err

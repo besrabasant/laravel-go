@@ -132,7 +132,11 @@ func ConnectRemote(ctx context.Context, relayURL, token string) (*mcp.ClientSess
 	if token == "" {
 		return nil, fmt.Errorf("relay credential is empty")
 	}
+	return connectRemoteEndpoint(ctx, endpoint, token)
+}
 
+// connectRemoteEndpoint opens the authenticated Streamable HTTP MCP transport.
+func connectRemoteEndpoint(ctx context.Context, endpoint, token string) (*mcp.ClientSession, error) {
 	remoteClient := mcp.NewClient(&mcp.Implementation{Name: "agent-relay-local-bridge", Version: "1.0.0"}, nil)
 	remoteTransport := &mcp.StreamableClientTransport{
 		Endpoint: endpoint,
@@ -163,10 +167,12 @@ func callKeyPackageTool(ctx context.Context, relayURL, token, toolName, keyPacka
 	}
 	defer remote.Close()
 
-	result, err := remote.CallTool(ctx, &mcp.CallToolParams{
-		Name:      toolName,
-		Arguments: map[string]string{"key_package": keyPackage},
-	})
+	return publishKeyPackageWithSession(ctx, remote, toolName, keyPackage)
+}
+
+// publishKeyPackageWithSession checks the relay response after authenticated publication.
+func publishKeyPackageWithSession(ctx context.Context, remote *mcp.ClientSession, toolName, keyPackage string) error {
+	result, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: toolName, Arguments: map[string]string{"key_package": keyPackage}})
 	if err != nil {
 		return fmt.Errorf("%s MLS KeyPackage: %w", toolName, err)
 	}

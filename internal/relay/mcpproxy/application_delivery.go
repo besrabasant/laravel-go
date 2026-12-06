@@ -51,22 +51,40 @@ func decodeEncryptedSendRequest(request *mcp.CallToolRequest) (encryptedSendInpu
 
 // encryptAndDeliverApplicationMessage drains older sends before advancing the MLS ratchet.
 func encryptAndDeliverApplicationMessage(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, input encryptedSendInput) (*mcp.CallToolResult, error) {
+	message, err := prepareApplicationMessage(ctx, remote, crypto, input)
+	if err != nil {
+		return nil, err
+	}
+	if message.ExistingMessageID > 0 {
+		return replayedApplicationResult(message.ExistingMessageID), nil
+	}
+	return submitPreparedApplicationMessage(ctx, remote, crypto, input, message)
+}
+
+// prepareApplicationMessage drains pending sends before advancing the MLS generation.
+func prepareApplicationMessage(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, input encryptedSendInput) (EncryptedApplicationMessage, error) {
 	if err := flushApplicationOutbox(ctx, remote, crypto); err != nil {
-		return nil, fmt.Errorf("deliver pending encrypted messages before sending: %w", err)
+		return EncryptedApplicationMessage{}, fmt.Errorf("deliver pending encrypted messages before sending: %w", err)
 	}
 	message, err := crypto.EncryptApplicationMessage(ctx, input.ConversationID, input.IdempotencyKey, []byte(input.Body))
 	if err != nil {
-		return nil, fmt.Errorf("encrypt message locally: %w", err)
+		return EncryptedApplicationMessage{}, fmt.Errorf("encrypt message locally: %w", err)
 	}
-	if message.ExistingMessageID > 0 {
-		return &mcp.CallToolResult{StructuredContent: map[string]any{"id": message.ExistingMessageID, "sent": true, "replayed": true}}, nil
-	}
-	result, err := deliverApplicationMessage(ctx, remote, crypto, ApplicationMessageDelivery{
+	return message, nil
+}
+
+// replayedApplicationResult returns the relay ID after an idempotent retry.
+func replayedApplicationResult(messageID int64) *mcp.CallToolResult {
+	return &mcp.CallToolResult{StructuredContent: map[string]any{"id": messageID, "sent": true, "replayed": true}}
+}
+
+// submitPreparedApplicationMessage sends a newly committed ciphertext from the durable outbox.
+func submitPreparedApplicationMessage(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, input encryptedSendInput, message EncryptedApplicationMessage) (*mcp.CallToolResult, error) {
+	return deliverApplicationMessage(ctx, remote, crypto, ApplicationMessageDelivery{
 		ConversationID: input.ConversationID,
 		IdempotencyKey: input.IdempotencyKey,
 		Ciphertext:     message.Ciphertext,
 	})
-	return result, err
 }
 
 // flushApplicationOutbox retries earlier ciphertext before creating later MLS generations.
