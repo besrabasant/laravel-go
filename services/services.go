@@ -5,6 +5,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	laravel "go.laravel.com"
@@ -26,9 +27,12 @@ type Services struct {
 }
 
 // NewApplicationServices builds the relay service and its infrastructure adapters.
-func NewApplicationServices(_ *config.Env, app *laravel.App) Services {
+func NewApplicationServices(env *config.Env, app *laravel.App) Services {
 	store := sqlstore.NewSQLStore()
-	wakeHub := wake.NewSocketIOHub(app.Context(context.Background()))
+	wakeHub, err := wake.NewSocketIOHub(app.Context(context.Background()), env.String("SOCKETIO_REDIS_URL", ""))
+	if err != nil {
+		panic(fmt.Errorf("configure relay Socket.IO wake hub: %w", err))
+	}
 	relayService := relay.NewRelayService(store, store, store, store, store, wakeHub)
 	wakeHub.SetAuthenticator(relayService)
 	enrollmentService := relay.NewEnrollmentService(store)

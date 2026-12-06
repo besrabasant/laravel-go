@@ -22,43 +22,62 @@ import (
 
 const inboxWakeEvent = "relay:inbox-wake"
 
-// Authenticator validates the same bearer token used by the relay MCP endpoint. */
+// Authenticator validates the same bearer token used by the relay MCP endpoint.
 type Authenticator interface {
 	Authenticate(context.Context, string) (relay.Agent, error)
 }
 
-// SocketIOHub authenticates clients and signals their durable inbox rooms. */
+// SocketIOHub authenticates clients and signals their durable inbox rooms.
 type SocketIOHub struct {
-	server        *socket.Server
+	server *socket.Server
+	// authenticator validates the host-scoped bearer token before room membership.
 	authenticator Authenticator
-	baseContext   context.Context
+	// baseContext carries Laravel's app scope into asynchronous handshakes.
+	baseContext context.Context
+	// redisClose releases the adapter connection when shared fan-out is configured.
+	redisClose func() error
 }
 
-// NewSocketIOHub builds a Socket.IO handler using an application-scoped context for asynchronous authentication. */
-func NewSocketIOHub(baseContext context.Context) *SocketIOHub {
+// NewSocketIOHub builds a Socket.IO handler and enables Redis fan-out when redisURL is configured.
+func NewSocketIOHub(baseContext context.Context, redisURL string) (*SocketIOHub, error) {
 	options := socket.DefaultServerOptions()
 	options.SetServeClient(false)
 	options.SetTransports(types.NewSet[engine.TransportCtor](engine.Polling, engine.WebSocket))
+	closeRedis, err := configureSharedSocketIOAdapter(baseContext, options, redisURL)
+	if err != nil {
+		return nil, err
+	}
 	server := socket.NewServer(nil, options)
-	hub := &SocketIOHub{server: server, baseContext: baseContext}
+	hub := &SocketIOHub{server: server, baseContext: baseContext, redisClose: closeRedis}
 	server.Use(hub.authenticateSocket)
 	if err := server.On("connection", hub.joinAgentRoom); err != nil {
 		panic(fmt.Errorf("register authenticated Socket.IO room handler: %w", err))
 	}
-	return hub
+	return hub, nil
 }
 
-// SetAuthenticator binds relay token validation before the handler is exposed; nil credentials fail closed. */
+// SetAuthenticator binds relay token validation before the handler is exposed; nil credentials fail closed.
 func (hub *SocketIOHub) SetAuthenticator(authenticator Authenticator) {
 	hub.authenticator = authenticator
 }
 
-// Handler returns the Socket.IO endpoint mounted alongside MCP. */
+// Handler returns the Socket.IO endpoint mounted alongside MCP.
 func (hub *SocketIOHub) Handler() http.Handler {
 	return hub.server.ServeHandler(nil)
 }
 
-// NotifyAgent asks one connected agent to reconcile its durable inbox. */
+// Close stops Socket.IO clients and releases the optional shared Redis adapter connection.
+func (hub *SocketIOHub) Close() error {
+	closed := make(chan error, 1)
+	hub.server.Close(func(err error) { closed <- err })
+	serverError := <-closed
+	if hub.redisClose == nil {
+		return serverError
+	}
+	return errors.Join(serverError, hub.redisClose())
+}
+
+// NotifyAgent asks one connected agent to reconcile its durable inbox.
 func (hub *SocketIOHub) NotifyAgent(ctx context.Context, agentID int64) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -66,7 +85,7 @@ func (hub *SocketIOHub) NotifyAgent(ctx context.Context, agentID int64) error {
 	return emitInboxWake(hub.server, agentID)
 }
 
-// emitInboxWake sends an empty event so notification packets contain no message metadata. */
+// emitInboxWake sends an empty event so notification packets contain no message metadata.
 func emitInboxWake(server *socket.Server, agentID int64) error {
 	if agentID <= 0 {
 		return fmt.Errorf("agent ID must be positive")
@@ -74,12 +93,12 @@ func emitInboxWake(server *socket.Server, agentID int64) error {
 	return server.To(socket.Room(agentRoom(agentID))).Emit(inboxWakeEvent)
 }
 
-// agentRoom creates an unguessable-by-client routing scope from the authenticated identity. */
+// agentRoom creates an unguessable-by-client routing scope from the authenticated identity.
 func agentRoom(agentID int64) string {
 	return "agent:" + strconv.FormatInt(agentID, 10)
 }
 
-// authenticateSocket rejects connections without a valid relay bearer credential. */
+// authenticateSocket rejects connections without a valid relay bearer credential.
 func (hub *SocketIOHub) authenticateSocket(client *socket.Socket, next func(*socket.ExtendedError)) {
 	token, ok := handshakeToken(client)
 	if !ok || hub.authenticator == nil {
@@ -100,13 +119,13 @@ func (hub *SocketIOHub) authenticateSocket(client *socket.Socket, next func(*soc
 	next(nil)
 }
 
-// handshakeToken reads credentials from Socket.IO auth data, never URL query parameters. */
+// handshakeToken reads credentials from Socket.IO auth data, never URL query parameters.
 func handshakeToken(client *socket.Socket) (string, bool) {
 	token, ok := client.Handshake().Auth["token"].(string)
 	return token, ok && token != ""
 }
 
-// joinAgentRoom binds the authenticated socket to only its own wake channel. */
+// joinAgentRoom binds the authenticated socket to only its own wake channel.
 func (hub *SocketIOHub) joinAgentRoom(arguments ...any) {
 	if len(arguments) == 0 {
 		return

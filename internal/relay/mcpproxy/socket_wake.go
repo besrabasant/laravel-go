@@ -16,7 +16,7 @@ import (
 
 const autonomousInboxWakeEvent = "relay:inbox-wake"
 
-// connectAutonomousWakeClient subscribes the watcher to its authenticated private inbox room. */
+// connectAutonomousWakeClient subscribes the watcher to its authenticated private inbox room.
 func connectAutonomousWakeClient(ctx context.Context, bridge autonomousBridge, wakeups chan<- struct{}) (*socketio.Socket, error) {
 	origin, path, err := socketIOEndpoint(bridge.relayURL)
 	if err != nil {
@@ -36,7 +36,7 @@ func connectAutonomousWakeClient(ctx context.Context, bridge autonomousBridge, w
 	return client, nil
 }
 
-// configureSocketIOClient selects authenticated polling with WebSocket upgrade and reconnects. */
+// configureSocketIOClient selects authenticated polling with WebSocket upgrade and reconnects.
 func configureSocketIOClient(options *socketio.Options, path, token string) {
 	options.SetPath(path)
 	options.SetAuth(map[string]any{"token": token})
@@ -45,7 +45,7 @@ func configureSocketIOClient(options *socketio.Options, path, token string) {
 	options.SetTransports(types.NewSet(socketio.Polling, socketio.WebSocket))
 }
 
-// registerSocketWakeHandlers turns connection recovery and inbox events into coalesced wakeups. */
+// registerSocketWakeHandlers turns connection recovery and inbox events into coalesced wakeups.
 func registerSocketWakeHandlers(client *socketio.Socket, wakeups chan<- struct{}) error {
 	for _, event := range []types.EventName{"connect", types.EventName(autonomousInboxWakeEvent)} {
 		if err := client.On(event, func(...any) { signalAutonomousWake(wakeups) }); err != nil {
@@ -55,7 +55,7 @@ func registerSocketWakeHandlers(client *socketio.Socket, wakeups chan<- struct{}
 	return nil
 }
 
-// signalAutonomousWake coalesces bursts because the durable inbox is authoritative. */
+// signalAutonomousWake coalesces bursts because the durable inbox is authoritative.
 func signalAutonomousWake(wakeups chan<- struct{}) {
 	select {
 	case wakeups <- struct{}{}:
@@ -63,13 +63,13 @@ func signalAutonomousWake(wakeups chan<- struct{}) {
 	}
 }
 
-// closeSocketWakeClient releases the long-lived event connection with its bridge context. */
+// closeSocketWakeClient releases the long-lived event connection with its bridge context.
 func closeSocketWakeClient(ctx context.Context, client *socketio.Socket) {
 	<-ctx.Done()
 	client.Close()
 }
 
-// socketIOEndpoint validates transport security and returns origin plus Engine.IO path. */
+// socketIOEndpoint validates transport security and returns origin plus Engine.IO path.
 func socketIOEndpoint(relayURL string) (string, string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(relayURL))
 	if err != nil || !validSocketIOURL(parsed) {
@@ -78,7 +78,7 @@ func socketIOEndpoint(relayURL string) (string, string, error) {
 	return parsed.Scheme + "://" + parsed.Host, strings.TrimRight(parsed.Path, "/") + "/socket.io/", nil
 }
 
-// validSocketIOURL permits unencrypted transport only to loopback addresses. */
+// validSocketIOURL permits unencrypted transport only to loopback addresses.
 func validSocketIOURL(parsed *url.URL) bool {
 	if parsed == nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return false

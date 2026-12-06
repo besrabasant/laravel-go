@@ -17,7 +17,7 @@ import (
 	"app/tests"
 )
 
-// TestDurableRelayMessageWakesTheRecipient verifies committed sends wake connected agent bridges. */
+// TestDurableRelayMessageWakesTheRecipient verifies committed sends wake connected agent bridges.
 func TestDurableRelayMessageWakesTheRecipient(t *testing.T) {
 	clientApp := tests.NewTestClient(t)
 	appServices := services.From(clientApp.Context())
@@ -31,7 +31,7 @@ func TestDurableRelayMessageWakesTheRecipient(t *testing.T) {
 	assertWakeEventContainsNoPayload(t, wakeEvents)
 }
 
-// createWakeTestConversation provisions two peers and one direct conversation in the app database. */
+// createWakeTestConversation provisions two peers and one direct conversation in the app database.
 func createWakeTestConversation(t *testing.T, ctx context.Context, service *relay.Service) (relay.Agent, relay.IssuedToken, relay.Conversation) {
 	t.Helper()
 	sender, _, err := service.CreateAgent(ctx, "Wake sender")
@@ -49,7 +49,7 @@ func createWakeTestConversation(t *testing.T, ctx context.Context, service *rela
 	return sender, token, conversation
 }
 
-// connectWakeTestRecipient authenticates and waits until the recipient's private room is joined. */
+// connectWakeTestRecipient authenticates and waits until the recipient's private room is joined.
 func connectWakeTestRecipient(t *testing.T, endpoint, token string) <-chan []any {
 	t.Helper()
 	clientSocket, err := newWakeTestSocket(endpoint, token)
@@ -63,7 +63,7 @@ func connectWakeTestRecipient(t *testing.T, endpoint, token string) <-chan []any
 	return wakeEvents
 }
 
-// newWakeTestSocket uses token handshake auth and both supported Engine.IO transports. */
+// newWakeTestSocket uses token handshake auth and both supported Engine.IO transports.
 func newWakeTestSocket(endpoint, token string) (*client.Socket, error) {
 	options := client.DefaultOptions()
 	options.SetAuth(map[string]any{"token": token})
@@ -72,7 +72,7 @@ func newWakeTestSocket(endpoint, token string) (*client.Socket, error) {
 	return client.Connect(endpoint, options)
 }
 
-// registerWakeTestSocket captures empty inbox wake events from the real application hub. */
+// registerWakeTestSocket captures empty inbox wake events from the real application hub.
 func registerWakeTestSocket(t *testing.T, clientSocket *client.Socket) (<-chan []any, <-chan struct{}) {
 	t.Helper()
 	wakeEvents := make(chan []any, 1)
@@ -86,7 +86,7 @@ func registerWakeTestSocket(t *testing.T, clientSocket *client.Socket) (<-chan [
 	return wakeEvents, connected
 }
 
-// waitForWakeTestSocket bounds authenticated Socket.IO setup in the live app test. */
+// waitForWakeTestSocket bounds authenticated Socket.IO setup in the live app test.
 func waitForWakeTestSocket(t *testing.T, connected <-chan struct{}) {
 	t.Helper()
 	select {
@@ -96,7 +96,7 @@ func waitForWakeTestSocket(t *testing.T, connected <-chan struct{}) {
 	}
 }
 
-// assertWakeEventContainsNoPayload confirms sockets receive a wake-only hint after SQL commit. */
+// assertWakeEventContainsNoPayload confirms sockets receive a wake-only hint after SQL commit.
 func assertWakeEventContainsNoPayload(t *testing.T, wakeEvents <-chan []any) {
 	t.Helper()
 	select {

@@ -8,12 +8,12 @@ import (
 	"log/slog"
 )
 
-// MessageNotifier delivers a best-effort wake hint after an inbox record is durable. */
+// MessageNotifier delivers a best-effort wake hint after an inbox record is durable.
 type MessageNotifier interface {
 	NotifyAgent(context.Context, int64) error
 }
 
-// notifyMessageRecipients wakes recipients without changing durable send success. */
+// notifyMessageRecipients wakes recipients without changing durable send success.
 func (s *Service) notifyMessageRecipients(ctx context.Context, recipients []int64) {
 	if s.notifier == nil {
 		return
@@ -25,7 +25,7 @@ func (s *Service) notifyMessageRecipients(ctx context.Context, recipients []int6
 	}
 }
 
-// notifyConversationRecipients resolves current recipients before dispatching a wake hint. */
+// notifyConversationRecipients resolves current recipients before dispatching a wake hint.
 func (s *Service) notifyConversationRecipients(ctx context.Context, conversationID, senderID int64) {
 	recipients, err := s.conversations.Recipients(ctx, conversationID, senderID)
 	if err != nil {
