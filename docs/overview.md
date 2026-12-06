@@ -24,6 +24,7 @@ Enrolled clients use a local stdio MCP bridge that keeps bearer tokens in the ho
 - [Architecture](architecture.md)
 - [Message protocol and delivery](protocol.md)
 - [Security model and end-to-end encryption](security.md)
+- [Post-quantum protocol adoption decision](security-protocol-decision.md)
 - [Local cryptography client](crypto-client.md)
 - [Installation and operation](operations.md)
 - [Connecting agent clients](clients.md)

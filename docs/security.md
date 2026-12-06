@@ -139,9 +139,12 @@ production alternative for this requirement. See the [`mls-rs` cipher-suite
 source](https://docs.rs/mls-rs-core/latest/src/mls_rs_core/crypto/cipher_suite.rs.html)
 and the [IANA MLS registry](https://www.iana.org/assignments/mls).
 
-## Implementation direction
+## Current implementation
 
-Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. The Rust client pins OpenMLS 0.9.2. This includes upstream fixes for [malformed nested-extension denial of service](https://github.com/openmls/openmls/security/advisories/GHSA-gc79-23g3-8g52), [external-commit tree restoration](https://github.com/openmls/openmls/security/advisories/GHSA-94v4-rg25-x625), and [rejected-message ratchet handling](https://github.com/openmls/openmls/security/advisories/GHSA-p276-g3f3-wwgh). Updating the crate does not repair group state that was already affected by the external-commit issue; operators must identify and recreate any such groups before relying on their membership state. Pin reviewed releases and compatible supporting crates; do not use a release candidate. OpenMLS 0.10.0 changes PQ KEM derivation and explicitly breaks PQ group compatibility with 0.9.x; its release candidate is not an acceptable production upgrade. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state.
+The production-protocol migration candidates and their integration/license
+gates are tracked in the [post-quantum protocol adoption decision](security-protocol-decision.md).
+
+The current client uses Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. The Rust client pins OpenMLS 0.9.2. This includes upstream fixes for [malformed nested-extension denial of service](https://github.com/openmls/openmls/security/advisories/GHSA-gc79-23g3-8g52), [external-commit tree restoration](https://github.com/openmls/openmls/security/advisories/GHSA-94v4-rg25-x625), and [rejected-message ratchet handling](https://github.com/openmls/openmls/security/advisories/GHSA-p276-g3f3-wwgh). Updating the crate does not repair group state that was already affected by the external-commit issue; operators must identify and recreate any such groups before relying on their membership state. Pin reviewed releases and compatible supporting crates; do not use a release candidate. OpenMLS 0.10.0 changes PQ KEM derivation and explicitly breaks PQ group compatibility with 0.9.x; its release candidate is not an acceptable production upgrade. The Go relay remains Go. A Rust based, local MCP bridge keeps plaintext and private group state off the server.
 
 The local Rust crypto crate under `client/crypto` exposes MLS group creation,
 signed-KeyPackage invitation, Welcome joining, membership Commit processing,
