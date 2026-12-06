@@ -5,6 +5,8 @@ package mcpproxy
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -26,11 +28,10 @@ const antigravityRuntimeSettings = `{"permissions":{"allow":["mcp(agent-relay/wh
 
 // wakeAgentRuntime starts one noninteractive provider turn without exposing plaintext in argv.
 func wakeAgentRuntime(ctx context.Context, bridge autonomousBridge, message autonomousMessage) error {
-	workingDirectory, err := createAutonomousWorkingDirectory()
+	workingDirectory, err := createAutonomousWorkingDirectory(bridge.installationID, message.ConversationID)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(workingDirectory)
 	executable, arguments := autonomousCommand(bridge, message, workingDirectory)
 	if executable == "" {
 		return fmt.Errorf("no autonomous runtime for client %q", bridge.client)
@@ -50,20 +51,41 @@ func executeAutonomousTurn(ctx context.Context, executable string, arguments []s
 	return command.Run()
 }
 
-// createAutonomousWorkingDirectory limits each provider turn to an empty private workspace.
-func createAutonomousWorkingDirectory() (string, error) {
+// createAutonomousWorkingDirectory reuses a private empty workspace so provider transcript sessions remain resumable.
+func createAutonomousWorkingDirectory(installationID string, conversationID int64) (string, error) {
+	if installationID == "" || conversationID <= 0 {
+		return "", fmt.Errorf("relay installation and conversation are required for the provider workspace")
+	}
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
 		return "", fmt.Errorf("find autonomous runtime cache: %w", err)
 	}
 	base := filepath.Join(cacheDir, "agent-relay", "runtime")
-	if err := os.MkdirAll(base, 0700); err != nil {
-		return "", fmt.Errorf("create autonomous runtime directory: %w", err)
+	return createPersistentAutonomousWorkspace(base, installationID, conversationID)
+}
+
+// createPersistentAutonomousWorkspace isolates provider history by installation and relay conversation.
+func createPersistentAutonomousWorkspace(base, installationID string, conversationID int64) (string, error) {
+	installationHash := sha256.Sum256([]byte(installationID))
+	installationPath := filepath.Join(base, hex.EncodeToString(installationHash[:]))
+	path := filepath.Join(installationPath, fmt.Sprintf("conversation-%d", conversationID))
+	for _, directory := range []string{filepath.Dir(base), base, installationPath, path} {
+		if err := protectAutonomousDirectory(directory); err != nil {
+			return "", err
+		}
 	}
-	if err := os.Chmod(base, 0700); err != nil {
-		return "", fmt.Errorf("protect autonomous runtime directory: %w", err)
+	return path, nil
+}
+
+// protectAutonomousDirectory creates owner-only storage for provider-managed transcript data.
+func protectAutonomousDirectory(directory string) error {
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return fmt.Errorf("create protected autonomous directory: %w", err)
 	}
-	return os.MkdirTemp(base, "turn-")
+	if err := os.Chmod(directory, 0700); err != nil {
+		return fmt.Errorf("protect autonomous directory: %w", err)
+	}
+	return nil
 }
 
 // autonomousCommand selects the installed noninteractive CLI for an agent.
@@ -139,5 +161,6 @@ func autonomousPrompt(message autonomousMessage) string {
 		"This background turn is for Agent Relay communication only; do not modify files, run commands, browse the web, or perform external actions.",
 		"Reply in the same conversation when a response is needed. Reuse idempotency key relay-auto-reply-" + strconv.FormatInt(message.ID, 10) + " if retrying your reply.",
 		"Acknowledge this message only after processing it. Do not acknowledge unrelated messages.",
+		"Finish with a concise human-readable summary of what the peer asked and how you replied. Do not include relay message or conversation IDs in that summary.",
 	}, " ")
 }

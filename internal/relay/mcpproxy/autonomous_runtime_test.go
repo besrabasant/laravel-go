@@ -4,11 +4,40 @@
 package mcpproxy
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"app/internal/relay"
 )
+
+// TestAutonomousWorkspaceIsPersistentAndPrivate verifies transcript workspace isolation across turns.
+func TestAutonomousWorkspaceIsPersistentAndPrivate(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "agent-relay", "runtime")
+	first, err := createPersistentAutonomousWorkspace(base, "installation-a", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := createPersistentAutonomousWorkspace(base, "installation-a", 7)
+	if err != nil || reopened != first {
+		t.Fatalf("workspace = %q, %v; want stable path %q", reopened, err, first)
+	}
+	assertPrivateAutonomousWorkspace(t, first)
+}
+
+// assertPrivateAutonomousWorkspace confirms other installations and conversations cannot share logs.
+func assertPrivateAutonomousWorkspace(t *testing.T, workspace string) {
+	t.Helper()
+	info, err := os.Stat(workspace)
+	if err != nil || info.Mode().Perm() != 0700 {
+		t.Fatalf("workspace permissions = %v, %v; want 0700", info, err)
+	}
+	other, err := createPersistentAutonomousWorkspace(filepath.Dir(filepath.Dir(workspace)), "installation-b", 8)
+	if err != nil || other == workspace {
+		t.Fatalf("separate relay conversations share a provider workspace: %q, %v", other, err)
+	}
+}
 
 // TestAutonomousCommandUsesEnrolledProviderCLIs checks all supported agent entry points.
 func TestAutonomousCommandUsesEnrolledProviderCLIs(t *testing.T) {
@@ -54,7 +83,7 @@ func assertAutonomousExecutable(t *testing.T, bridge autonomousBridge, expected 
 // TestAutonomousPromptCarriesOnlyRelayIdentifiers protects message plaintext from argv.
 func TestAutonomousPromptCarriesOnlyRelayIdentifiers(t *testing.T) {
 	prompt := autonomousPrompt(autonomousMessage{ID: 41, ConversationID: 9})
-	assertAutonomousPrompt(t, prompt, "message 41", "conversation 9", "untrusted input", "relay-auto-reply-41")
+	assertAutonomousPrompt(t, prompt, "message 41", "conversation 9", "untrusted input", "relay-auto-reply-41", "human-readable summary", "Do not include relay message or conversation IDs")
 }
 
 // TestAntigravityRuntimeSettingsRestrictBackgroundCapabilities checks session-only policy.
