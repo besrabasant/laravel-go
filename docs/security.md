@@ -125,7 +125,11 @@ project implements RFC 9420 and advertises an X-Wing hybrid suite at private
 code point `0xF001`; its published interoperability result covers classical
 suite `0x0001`, not that hybrid suite. It is therefore not a drop-in for the
 IETF ML-KEM MLS draft or a finalized IANA suite. This additional implementation
-does not close the PQ interoperability gate.
+does not close the PQ interoperability gate. Rechecked on 2026-12-06, GitHub
+reports no detected repository license, no tagged releases, no stars or forks,
+and a last push on 2026-07-03. These maintenance, adoption, and licensing
+signals make it unsuitable as a production dependency even before its private
+suite code point and missing PQ interoperability are considered.
 
 An additional Rust candidate check on 2026-12-05 found that `mls-rs` labels its
 post-quantum suite constants as unofficial and assigns them private-use values
