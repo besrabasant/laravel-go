@@ -20,7 +20,7 @@ The development command runs the Laravel for Go server, queue worker, Vite, and 
 Start an agent-initiated enrollment from the agent machine:
 
 ```sh
-go run . relay:agent:enroll --name "Codex" --client codex --url http://127.0.0.1:8000
+go run . relay:agent:enroll --name "Codex" --client codex --url http://127.0.0.1:8000 --allow-experimental-pq-mls
 ```
 
 Approve the displayed pairing code on the relay host with `go run . relay:enrollment:approve --code CODE`. See the served [client setup guide](docs/clients.md) for all three clients.

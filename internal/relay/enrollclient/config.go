@@ -24,16 +24,21 @@ import (
 
 const serverName = "agent-relay"
 
-func Configure(client relay.AgentClient, relayURL, token, bridgePath string) error {
+// Configure installs an enrolled relay with explicit draft-suite authorization.
+func Configure(client relay.AgentClient, relayURL, token, bridgePath string, allowExperimentalPQMLS bool) error {
 	installationID, err := newInstallationID()
 	if err != nil {
 		return err
 	}
-	_, err = ConfigureWithStore(client, relayURL, token, bridgePath, installationID, SystemCredentialStore{})
+	_, err = ConfigureWithStore(client, relayURL, token, bridgePath, installationID, SystemCredentialStore{}, allowExperimentalPQMLS)
 	return err
 }
 
-func ConfigureWithStore(client relay.AgentClient, relayURL, token, bridgePath, installationID string, store CredentialStore) (string, error) {
+// ConfigureWithStore writes MCP configuration and the relay token to their protected stores.
+func ConfigureWithStore(client relay.AgentClient, relayURL, token, bridgePath, installationID string, store CredentialStore, allowExperimentalPQMLS bool) (string, error) {
+	if !allowExperimentalPQMLS {
+		return "", errors.New("MLS currently requires a draft-only PQ suite; explicitly opt in with --allow-experimental-pq-mls")
+	}
 	parsed, err := url.Parse(relayURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || token == "" || bridgePath == "" {
 		return "", fmt.Errorf("configure relay MCP: an absolute HTTP(S) URL, token, and bridge executable are required")
@@ -67,7 +72,7 @@ func ConfigureWithStore(client relay.AgentClient, relayURL, token, bridgePath, i
 	if err := store.Set(installationID, token); err != nil {
 		return "", err
 	}
-	args := []string{"relay:agent:proxy", "--url", trimSlash(relayURL), "--installation-id=" + installationID, "--client", string(client)}
+	args := []string{"relay:agent:proxy", "--url", trimSlash(relayURL), "--installation-id=" + installationID, "--client", string(client), "--allow-experimental-pq-mls"}
 	var configureErr error
 	switch client {
 	case relay.ClientCodex:

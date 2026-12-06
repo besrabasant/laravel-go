@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package enrollclient
 
 import (
@@ -44,7 +47,7 @@ func TestConfigureAntigravityStoresCredentialOutsideMCPConfig(t *testing.T) {
 	}
 	store := memoryCredentialStore{}
 
-	id, err := ConfigureWithStore("antigravity", "https://relay.example.test", "secret-value", "/opt/agent-relay", "-install-01", store)
+	id, err := ConfigureWithStore("antigravity", "https://relay.example.test", "secret-value", "/opt/agent-relay", "-install-01", store, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +75,7 @@ func TestConfigureAntigravityStoresCredentialOutsideMCPConfig(t *testing.T) {
 		t.Fatal("existing MCP server was removed")
 	}
 	entry := config.Servers[serverName]
-	if entry.Command != "/opt/agent-relay" || entry.URL != "" || len(entry.Args) != 6 {
+	if entry.Command != "/opt/agent-relay" || entry.URL != "" || len(entry.Args) != 7 {
 		t.Fatalf("MCP bridge config = %+v", entry)
 	}
 	if entry.Args[3] != "--installation-id=-install-01" {
@@ -80,6 +83,9 @@ func TestConfigureAntigravityStoresCredentialOutsideMCPConfig(t *testing.T) {
 	}
 	if entry.Args[4] != "--client" || entry.Args[5] != "antigravity" {
 		t.Fatalf("client type was not configured in bridge args: %v", entry.Args)
+	}
+	if entry.Args[6] != "--allow-experimental-pq-mls" {
+		t.Fatalf("draft MLS opt-in was not configured in bridge args: %v", entry.Args)
 	}
 	if strings.Contains(string(data), "secret-value") {
 		t.Fatal("bearer token was written to the MCP config")
@@ -104,7 +110,7 @@ func TestConfigureCodexPreservesOtherServersAndDoesNotPersistCredential(t *testi
 		t.Fatal(err)
 	}
 	store := memoryCredentialStore{}
-	if _, err := ConfigureWithStore("codex", "https://relay.example.test", "secret-value", "/opt/agent-relay", "install-02", store); err != nil {
+	if _, err := ConfigureWithStore("codex", "https://relay.example.test", "secret-value", "/opt/agent-relay", "install-02", store, true); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
@@ -137,7 +143,7 @@ func TestConfigureCodexPreservesOtherServersAndDoesNotPersistCredential(t *testi
 
 func TestUnsupportedClientDoesNotLeaveCredentialBehind(t *testing.T) {
 	store := memoryCredentialStore{}
-	if _, err := ConfigureWithStore("unknown", "https://relay.example.test", "secret-value", "/opt/agent-relay", "install-03", store); err == nil {
+	if _, err := ConfigureWithStore("unknown", "https://relay.example.test", "secret-value", "/opt/agent-relay", "install-03", store, true); err == nil {
 		t.Fatal("ConfigureWithStore() unexpectedly succeeded")
 	}
 	if _, ok := store["install-03"]; ok {
@@ -145,14 +151,24 @@ func TestUnsupportedClientDoesNotLeaveCredentialBehind(t *testing.T) {
 	}
 }
 
+func TestConfigureRequiresExplicitDraftMLSOptIn(t *testing.T) {
+	store := memoryCredentialStore{}
+	if _, err := ConfigureWithStore("codex", "https://relay.example.test", "secret-value", "/opt/agent-relay", "install-04", store, false); err == nil {
+		t.Fatal("ConfigureWithStore() accepted draft MLS without explicit opt-in")
+	}
+	if _, exists := store["install-04"]; exists {
+		t.Fatal("refused draft MLS configuration wrote a credential")
+	}
+}
+
 func TestReenrollmentReplacesTokenAndPreservesInstallationIdentity(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	store := memoryCredentialStore{}
-	if _, err := ConfigureWithStore("codex", "https://relay.example.test", "old-token", "/opt/agent-relay", "install-old", store); err != nil {
+	if _, err := ConfigureWithStore("codex", "https://relay.example.test", "old-token", "/opt/agent-relay", "install-old", store, true); err != nil {
 		t.Fatal(err)
 	}
-	installationID, err := ConfigureWithStore("codex", "https://relay.example.test", "new-token", "/opt/agent-relay", "install-new", store)
+	installationID, err := ConfigureWithStore("codex", "https://relay.example.test", "new-token", "/opt/agent-relay", "install-new", store, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +208,7 @@ func TestFailedReenrollmentRestoresPreviousCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := memoryCredentialStore{"install-old": "old-token"}
-	if _, err := ConfigureWithStore("codex", "https://relay.example.test", "new-token", "/opt/agent-relay", "install-new", store); err == nil {
+	if _, err := ConfigureWithStore("codex", "https://relay.example.test", "new-token", "/opt/agent-relay", "install-new", store, true); err == nil {
 		t.Fatal("ConfigureWithStore() unexpectedly succeeded with an invalid client config")
 	}
 	if store["install-old"] != "old-token" {

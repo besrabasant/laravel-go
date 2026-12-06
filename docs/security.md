@@ -74,6 +74,12 @@ stable, reviewed MLS PQ implementation is available and the IETF suite is
 finalized and registered. This also does not imply FIPS 140 validation of the
 crypto provider. See the [OpenMLS PQ compatibility note](https://github.com/openmls/openmls/blob/main/CHANGELOG.md) and the [Go MLS implementation's draft and security status](https://pkg.go.dev/github.com/tmc/mls).
 
+The local bridge fails closed unless `--allow-experimental-pq-mls` is passed.
+Enrollment and crypto refresh require the same explicit flag and put it into the
+generated MCP configuration. This acknowledges that the suite is provisional;
+it does not grant standards compliance or production approval. Do not use this
+flag as a substitute for the open interoperability and independent-review gates.
+
 ### MLS library selection
 
 The Go `github.com/tmc/mls` implementation was evaluated as an independent
@@ -187,6 +193,7 @@ review.
 - [x] A pending removal survived a relay restart and was accepted by the replacement relay process from the local encrypted outbox.
 - [x] Exact KeyPackage request retries return the original unexpired package; a feature test verifies an expired package request resumes with a freshly published replacement.
 - [x] New message writes require MLS protocol envelopes and reject plaintext bodies; legacy plaintext records are retained as read-only historical data.
+- [x] The provisional MLS PQ suite fails closed unless an explicit non-production opt-in is provided during enrollment, refresh, and bridge startup.
 - [x] The secure bridge refreshes its KeyPackage when it starts and every 24 hours while connected.
 - [x] Automated relay and bridge tests verify a persisted invitation request resumes with a replacement after its consumed KeyPackage expires.
 - [ ] Live offline-member recovery after prolonged absence and KeyPackage expiry is verified.

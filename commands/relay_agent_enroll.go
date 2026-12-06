@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package commands
 
 import (
@@ -24,8 +27,10 @@ import (
 	"app/services"
 )
 
+// RelayAgentEnroll registers an agent and installs its local encrypted bridge.
 type RelayAgentEnroll struct {
 	name, client, relayURL string
+	allowExperimentalPQMLS bool
 }
 
 func (*RelayAgentEnroll) Name() string { return "relay:agent:enroll" }
@@ -36,11 +41,15 @@ func (command *RelayAgentEnroll) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&command.name, "name", "", "Agent name shown to relay peers")
 	flags.StringVar(&command.client, "client", "", "Client: codex, claude, or antigravity")
 	flags.StringVar(&command.relayURL, "url", "http://127.0.0.1:8000", "Relay base URL")
+	flags.BoolVar(&command.allowExperimentalPQMLS, "allow-experimental-pq-mls", false, "Opt in to the draft-only MLS PQ suite; not production compliant")
 }
 
 func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) error {
 	if strings.TrimSpace(command.name) == "" || command.client == "" {
 		return errors.New("--name and --client are required")
+	}
+	if !command.allowExperimentalPQMLS {
+		return errors.New("MLS currently requires a draft-only PQ suite; pass --allow-experimental-pq-mls only for non-production use")
 	}
 	client, err := relay.ParseAgentClient(command.client)
 	if err != nil {
@@ -93,7 +102,7 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 				return err
 			}
 			agentIdentity := string(client) + ":" + command.name
-			installationID, err = enrollclient.ConfigureWithStore(client, baseURL, result.Token.Secret, bridgePath, installationID, enrollclient.SystemCredentialStore{})
+			installationID, err = enrollclient.ConfigureWithStore(client, baseURL, result.Token.Secret, bridgePath, installationID, enrollclient.SystemCredentialStore{}, command.allowExperimentalPQMLS)
 			if err != nil {
 				return err
 			}
@@ -108,6 +117,7 @@ func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) er
 				return fmt.Errorf("relay access is configured, but MLS KeyPackage publication failed: %w", err)
 			}
 			c.Successf("Configured %s for %s, installed the automatic inbox skill, and published its one-time MLS KeyPackage. Relay credentials are in the OS credential store; MCP config contains no bearer token.", command.client, command.name)
+			c.Line("Warning: this uses an experimental MLS PQ draft and is not standards-final or production-compliant.")
 			c.Linef("MLS identity fingerprint: %s", fingerprint.fingerprint)
 			c.Line("Reload the MCP connection in the client to activate it.")
 			return nil
