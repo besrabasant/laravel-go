@@ -115,7 +115,8 @@ func startOptionalAutonomousInbox(ctx context.Context, server *mcp.Server, bridg
 	if !enabled {
 		return nil
 	}
-	if err := startAutonomousInbox(ctx, server, bridge); err != nil {
+	_, _, err := startAutonomousInbox(ctx, server, bridge)
+	if err != nil {
 		return fmt.Errorf("start autonomous relay inbox: %w", err)
 	}
 	return nil

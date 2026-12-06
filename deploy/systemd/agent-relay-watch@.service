@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT
+# Version: 1.0.0
+
+[Unit]
+Description=Agent Relay autonomous watcher for %i
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/agent-relay/%i.env
+ExecStart=%h/.local/bin/agent-relay relay:agent:watch --url=${AGENT_RELAY_URL} --installation-id=${AGENT_RELAY_INSTALLATION_ID} --client=%i --allow-experimental-pq-mls
+Restart=always
+RestartSec=10s
+TimeoutStopSec=20s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=default.target
