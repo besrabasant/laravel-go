@@ -3,7 +3,7 @@
 
 # Local cryptography client
 
-## Active runtime and Signal migration
+## Active runtime and Signal evaluation
 
 `client/crypto` is still the runtime client used by the Go bridge. The new
 `client/signal-crypto` crate is an isolated AGPL-3.0-only integration spike; it
@@ -81,8 +81,8 @@ Install Rust 1.91 or later for the current MLS helper. The Signal spike requires
 cargo test --manifest-path client/crypto/Cargo.toml
 ```
 
-The shared key package is tested separately; it is included in the current
-Signal migration verification command above.
+The shared key package is tested separately; it is included in the evaluation
+verification commands above.
 
 The tests verify member-only message decryption, opaque wire payloads, Welcome
 binding to the relay conversation ID, applying a membership Commit before

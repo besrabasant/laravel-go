@@ -244,11 +244,11 @@ and two-way encrypted exchange were verified on 2026-12-05.
 `get_pinned_peer_identity` exposes each peer's current local pin and retained
 history so operators can supply the expected old fingerprint to this process.
 
-## Signal migration status
+## Signal evaluation status
 
 The Go bridge still runs the OpenMLS draft suite for current conversations.
 The isolated `client/signal-crypto` crate is not yet selected by enrollment or
-the bridge. It pins Signal's upstream source revision and now has SQLCipher
+the bridge. It pins Signal's upstream source revision and has SQLCipher
 identity/prekey/ratchet storage, a separate OS credential namespace, explicit
 peer pins, and a ciphertext outbox that can be committed with ratchet state.
 Tests cover a two-client encrypted request/reply across database reopen,
@@ -263,8 +263,10 @@ keys, roster-change identity signatures, migration of existing MLS rooms, and
 independent wire vectors are still required. PQXDH authentication is classical,
 so this library alone does not meet the post-quantum identity-authentication
 requirement. The pinned upstream Rust API is best-effort for non-Signal use and
-requires ongoing compatibility and security review. Production readiness and
-post-quantum compliance remain unproven. See the [protocol decision](security-protocol-decision.md).
+requires ongoing compatibility and security review. Signal explicitly states
+that use outside its own products is unsupported, so this isolated spike is not
+an approved production dependency. Production readiness and post-quantum
+compliance remain unproven. See the [protocol decision](security-protocol-decision.md).
 
 ## GoAkt boundary
 
