@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"app/internal/relay"
 )
 
 // TestAutonomousRuntimeCancellationStopsOnlyProviderChild verifies cancellation stays process-scoped.
@@ -60,7 +62,10 @@ func assertChildProcessCanceled(t *testing.T, binary, directory string) {
 func startAutonomousTestChild(ctx context.Context, binary, directory string) <-chan error {
 	done := make(chan error, 1)
 	arguments := []string{"-test.run=^TestAutonomousRuntimeCancellationStopsOnlyProviderChild$"}
-	go func() { done <- executeAutonomousTurn(ctx, binary, arguments, directory) }()
+	bridge := autonomousBridge{client: relay.ClientCodex, sessions: map[int64]string{}}
+	go func() {
+		done <- executeAutonomousCommand(ctx, binary, arguments, directory, bridge, autonomousMessage{ID: 1, ConversationID: 1})
+	}()
 	return done
 }
 

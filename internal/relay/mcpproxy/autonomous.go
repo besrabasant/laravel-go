@@ -31,6 +31,8 @@ type autonomousBridge struct {
 	relayURL       string
 	token          string
 	installationID string
+	sessions       map[int64]string
+	sessionPath    string
 }
 
 // startAutonomousInbox attempts one worker start and returns its completion channel and ownership result.
@@ -38,26 +40,33 @@ func startAutonomousInbox(ctx context.Context, server *mcp.Server, bridge autono
 	if autonomousWorkerDisabled() {
 		return nil, false, nil
 	}
-	lock, statePath, seen, err := prepareAutonomousWorker(bridge.installationID)
+	lock, statePath, seen, sessions, err := prepareAutonomousWorker(bridge.installationID)
 	if err != nil || lock == nil {
 		return nil, false, err
 	}
+	bridge.sessions = sessions
+	bridge.sessionPath = statePath + ".sessions.json"
 	done, err := connectAutonomousWorker(ctx, server, bridge, statePath, seen, lock)
 	return done, err == nil, err
 }
 
 // prepareAutonomousWorker acquires the per-installation lock and restores retry state.
-func prepareAutonomousWorker(installationID string) (*flock.Flock, string, map[int64]time.Time, error) {
+func prepareAutonomousWorker(installationID string) (*flock.Flock, string, map[int64]time.Time, map[int64]string, error) {
 	lock, statePath, err := acquireAutonomousLock(installationID)
 	if err != nil || lock == nil {
-		return lock, statePath, nil, err
+		return lock, statePath, nil, nil, err
 	}
 	seen, err := loadAutonomousState(statePath)
 	if err != nil {
 		_ = lock.Unlock()
-		return nil, "", nil, err
+		return nil, "", nil, nil, err
 	}
-	return lock, statePath, seen, nil
+	sessions, err := loadAutonomousSessions(statePath + ".sessions.json")
+	if err != nil {
+		_ = lock.Unlock()
+		return nil, "", nil, nil, err
+	}
+	return lock, statePath, seen, sessions, nil
 }
 
 // connectAutonomousWorker attaches a polling client and reports completion after releasing its lease.
