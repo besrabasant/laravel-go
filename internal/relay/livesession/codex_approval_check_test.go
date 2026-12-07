@@ -69,7 +69,7 @@ func TestCodexSkipsAThreadWithoutDirectInput(t *testing.T) {
 func offerToFakeThread(t *testing.T, server *fakeAppServer) error {
 	t.Helper()
 	target := CodexTarget{Thread: "thread-1", SocketPath: server.socketPath}
-	_, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, LinkedOwnerOnlySocket{}).Offer(t.Context(), sampleLiveMessage)
+	_, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, LinkedOwnerOnlySocket{}, openWindow{}).Offer(t.Context(), sampleLiveMessage)
 	return err
 }
 

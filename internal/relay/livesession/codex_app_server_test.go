@@ -24,7 +24,7 @@ import (
 func TestCodexNotifierStartsTurnWithFramedPeerText(t *testing.T) {
 	server := startFakeAppServer(t)
 	target := CodexTarget{Thread: "019a5c1e-7a6b-7c2d-9e0f-112233445566", SocketPath: server.socketPath}
-	offer, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, LinkedOwnerOnlySocket{}).Offer(t.Context(), sampleLiveMessage)
+	offer, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, LinkedOwnerOnlySocket{}, openWindow{}).Offer(t.Context(), sampleLiveMessage)
 	if err != nil || offer != replydelivery.LiveOffered {
 		t.Fatalf("offer = %v, %v", offer, err)
 	}
@@ -71,9 +71,9 @@ func assertTurnStart(t *testing.T, raw map[string]any) {
 // a not-sent error that never quotes the daemon's message text.
 func TestCodexNotifierReportsRefusedTurnAsNotSent(t *testing.T) {
 	server := startFakeAppServer(t)
-	server.failTurn = true
+	server.failures["turn/start"] = "thread not loaded"
 	target := CodexTarget{Thread: "thread-1", SocketPath: server.socketPath}
-	_, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, LinkedOwnerOnlySocket{}).Offer(t.Context(), sampleLiveMessage)
+	_, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, LinkedOwnerOnlySocket{}, openWindow{}).Offer(t.Context(), sampleLiveMessage)
 	if !errors.Is(err, replydelivery.ErrLiveOfferNotSent) || strings.Contains(err.Error(), "thread not loaded") {
 		t.Fatalf("refused turn/start = %v", err)
 	}
@@ -98,7 +98,7 @@ func TestCodexTurnWithoutReplyMayHaveStarted(t *testing.T) {
 	target := CodexTarget{Thread: "thread-1", SocketPath: server.socketPath}
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
-	_, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, LinkedOwnerOnlySocket{}).Offer(ctx, sampleLiveMessage)
+	_, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, LinkedOwnerOnlySocket{}, openWindow{}).Offer(ctx, sampleLiveMessage)
 	if err == nil || errors.Is(err, replydelivery.ErrLiveOfferNotSent) || errors.Is(err, replydelivery.ErrLiveSessionUnavailable) {
 		t.Fatalf("unanswered turn/start = %v", err)
 	}

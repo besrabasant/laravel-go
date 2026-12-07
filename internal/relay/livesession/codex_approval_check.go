@@ -6,6 +6,7 @@ package livesession
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -64,16 +65,18 @@ type codexResumeParams struct {
 }
 
 // requireAttendedThread checks, before anything is written to the thread,
-// that it is loaded, takes direct turn input, and still asks the user for
-// approvals. thread/resume also subscribes this connection, which turn/start
-// needs. An approval setting it cannot read counts as unattended.
-func requireAttendedThread(ctx context.Context, conn AppServerConnection, thread CodexThreadID) error {
-	if err := requireOpenThread(ctx, conn, thread); err != nil {
+// that it is loaded, takes direct turn input, is open in a Codex window, and
+// still asks the user for approvals. thread/resume also subscribes this
+// connection, which turn/start needs. An approval setting it cannot read
+// counts as unattended, except a new thread with no rollout yet, which is
+// simply not reachable until its first turn.
+func requireAttendedThread(ctx context.Context, conn AppServerConnection, thread CodexThreadID, attendance CodexAttendance) error {
+	if err := requireOpenThread(ctx, conn, thread, attendance); err != nil {
 		return err
 	}
-	var settings codexApprovalSettings
-	if err := conn.Call(ctx, "thread/resume", codexResumeParams{ThreadID: string(thread), ExcludeTurns: true}, &settings); err != nil {
-		return fmt.Errorf("%w: read the Codex thread's approval policy: %w", replydelivery.ErrLiveSessionUnprotected, err)
+	settings, err := resumeForSettings(ctx, conn, thread)
+	if err != nil {
+		return err
 	}
 	if !settings.attended() {
 		return fmt.Errorf("%w: Codex thread runs without user approvals", replydelivery.ErrLiveSessionUnprotected)
@@ -81,10 +84,26 @@ func requireAttendedThread(ctx context.Context, conn AppServerConnection, thread
 	return nil
 }
 
+// resumeForSettings runs thread/resume and classifies its failure: no
+// rollout yet is unavailable, anything else unprotected.
+func resumeForSettings(ctx context.Context, conn AppServerConnection, thread CodexThreadID) (codexApprovalSettings, error) {
+	var settings codexApprovalSettings
+	err := conn.Call(ctx, "thread/resume", codexResumeParams{ThreadID: string(thread), ExcludeTurns: true}, &settings)
+	var rejected AppServerError
+	if errors.As(err, &rejected) && rejected.Reason == ReasonNoRollout {
+		return settings, fmt.Errorf("%w: the Codex thread has no turn yet", replydelivery.ErrLiveSessionUnavailable)
+	}
+	if err != nil {
+		return settings, fmt.Errorf("%w: read the Codex thread's approval policy: %w", replydelivery.ErrLiveSessionUnprotected, err)
+	}
+	return settings, nil
+}
+
 // requireOpenThread refuses a thread the daemon has not loaded, so resuming
-// it never loads a closed thread from disk, and one the daemon says does not
-// take direct turn input. Both reads are read-only.
-func requireOpenThread(ctx context.Context, conn AppServerConnection, thread CodexThreadID) error {
+// it never loads a closed thread from disk, one the daemon says does not
+// take direct turn input, and one no Codex window has open: the daemon would
+// run a pushed turn headless. The daemon reads are read-only.
+func requireOpenThread(ctx context.Context, conn AppServerConnection, thread CodexThreadID, attendance CodexAttendance) error {
 	loaded, err := codexThreadLoaded(ctx, conn, thread)
 	if err != nil {
 		return fmt.Errorf("%w: %w", replydelivery.ErrLiveOfferNotSent, err)
@@ -95,6 +114,9 @@ func requireOpenThread(ctx context.Context, conn AppServerConnection, thread Cod
 	summary, err := readCodexThread(ctx, conn, thread)
 	if err != nil || !summary.acceptsDirectInput() {
 		return fmt.Errorf("%w: Codex thread does not take direct input", replydelivery.ErrLiveSessionUnavailable)
+	}
+	if attended, err := attendance.Attended(summary.Cwd); err != nil || !attended {
+		return fmt.Errorf("%w: no Codex window has the thread's directory open", replydelivery.ErrLiveSessionUnavailable)
 	}
 	return nil
 }
