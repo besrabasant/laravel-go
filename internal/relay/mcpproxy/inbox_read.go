@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Version: 1.0.0
+// Version: 1.0.1
 
 package mcpproxy
 
@@ -34,7 +34,8 @@ func readDecryptedMessages(ctx context.Context, remote *mcp.ClientSession, crypt
 	return decryptRelayReadResult(ctx, remote, crypto, request.Params.Name, result)
 }
 
-// decryptRelayReadResult applies MLS to relay records and preserves non-message response fields.
+// decryptRelayReadResult applies MLS to relay records, preserves
+// non-message response fields, and adds the user's transcript lines.
 func decryptRelayReadResult(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, toolName string, result *mcp.CallToolResult) (*mcp.CallToolResult, error) {
 	readContext, err := readContextForTool(ctx, remote, toolName)
 	if err != nil {
@@ -48,7 +49,7 @@ func decryptRelayReadResult(ctx context.Context, remote *mcp.ClientSession, cryp
 	if err != nil {
 		return toolFailure(result, err), nil
 	}
-	return encodeDecryptedRelayResponse(result, output, visible)
+	return encodeDecryptedRelayResponse(result, withReadTranscripts(ctx, remote, output, visible), visible)
 }
 
 // prepareInboxRead retries locally committed work before exposing newer inbox state.

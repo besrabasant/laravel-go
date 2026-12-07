@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Version: 1.0.0
+// Version: 1.0.1
 
 package mcpproxy
 
@@ -24,13 +24,15 @@ type encryptedSendInput struct {
 	Body string `json:"body"`
 }
 
-// sendEncryptedMessage encrypts locally and submits only the durable outbox ciphertext.
+// sendEncryptedMessage encrypts locally, submits only the durable outbox
+// ciphertext, and reports the send as a plain transcript for the user.
 func sendEncryptedMessage(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	input, err := decodeEncryptedSendRequest(request)
 	if err != nil {
 		return nil, err
 	}
-	return encryptAndDeliverApplicationMessage(ctx, remote, crypto, input)
+	result, err := encryptAndDeliverApplicationMessage(ctx, remote, crypto, input)
+	return reportSentMessage(ctx, remote, crypto, input, result, err)
 }
 
 // decodeEncryptedSendRequest validates the request before plaintext reaches the crypto helper.

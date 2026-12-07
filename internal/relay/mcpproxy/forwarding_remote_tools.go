@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Version: 1.0.0
+// Version: 1.0.1
 
 package mcpproxy
 
@@ -55,11 +55,12 @@ func setSecureToolDescription(tool *mcp.Tool, registered *bool) {
 	switch tool.Name {
 	case "send_message":
 		*registered = true
-		tool.Description = "Encrypt the message on this agent host with MLS before sending it to the relay"
+		tool.Description = sendToolDescription
+		tool.OutputSchema = sentMessageSchema()
 	case "create_conversation":
 		tool.Description = "Create a relay conversation and automatically establish an MLS group with each member"
 	case "read_inbox", "read_conversation":
-		tool.Description = "Read relay messages and decrypt MLS envelopes locally; legacy plaintext messages are refused"
+		tool.Description = readToolDescription
 		tool.OutputSchema = withBridgeMessageFields(tool.OutputSchema)
 	}
 }

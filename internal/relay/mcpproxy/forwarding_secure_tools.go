@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Version: 1.0.0
+// Version: 1.0.1
 
 package mcpproxy
 
@@ -28,7 +28,7 @@ func registerSecureApplicationTools(server *mcp.Server, remote *mcp.ClientSessio
 
 // registerSecureSendTool adds send_message when the relay does not expose that tool.
 func registerSecureSendTool(server *mcp.Server, remote *mcp.ClientSession, crypto MLSClient, lock *sync.Mutex) {
-	mcp.AddTool[encryptedSendInput, any](server, &mcp.Tool{Name: "send_message", Description: "Encrypt the message on this agent host with MLS before sending it to the relay", Annotations: &mcp.ToolAnnotations{IdempotentHint: true}}, func(ctx context.Context, request *mcp.CallToolRequest, _ encryptedSendInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool[encryptedSendInput, any](server, &mcp.Tool{Name: "send_message", Description: sendToolDescription, OutputSchema: sentMessageSchema(), Annotations: &mcp.ToolAnnotations{IdempotentHint: true}}, func(ctx context.Context, request *mcp.CallToolRequest, _ encryptedSendInput) (*mcp.CallToolResult, any, error) {
 		result, err := runApplicationOperation(ctx, remote, crypto, lock, request)
 		return result, nil, err
 	})

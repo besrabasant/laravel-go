@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Version: 1.0.0
+// Version: 1.0.1
 
 package mcpproxy
 
@@ -60,7 +60,8 @@ func (relay *scopeRelay) handle(_ context.Context, request *mcp.CallToolRequest)
 	return &mcp.CallToolResult{StructuredContent: scopeRelayResponse(request.Params.Name)}, nil
 }
 
-// scopeRelayResponse is the structured result of each fake relay tool.
+// scopeRelayResponse is the structured result of each fake relay tool;
+// list_agents names peer 12 "Codex".
 func scopeRelayResponse(name string) any {
 	switch name {
 	case "who_am_i":
@@ -69,6 +70,11 @@ func scopeRelayResponse(name string) any {
 		return map[string]any{"messages": []any{scopeRelayMessage(41, 9), scopeRelayMessage(42, 10)}}
 	case "read_conversation":
 		return map[string]any{"messages": []any{}}
+	case "list_agents":
+		return map[string]any{"agents": []any{map[string]any{"id": 12, "name": "Codex"}}}
+	case "send_encrypted_message":
+		return map[string]any{"id": 77, "conversation_id": 9, "sender_id": 1, "idempotency_key": "k",
+			"protocol_version": "mls-v1", "ciphertext": "AAAA", "created_at": "2026-12-07T00:00:00Z"}
 	}
 	return map[string]any{"ok": true, "id": 77}
 }

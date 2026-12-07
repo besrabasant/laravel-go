@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Version: 1.0.0
+// Version: 1.0.1
 
 package mcpproxy
 
@@ -450,6 +450,11 @@ func (fakeMLSClient) PendingLifecycleMessages(context.Context) ([]LifecycleDeliv
 func (fakeMLSClient) AcknowledgeLifecycleMessage(context.Context, int64) error { return nil }
 func (fakeMLSClient) AcknowledgeMessage(context.Context, int64) error          { return nil }
 
+// GroupMembers reports a direct group of this test agent and Codex.
+func (fakeMLSClient) GroupMembers(context.Context, int64) ([]string, error) {
+	return []string{"claude:claude-test", "codex:Codex"}, nil
+}
+
 func (client *lifecycleMLSClient) Encrypt(_ context.Context, _ int64, plaintext []byte) ([]byte, error) {
 	return append([]byte("encrypted:"), plaintext...), nil
 }
@@ -554,6 +559,11 @@ func (client *lifecycleMLSClient) ProcessCommit(_ context.Context, _, _ int64, c
 }
 
 func (client *lifecycleMLSClient) AcknowledgeMessage(context.Context, int64) error { return nil }
+
+// GroupMembers reports no roster, so transcripts name the other agent.
+func (client *lifecycleMLSClient) GroupMembers(context.Context, int64) ([]string, error) {
+	return nil, errors.New("no roster in this fake")
+}
 
 type echoInput struct {
 	Value string `json:"value"`

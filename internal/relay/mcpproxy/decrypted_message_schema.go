@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Version: 1.0.0
+// Version: 1.0.1
 
 package mcpproxy
 
@@ -9,7 +9,7 @@ import "encoding/json"
 // message it decrypts locally. The relay's own output schema forbids unknown
 // message properties, so clients that validate structured content would
 // reject every read without them.
-var bridgeMessageFields = []string{mlsSenderIdentityField, mlsSenderFingerprintField, "history_status"}
+var bridgeMessageFields = []string{mlsSenderIdentityField, mlsSenderFingerprintField, "history_status", "transcript_for_user"}
 
 // withBridgeMessageFields returns a copy of a read tool's output schema that
 // also allows the bridge's message fields. A schema it cannot decode is
@@ -42,13 +42,22 @@ func extendMessageSchemas(node any) {
 }
 
 // addBridgeProperties declares the bridge's message fields as optional
-// strings on a relay message schema and leaves any other schema untouched.
+// strings on a relay message schema, and note_for_agent on the schema that
+// holds the message list; it leaves any other schema untouched.
 func addBridgeProperties(schema map[string]any) {
 	properties, ok := schema["properties"].(map[string]any)
-	if !ok || properties["protocol_version"] == nil || properties["ciphertext"] == nil {
-		return
+	switch {
+	case !ok:
+	case properties["messages"] != nil:
+		addStringProperties(properties, "note_for_agent")
+	case properties["protocol_version"] != nil && properties["ciphertext"] != nil:
+		addStringProperties(properties, bridgeMessageFields...)
 	}
-	for _, field := range bridgeMessageFields {
+}
+
+// addStringProperties declares each missing field as a string.
+func addStringProperties(properties map[string]any, fields ...string) {
+	for _, field := range fields {
 		if properties[field] == nil {
 			properties[field] = map[string]any{"type": "string"}
 		}
