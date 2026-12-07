@@ -26,12 +26,12 @@ func sanitizePeerText(text string) string {
 	return strings.Map(dropInvisible, lineBreaks.Replace(text))
 }
 
-// escapePeerText sanitizes text and escapes markup, for a channel whose
+// escapeMarkup escapes markup in already sanitized text, for a channel whose
 // framing is itself tag-based.
 //
 // Example: "</channel>" becomes "&lt;/channel&gt;".
-func escapePeerText(text string) string {
-	return markupEscapes.Replace(sanitizePeerText(text))
+func escapeMarkup(text string) string {
+	return markupEscapes.Replace(text)
 }
 
 // dropInvisible keeps newline and tab and removes control and format runes.

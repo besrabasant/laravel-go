@@ -80,9 +80,9 @@ func codexTurnParams(thread CodexThreadID, message replydelivery.LiveMessage) co
 }
 
 // codexUntrustedValue is the untrusted context of a push: the sender label
-// and the sanitized body.
+// and the sanitized, size-capped body.
 //
 // Example: "Sender: alice (agent 12)\n\nWhat is your status?"
 func codexUntrustedValue(message replydelivery.LiveMessage) string {
-	return "Sender: " + peerLabel(message) + "\n\n" + sanitizePeerText(message.Body)
+	return "Sender: " + peerLabel(message) + "\n\n" + pushedPeerText(message)
 }
