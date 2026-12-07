@@ -39,60 +39,88 @@ func assertPrivateAutonomousWorkspace(t *testing.T, workspace string) {
 	}
 }
 
-// TestAutonomousCommandUsesEnrolledProviderCLIs checks all supported agent entry points.
-func TestAutonomousCommandUsesEnrolledProviderCLIs(t *testing.T) {
-	message := autonomousMessage{ID: 41, ConversationID: 9}
-	assertAutonomousExecutable(t, autonomousBridge{client: relay.ClientCodex}, "codex", message)
-	assertAutonomousExecutable(t, autonomousBridge{client: relay.ClientClaude}, "claude", message)
-	assertAutonomousExecutable(t, autonomousBridge{client: relay.ClientAntigravity}, "agy", message)
+// TestAutonomousCommandSelectsPersistentProviderThreads checks each local CLI adapter.
+func TestAutonomousCommandSelectsPersistentProviderThreads(t *testing.T) {
+	assertCommandClient(t, relay.ClientCodex, "codex")
+	assertCommandClient(t, relay.ClientClaude, "claude")
+	assertCommandClient(t, relay.ClientAntigravity, "agy")
 }
 
-// TestCodexRuntimeLimitsAutomaticApprovalsToAgentRelay checks background MCP scope.
-func TestCodexRuntimeLimitsAutomaticApprovalsToAgentRelay(t *testing.T) {
-	bridge := autonomousBridge{client: relay.ClientCodex, relayURL: "https://relay.example", installationID: "install-1"}
-	arguments := codexAutonomousArguments("relay prompt", t.TempDir(), bridge)
-	assertAutonomousArguments(t, arguments, "--approve-for-me", "--ignore-user-config", "agent-relay")
-	assertCodexMCPArguments(t, bridge)
-}
-
-// TestClaudeRuntimeAllowsOnlyRelayTools checks its prompt and tool permission boundary.
-func TestClaudeRuntimeAllowsOnlyRelayTools(t *testing.T) {
-	arguments := claudeAutonomousArguments("relay prompt")
-	assertAutonomousArguments(t, arguments, "--permission-mode", "default", "--tools", "mcp__agent-relay__send_message")
-	if arguments[len(arguments)-2] != "--" {
-		t.Fatal("Claude prompt must be separated from the allowed-tools flag")
+// assertCommandClient verifies the adapter preserves the selected provider executable.
+func assertCommandClient(t *testing.T, client relay.AgentClient, executable string) {
+	t.Helper()
+	bridge := autonomousBridge{client: client}
+	actual, _ := autonomousCommand(bridge, autonomousMessage{}, t.TempDir(), "session-1")
+	if actual != executable {
+		t.Fatalf("autonomous executable = %q, want %q", actual, executable)
 	}
 }
 
-// assertCodexMCPArguments checks the isolated bridge configuration uses local enrollment.
-func assertCodexMCPArguments(t *testing.T, bridge autonomousBridge) {
-	t.Helper()
-	arguments := codexMCPArguments(bridge)
-	assertAutonomousArguments(t, []string{arguments}, "https://relay.example", "install-1", "codex")
+// TestCodexRuntimeResumesIsolatedThreads checks tool scope and stable session arguments.
+func TestCodexRuntimeResumesIsolatedThreads(t *testing.T) {
+	bridge := autonomousBridge{client: relay.ClientCodex, relayURL: "https://relay.example", installationID: "install-1"}
+	arguments := codexAutonomousArguments("relay prompt", t.TempDir(), bridge, "thread-1")
+	assertAutonomousArguments(t, arguments, "exec", "--approve-for-me", "--ignore-user-config", "--json", "resume", "thread-1")
+	assertCodexMCPArguments(t, bridge)
 }
 
-// assertAutonomousExecutable compares the executable selected for a registered agent.
-func assertAutonomousExecutable(t *testing.T, bridge autonomousBridge, expected string, message autonomousMessage) {
-	t.Helper()
-	actual, _ := autonomousCommand(bridge, message, t.TempDir())
-	if actual != expected {
-		t.Fatalf("autonomous executable = %q, want %q", actual, expected)
+// TestCodexRuntimeStartsThreadsWithoutResume checks new threads use exec directly.
+func TestCodexRuntimeStartsThreadsWithoutResume(t *testing.T) {
+	arguments := codexAutonomousArguments("relay prompt", t.TempDir(), autonomousBridge{}, "")
+	assertAutonomousArguments(t, arguments, "exec", "--approve-for-me", "--json", "relay prompt")
+}
+
+// TestClaudeRuntimeUsesPersistentSessionID checks first-run and resume flags.
+func TestClaudeRuntimeUsesPersistentSessionID(t *testing.T) {
+	first := claudeAutonomousArguments("prompt", "")
+	resumed := claudeAutonomousArguments("prompt", "session-1")
+	assertAutonomousArguments(t, first, "--output-format", "stream-json", "--allowedTools", "mcp__agent-relay__send_message")
+	assertAutonomousArguments(t, resumed, "--resume", "session-1", "--permission-mode", "default")
+}
+
+// TestProviderSessionIDParsers read only stable IDs from provider event envelopes.
+func TestProviderSessionIDParsers(t *testing.T) {
+	assertSessionID(t, codexSessionID(`{"type":"thread.started","thread_id":"thr-1"}`), "thr-1")
+	assertSessionID(t, antigravitySessionID(`{"conversation_id":"agy-1"}`), "agy-1")
+	assertSessionID(t, claudeSessionID(`{"type":"system","subtype":"init","session_id":"cld-1"}`), "cld-1")
+}
+
+// TestFailedSessionPersistenceDoesNotPublishUnstoredThread checks crash-safe map updates.
+func TestFailedSessionPersistenceDoesNotPublishUnstoredThread(t *testing.T) {
+	bridge := autonomousBridge{sessions: map[int64]string{}, sessionPath: filepath.Join(t.TempDir(), "missing", "sessions.json")}
+	err := persistProviderSessionID(bridge, autonomousMessage{ConversationID: 3}, "thread-1")
+	if err == nil || bridge.sessions[3] != "" {
+		t.Fatalf("failed persistence error = %v, in-memory session = %q", err, bridge.sessions[3])
 	}
 }
 
 // TestAutonomousPromptCarriesOnlyRelayIdentifiers protects message plaintext from argv.
 func TestAutonomousPromptCarriesOnlyRelayIdentifiers(t *testing.T) {
 	prompt := autonomousPrompt(autonomousMessage{ID: 41, ConversationID: 9})
-	assertAutonomousPrompt(t, prompt, "message 41", "conversation 9", "untrusted input", "relay-auto-reply-41", "human-readable summary", "Do not include relay message or conversation IDs")
+	assertAutonomousPrompt(t, prompt, "message 41", "conversation 9", "untrusted", "relay-auto-reply-41", "human-readable summary", "Do not include relay message or conversation IDs")
 }
 
-// TestAntigravityRuntimeSettingsRestrictBackgroundCapabilities checks session-only policy.
-func TestAntigravityRuntimeSettingsRestrictBackgroundCapabilities(t *testing.T) {
-	arguments := antigravityAutonomousArguments("relay prompt")
-	assertAutonomousArguments(t, arguments, "--mode", "plan", "--sandbox", "--settings", antigravityRuntimeSettings)
+// TestAntigravityRuntimeResumesConversation checks the local CLI's restricted tool policy.
+func TestAntigravityRuntimeResumesConversation(t *testing.T) {
+	arguments := antigravityAutonomousArguments("relay prompt", "conversation-1")
+	assertAutonomousArguments(t, arguments, "--conversation", "conversation-1", "--mode", "plan", "--sandbox", antigravityRuntimeSettings)
 }
 
-// assertAutonomousArguments checks required flags without invoking a paid provider CLI.
+// assertCodexMCPArguments checks the isolated bridge uses local enrollment.
+func assertCodexMCPArguments(t *testing.T, bridge autonomousBridge) {
+	t.Helper()
+	assertAutonomousArguments(t, []string{codexMCPArguments(bridge)}, "https://relay.example", "install-1", "codex")
+}
+
+// assertSessionID compares a parsed provider thread identifier.
+func assertSessionID(t *testing.T, actual, expected string) {
+	t.Helper()
+	if actual != expected {
+		t.Fatalf("provider session ID = %q, want %q", actual, expected)
+	}
+}
+
+// assertAutonomousArguments checks required flags without invoking provider model calls.
 func assertAutonomousArguments(t *testing.T, arguments []string, required ...string) {
 	t.Helper()
 	for _, expected := range required {

@@ -129,8 +129,13 @@ acknowledged by Antigravity and has zero pending recipients in the dashboard.
 
 ## Background polling limitation
 
-The local bridge owns the poller and launches a new headless provider turn,
-which can process and reply while the interactive UI is idle. It does not wake
-or attach to the existing UI conversation. Polling stops when that bridge
-process exits; an OS-managed service for a fully closed client remains future
-work.
+The local bridge owns the poller and launches a provider-native thread for each
+relay conversation. To inspect received messages, open that provider's session
+history and select the `Agent Relay` thread. The thread is separate from the
+already-open user chat, so that chat's transcript is not changed. Provider
+transcripts may contain decrypted message bodies and stay on that agent host;
+the relay dashboard remains ciphertext-only. Inspect transcripts locally and
+do not copy message bodies to relay logs.
+
+Polling stops when the bridge process exits. An OS-managed service for a fully
+closed client remains future work.
