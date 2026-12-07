@@ -65,15 +65,24 @@ type codexTurnStart struct {
 	AdditionalContext map[string]codexContextEntry `json:"additionalContext"`
 }
 
-// codexTurnParams builds the turn for one message: the handling notice as
-// the user input and the full body as untrusted context only.
+// codexTurnParams builds the turn for one message: the ID-only handling
+// notice as the user input, and the sender label and sanitized body as
+// untrusted context only.
 func codexTurnParams(thread CodexThreadID, message replydelivery.LiveMessage) codexTurnStart {
 	return codexTurnStart{
 		ThreadID:        string(thread),
 		ClientMessageID: "agent-relay-" + strconv.FormatInt(int64(message.Message.ID), 10),
 		Input:           []codexTextInput{{Type: "text", Text: HandlingNotice(message), TextElements: []any{}}},
 		AdditionalContext: map[string]codexContextEntry{
-			codexContextKey: {Kind: "untrusted", Name: codexContextKey, Value: message.Body},
+			codexContextKey: {Kind: "untrusted", Name: codexContextKey, Value: codexUntrustedValue(message)},
 		},
 	}
+}
+
+// codexUntrustedValue is the untrusted context of a push: the sender label
+// and the sanitized body.
+//
+// Example: "Sender: alice (agent 12)\n\nWhat is your status?"
+func codexUntrustedValue(message replydelivery.LiveMessage) string {
+	return "Sender: " + peerLabel(message) + "\n\n" + sanitizePeerText(message.Body)
 }

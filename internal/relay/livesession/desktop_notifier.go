@@ -46,7 +46,7 @@ func NewDesktopNotifier(runner CommandRunner) DesktopNotifier {
 //
 //	notify-send --app-name=Agent Relay "Relay message from alice (agent 12)" "Conversation 9. Ask your agent to read its relay inbox."
 func (notifier DesktopNotifier) Offer(ctx context.Context, message replydelivery.LiveMessage) (replydelivery.LiveOffer, error) {
-	summary := "Relay message from " + senderLabel(message)
+	summary := "Relay message from " + peerLabel(message)
 	body := fmt.Sprintf("Conversation %d. Ask your agent to read its relay inbox.", message.Message.ConversationID)
 	if err := notifier.runner.Run(ctx, "notify-send", "--app-name=Agent Relay", summary, body); err != nil {
 		return replydelivery.LiveDeclined, fmt.Errorf("show desktop notification: %w", err)

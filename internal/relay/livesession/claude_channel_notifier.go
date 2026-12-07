@@ -51,20 +51,26 @@ func NewClaudeChannelNotifier(writer NotificationWriter) ClaudeChannelNotifier {
 	return ClaudeChannelNotifier{writer: writer}
 }
 
-// Offer writes the framed message. A write failure, such as a session that
-// has not connected yet, is returned as an error so the core falls back.
+// Offer writes the framed message. A failure before the write, such as a
+// session that has not connected yet, is marked as not sent so the core
+// falls back at once; a failed write may have reached the session.
 func (notifier ClaudeChannelNotifier) Offer(ctx context.Context, message replydelivery.LiveMessage) (replydelivery.LiveOffer, error) {
-	if err := notifier.writer.Notify(ctx, ClaudeChannelMethod, claudeChannelBody(message)); err != nil {
+	nonce, err := NewFrameNonce()
+	if err != nil {
+		return replydelivery.LiveDeclined, fmt.Errorf("%w: %w", replydelivery.ErrLiveOfferNotSent, err)
+	}
+	if err := notifier.writer.Notify(ctx, ClaudeChannelMethod, claudeChannelBody(message, nonce)); err != nil {
 		return replydelivery.LiveDeclined, fmt.Errorf("write Claude channel notification: %w", err)
 	}
 	return replydelivery.LiveOffered, nil
 }
 
-// claudeChannelBody builds the notification params for one message.
-func claudeChannelBody(message replydelivery.LiveMessage) claudeChannelParams {
-	return claudeChannelParams{Content: FramePeerText(message), Meta: map[string]string{
+// claudeChannelBody builds the notification params for one message. Meta
+// values are IDs and the safe sender label only.
+func claudeChannelBody(message replydelivery.LiveMessage, nonce FrameNonce) claudeChannelParams {
+	return claudeChannelParams{Content: FramePeerText(message, nonce), Meta: map[string]string{
 		"message_id":      strconv.FormatInt(int64(message.Message.ID), 10),
 		"conversation_id": strconv.FormatInt(int64(message.Message.ConversationID), 10),
-		"sender":          senderLabel(message),
+		"sender":          peerLabel(message),
 	}}
 }

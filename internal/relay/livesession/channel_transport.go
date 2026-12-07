@@ -6,16 +6,19 @@ package livesession
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"app/internal/relay/replydelivery"
 )
 
-// errChannelNotConnected is returned when no MCP client is connected yet.
-var errChannelNotConnected = errors.New("the MCP client has not connected to this bridge")
+// errChannelNotReady is returned while no MCP client has connected and
+// finished initializing; nothing is written then.
+var errChannelNotReady = fmt.Errorf("%w: the MCP client has not initialized this bridge", replydelivery.ErrLiveSessionUnavailable)
 
 // ChannelTransport wraps the bridge's stdio transport and keeps the
 // connection it creates, so the bridge can send a notification method the
@@ -23,9 +26,10 @@ var errChannelNotConnected = errors.New("the MCP client has not connected to thi
 // concurrent use with the server's own writes. It is the
 // [NotificationWriter] adapter for [ClaudeChannelNotifier].
 type ChannelTransport struct {
-	base mcp.Transport
-	mu   sync.Mutex
-	conn mcp.Connection // Set by Connect; nil before.
+	base        mcp.Transport
+	mu          sync.Mutex
+	conn        mcp.Connection // Set by Connect; nil before.
+	initialized atomic.Bool    // Set once the client sent notifications/initialized.
 }
 
 // NewChannelTransport wraps base, usually &mcp.StdioTransport{}.
@@ -45,10 +49,11 @@ func (transport *ChannelTransport) Connect(ctx context.Context) (mcp.Connection,
 	if err != nil {
 		return nil, err
 	}
+	watched := initializedWatch{Connection: conn, initialized: &transport.initialized}
 	transport.mu.Lock()
-	transport.conn = conn
+	transport.conn = watched
 	transport.mu.Unlock()
-	return conn, nil
+	return watched, nil
 }
 
 // Notify writes one JSON-RPC notification (no ID) on the recorded connection.
@@ -56,12 +61,12 @@ func (transport *ChannelTransport) Notify(ctx context.Context, method string, pa
 	transport.mu.Lock()
 	conn := transport.conn
 	transport.mu.Unlock()
-	if conn == nil {
-		return errChannelNotConnected
+	if conn == nil || !transport.initialized.Load() {
+		return errChannelNotReady
 	}
 	raw, err := json.Marshal(params)
 	if err != nil {
-		return fmt.Errorf("encode %s: %w", method, err)
+		return fmt.Errorf("%w: encode %s: %w", replydelivery.ErrLiveOfferNotSent, method, err)
 	}
 	return conn.Write(ctx, &jsonrpc.Request{Method: method, Params: raw})
 }
