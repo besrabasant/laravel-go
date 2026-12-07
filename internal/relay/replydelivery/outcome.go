@@ -29,6 +29,10 @@ const (
 	// conversation was open in another process, so neither the relay check
 	// nor a model turn ran.
 	OutcomeSessionBusy Outcome = "session_busy"
+	// OutcomeLiveOffered means the message was pushed into the user's open
+	// session and no background turn ran; it is journaled only and never
+	// sets a retry. The claim timeout decides whether a turn follows.
+	OutcomeLiveOffered Outcome = "live_offered"
 )
 
 // Valid reports whether the outcome is one of the known wire values, so
@@ -36,7 +40,7 @@ const (
 func (outcome Outcome) Valid() bool {
 	switch outcome {
 	case OutcomeAcknowledged, OutcomeNotAcknowledged, OutcomeBridgeUnavailable, OutcomeProviderFailed, OutcomeTimedOut,
-		OutcomeSessionBusy:
+		OutcomeSessionBusy, OutcomeLiveOffered:
 		return true
 	}
 	return false

@@ -16,13 +16,16 @@ const (
 	// working session, so it sees that session's context without writing
 	// into it.
 	ReplyModeForked ReplyMode = "forked"
+	// ReplyModeLive marks a journal entry for a message pushed into the
+	// user's open interactive session instead of a background turn.
+	ReplyModeLive ReplyMode = "live"
 )
 
 // Valid reports whether the mode is a known wire value. The empty value is
 // accepted for journal entries written before reply modes existed.
 func (mode ReplyMode) Valid() bool {
 	switch mode {
-	case "", ReplyModeFresh, ReplyModeForked:
+	case "", ReplyModeFresh, ReplyModeForked, ReplyModeLive:
 		return true
 	}
 	return false

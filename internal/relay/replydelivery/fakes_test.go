@@ -13,6 +13,9 @@ import (
 // launcher acknowledges it, mirroring the relay's acknowledge_message tool.
 type fakeInbox struct {
 	pending []Message
+	// beforeListing, when set, runs before each listing, so a test can
+	// acknowledge a message the way the user's open session would.
+	beforeListing func()
 	// failVerification makes every listing after the first fail, as when
 	// the relay drops during a turn.
 	failVerification bool
@@ -23,6 +26,9 @@ type fakeInbox struct {
 // verification failure.
 func (inbox *fakeInbox) PendingMessages(context.Context) ([]Message, error) {
 	inbox.listings++
+	if inbox.beforeListing != nil {
+		inbox.beforeListing()
+	}
 	if inbox.failVerification && inbox.listings > 1 {
 		return nil, errors.New("relay inbox unreachable")
 	}
@@ -120,6 +126,8 @@ type deliveryHarness struct {
 	workingSessions WorkingSessions
 	forker          WorkingSessionForker
 	membership      *fakeMembership
+	// live stays nil unless a test enables live-session delivery.
+	live *LiveDeliveryPorts
 }
 
 // allowedPeer is the sender of the harness message and the peer named in
@@ -145,6 +153,7 @@ func (harness *deliveryHarness) ports() ReplyDeliveryPorts {
 		State: harness.state, Journal: harness.journal, Clock: harness.clock,
 		Sessions:        harness.sessions,
 		WorkingSessions: harness.workingSessions, Forker: harness.forker, Membership: harness.membershipPort(),
+		Live: harness.live,
 	}
 }
 

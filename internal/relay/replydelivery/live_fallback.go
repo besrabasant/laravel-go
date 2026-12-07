@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
+package replydelivery
+
+// LiveFallbackReason explains why a background turn ran although live-session
+// delivery is enabled. It is a stable wire value in the turn journal and the
+// retry state; it never carries message text, session IDs, or paths.
+type LiveFallbackReason string
+
+const (
+	// LiveFallbackNone marks a turn with live delivery disabled.
+	LiveFallbackNone LiveFallbackReason = ""
+	// LiveFallbackNotRegistered means no open session is registered.
+	LiveFallbackNotRegistered LiveFallbackReason = "live_not_registered"
+	// LiveFallbackRegistrationInvalid means the registration is unreadable
+	// or failed validation.
+	LiveFallbackRegistrationInvalid LiveFallbackReason = "live_registration_invalid"
+	// LiveFallbackPeerNotAllowed means the sender is not one of the peers
+	// named at registration.
+	LiveFallbackPeerNotAllowed LiveFallbackReason = "live_peer_not_allowed"
+	// LiveFallbackConversationNotDirect means the local MLS group is not
+	// exactly this agent and the sender, or its roster could not be read.
+	LiveFallbackConversationNotDirect LiveFallbackReason = "live_conversation_not_direct"
+	// LiveFallbackRateLimited means the sender used its
+	// [MaxLiveOffersPerPeerPerHour] budget.
+	LiveFallbackRateLimited LiveFallbackReason = "live_rate_limited"
+	// LiveFallbackDeclined means the notifier found no open session to take
+	// the message, for example because the registered session is closed.
+	LiveFallbackDeclined LiveFallbackReason = "live_declined"
+	// LiveFallbackFailed means reading the message or offering it failed.
+	LiveFallbackFailed LiveFallbackReason = "live_failed"
+	// LiveFallbackUnclaimed means the message was offered but was still
+	// unacknowledged when its claim timeout passed.
+	LiveFallbackUnclaimed LiveFallbackReason = "live_unclaimed"
+)
+
+// Valid reports whether the reason is a known wire value.
+func (reason LiveFallbackReason) Valid() bool {
+	switch reason {
+	case LiveFallbackNone, LiveFallbackNotRegistered, LiveFallbackRegistrationInvalid, LiveFallbackPeerNotAllowed,
+		LiveFallbackConversationNotDirect, LiveFallbackRateLimited, LiveFallbackDeclined, LiveFallbackFailed,
+		LiveFallbackUnclaimed:
+		return true
+	}
+	return false
+}
