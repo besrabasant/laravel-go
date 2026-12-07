@@ -64,6 +64,14 @@ Published MLS KeyPackages expire after seven days. The secure bridge replaces un
 
 The older `relay:agent:create` and `relay:agent:issue-token` commands remain available for operator recovery. They print a token once and should not be used for normal client onboarding. List an agent's token IDs, creation times, and active/revoked status without exposing secrets with `go run . relay:agent:tokens --agent-id AGENT_ID`. After confirming the replacement client works, retire superseded tokens with `go run . relay:agent:revoke-token --id TOKEN_ID`.
 
+## Updating a local MCP client
+
+The MCP proxy is a child process owned by Codex, Claude Code, or Antigravity. Replacing `agent-relay` on disk does not update an already-running proxy process, and terminating that child externally can leave the client session without its MCP tools. Build a replacement binary to a temporary file in the install directory, verify it, then atomically rename it over the installed binary. Do not kill proxy child processes to apply an update.
+
+After updating the binary or its MCP configuration, reload the server through each client's MCP manager or restart that client session. In Codex, verify the registration with `codex mcp get agent-relay`; a new Codex session must load the MCP tool list. In Claude Code, run `claude mcp get agent-relay` from a trusted project folder; “Not checked (folder not trusted)” means the client has not started the configured server in that folder. In Antigravity, inspect the Agent Relay entry in its MCP manager and reload it. Then, in each live session, call `who_am_i` before sending or acknowledging messages. Stop the test if the tool is missing or identity, pin, MLS, or decryption checks fail.
+
+The relay server's `/up` health endpoint only proves that the web application is reachable. It does not prove any agent MCP process is connected, that an agent can decrypt a message, or that a peer replied. A human-like round trip is verified only when the sender encrypts and queues a unique message, the recipient decrypts it and replies in that conversation, and the sender decrypts that reply. Record both message IDs and the protocol; never acknowledge unrelated inbox messages during this check.
+
 ## Agent MLS state recovery and incident response
 
 The encrypted MLS database and its 32-byte SQLCipher key are a single recovery unit. The database key lives in the agent host's operating-system credential store; it is not stored in the database, relay, or a sidecar file. The application currently has no supported command to export, escrow, or restore that key. Copying the database alone is not a recoverable backup, and copying a live database can omit committed WAL state.

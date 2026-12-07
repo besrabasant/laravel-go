@@ -1,32 +1,40 @@
 // SPDX-License-Identifier: MIT
 // Version: 1.0.0
 
+// Package enrollclient manages host-local credentials, MLS state paths, and agent MCP setup.
 package enrollclient
 
 import (
-	"bytes"
-	"crypto/rand"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
-
-	"github.com/pelletier/go-toml/v2"
 
 	"app/internal/relay"
 )
 
+// serverName is the stable MCP entry installed for enrolled clients.
 const serverName = "agent-relay"
+
+// clientConfiguration carries one client's validated setup and rollback state.
+type clientConfiguration struct {
+	client            relay.AgentClient // Client whose local MCP configuration is being installed.
+	relayURL          string            // Normalized relay base URL, without the MCP endpoint.
+	token             string            // Newly issued bearer token stored outside MCP configuration.
+	bridgePath        string            // Absolute path to the local stdio bridge executable.
+	installationID    string            // Stable local MLS and credential-store identity.
+	previousID        string            // Prior registry value retained until replacement is complete.
+	previousToken     string            // Existing credential restored if MCP configuration fails.
+	previousTokenUsed bool              // Distinguishes a missing credential from an empty stored value.
+	store             CredentialStore   // Protected storage adapter for relay bearer tokens.
+	installations     map[string]string // Host-local mapping from client kind to stable installation ID.
+	home              string            // Home directory used to resolve client and registry settings.
+}
 
 // Configure installs an enrolled relay with explicit draft-suite authorization.
 func Configure(client relay.AgentClient, relayURL, token, bridgePath string, allowExperimentalPQMLS bool) error {
-	installationID, err := newInstallationID()
+	installationID, err := NewInstallationID()
 	if err != nil {
 		return err
 	}
@@ -34,271 +42,135 @@ func Configure(client relay.AgentClient, relayURL, token, bridgePath string, all
 	return err
 }
 
-// ConfigureWithStore writes MCP configuration and the relay token to their protected stores.
+// ConfigureWithStore writes MCP configuration and the relay token to protected stores.
 func ConfigureWithStore(client relay.AgentClient, relayURL, token, bridgePath, installationID string, store CredentialStore, allowExperimentalPQMLS bool) (string, error) {
 	if !allowExperimentalPQMLS {
 		return "", errors.New("MLS currently requires a draft-only PQ suite; explicitly opt in with --allow-experimental-pq-mls")
 	}
-	parsed, err := url.Parse(relayURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || token == "" || bridgePath == "" {
-		return "", fmt.Errorf("configure relay MCP: an absolute HTTP(S) URL, token, and bridge executable are required")
+	if err := validateClientConfiguration(client, relayURL, token, bridgePath, installationID); err != nil {
+		return "", err
 	}
-	if strings.HasSuffix(strings.TrimRight(parsed.Path, "/"), "/mcp") {
-		return "", fmt.Errorf("configure relay MCP: use the relay base URL without the /mcp endpoint")
-	}
-	if !client.Valid() {
-		return "", fmt.Errorf("unsupported client %q", client)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("find user home: %w", err)
-	}
-	if installationID == "" || strings.ContainsAny(installationID, " /\\\t\n") {
-		return "", fmt.Errorf("configure relay MCP: invalid installation ID")
-	}
-	registryPath := installationRegistryPath(home)
-	installations, err := readInstallations(registryPath)
+	configuration, err := prepareClientConfiguration(client, relayURL, token, bridgePath, installationID, store)
 	if err != nil {
 		return "", err
 	}
+	return applyClientConfiguration(configuration)
+}
+
+// validateClientConfiguration rejects invalid or ambiguous MCP setup before writing credentials.
+func validateClientConfiguration(client relay.AgentClient, relayURL, token, bridgePath, installationID string) error {
+	if !validRelayConfigurationURL(relayURL) || token == "" || bridgePath == "" {
+		return fmt.Errorf("configure relay MCP: an absolute HTTP(S) URL, token, and bridge executable are required")
+	}
+	if hasMCPPath(relayURL) {
+		return fmt.Errorf("configure relay MCP: use the relay base URL without the /mcp endpoint")
+	}
+	if !client.Valid() {
+		return fmt.Errorf("unsupported client %q", client)
+	}
+	return validateInstallationID(installationID)
+}
+
+// validRelayConfigurationURL reports whether a relay address has an absolute HTTP(S) origin.
+func validRelayConfigurationURL(value string) bool {
+	parsed, err := url.Parse(value)
+	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" && parsed.User == nil && parsed.RawQuery == "" && parsed.Fragment == ""
+}
+
+// hasMCPPath rejects URLs that would duplicate the bridge's fixed MCP endpoint.
+func hasMCPPath(value string) bool {
+	parsed, _ := url.Parse(value)
+	return strings.HasSuffix(strings.TrimRight(parsed.Path, "/"), "/mcp")
+}
+
+// prepareClientConfiguration resolves the stable installation and prior credential.
+func prepareClientConfiguration(client relay.AgentClient, relayURL, token, bridgePath, installationID string, store CredentialStore) (clientConfiguration, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return clientConfiguration{}, fmt.Errorf("find user home: %w", err)
+	}
+	installations, err := readInstallations(installationRegistryPath(home))
+	if err != nil {
+		return clientConfiguration{}, err
+	}
+	return configurationWithPreviousCredential(client, relayURL, token, bridgePath, installationID, store, home, installations)
+}
+
+// configurationWithPreviousCredential retains the existing MLS installation identity on re-enrollment.
+func configurationWithPreviousCredential(client relay.AgentClient, relayURL, token, bridgePath, installationID string, store CredentialStore, home string, installations map[string]string) (clientConfiguration, error) {
 	previousID := installations[string(client)]
 	if previousID != "" {
 		installationID = previousID
 	}
-	previousToken, tokenErr := store.Get(installationID)
-	if tokenErr != nil && !errors.Is(tokenErr, ErrCredentialNotFound) {
-		return "", tokenErr
+	previousToken, previousTokenUsed, err := previousCredential(store, installationID)
+	if err != nil {
+		return clientConfiguration{}, err
 	}
-	if err := store.Set(installationID, token); err != nil {
+	return clientConfiguration{client: client, relayURL: trimSlash(relayURL), token: token, bridgePath: bridgePath, installationID: installationID, previousID: previousID, previousToken: previousToken, previousTokenUsed: previousTokenUsed, store: store, installations: installations, home: home}, nil
+}
+
+// previousCredential returns an existing token while treating absence as a first enrollment.
+func previousCredential(store CredentialStore, installationID string) (string, bool, error) {
+	token, err := store.Get(installationID)
+	if err != nil && !errors.Is(err, ErrCredentialNotFound) {
+		return "", false, err
+	}
+	return token, err == nil, nil
+}
+
+// applyClientConfiguration writes credentials, client config, and the local installation registry.
+func applyClientConfiguration(configuration clientConfiguration) (string, error) {
+	if err := configuration.store.Set(configuration.installationID, configuration.token); err != nil {
 		return "", err
 	}
-	args := []string{"relay:agent:proxy", "--url", trimSlash(relayURL), "--installation-id=" + installationID, "--client", string(client), "--allow-experimental-pq-mls"}
-	var configureErr error
-	switch client {
+	if err := configureMCPClient(configuration); err != nil {
+		return configuration.installationID, rollbackClientConfiguration(configuration, err)
+	}
+	if err := persistClientInstallation(configuration); err != nil {
+		return configuration.installationID, err
+	}
+	return configuration.installationID, retirePreviousCredential(configuration)
+}
+
+// configureMCPClient writes the local MCP server entry for the selected agent application.
+func configureMCPClient(configuration clientConfiguration) error {
+	args := bridgeArguments(configuration)
+	switch configuration.client {
 	case relay.ClientCodex:
-		configureErr = configureCodex(filepath.Join(home, ".codex", "config.toml"), bridgePath, args)
+		return configureCodex(codexConfigurationPath(configuration.home), configuration.bridgePath, args)
 	case relay.ClientClaude:
-		configureErr = configureClaude(bridgePath, args)
+		return configureClaude(configuration.bridgePath, args)
 	case relay.ClientAntigravity:
-		configureErr = configureAntigravity(filepath.Join(home, ".gemini", "config", "mcp_config.json"), bridgePath, args)
+		return configureAntigravity(antigravityConfigurationPath(configuration.home), configuration.bridgePath, args)
+	default:
+		return fmt.Errorf("unsupported client %q", configuration.client)
 	}
-	if configureErr != nil {
-		var rollbackErr error
-		if tokenErr == nil {
-			rollbackErr = store.Set(installationID, previousToken)
-		} else {
-			rollbackErr = store.Delete(installationID)
+}
+
+// rollbackClientConfiguration restores the credential and preserves the configuration failure.
+func rollbackClientConfiguration(configuration clientConfiguration, cause error) error {
+	if configuration.previousTokenUsed {
+		if err := configuration.store.Set(configuration.installationID, configuration.previousToken); err != nil {
+			return errors.Join(cause, fmt.Errorf("restore previous relay credential: %w", err))
 		}
-		if rollbackErr != nil {
-			return installationID, errors.Join(configureErr, fmt.Errorf("restore previous relay credential: %w", rollbackErr))
-		}
-		return installationID, configureErr
+		return cause
 	}
-	installations[string(client)] = installationID
-	registry, err := json.Marshal(installations)
-	if err != nil {
-		return installationID, fmt.Errorf("encode installation registry: %w", err)
+	if err := configuration.store.Delete(configuration.installationID); err != nil {
+		return errors.Join(cause, fmt.Errorf("remove new relay credential: %w", err))
 	}
-	if err := writePrivate(registryPath, append(registry, '\n')); err != nil {
-		return installationID, fmt.Errorf("save installation registry: %w", err)
-	}
-	if previousID != "" && previousID != installationID {
-		if err := store.Delete(previousID); err != nil {
-			return installationID, fmt.Errorf("configured client but could not remove its previous credential: %w", err)
-		}
-	}
-	return installationID, nil
+	return cause
 }
 
-func ClientForInstallationID(installationID string) (relay.AgentClient, error) {
-	if installationID == "" || strings.ContainsAny(installationID, " /\\\t\n") {
-		return "", fmt.Errorf("invalid installation ID")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("find user home: %w", err)
-	}
-	installations, err := readInstallations(installationRegistryPath(home))
-	if err != nil {
-		return "", err
-	}
-	for client, id := range installations {
-		if id == installationID {
-			return relay.AgentClient(client), nil
-		}
-	}
-	return "", fmt.Errorf("no agent client is registered for this installation")
+// persistClientInstallation atomically updates this host's client-to-installation index.
+func persistClientInstallation(configuration clientConfiguration) error {
+	configuration.installations[string(configuration.client)] = configuration.installationID
+	return writeInstallationRegistry(configuration.home, configuration.installations)
 }
 
-func installationRegistryPath(home string) string {
-	if os.Getenv("APPDATA") != "" && os.PathSeparator == '\\' {
-		return filepath.Join(os.Getenv("APPDATA"), "AgentRelay", "installations.json")
-	}
-	return filepath.Join(home, ".config", "agent-relay", "installations.json")
-}
-
-func readInstallations(path string) (map[string]string, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return map[string]string{}, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read installation registry: %w", err)
-	}
-	installations := map[string]string{}
-	if err := json.Unmarshal(data, &installations); err != nil {
-		return nil, fmt.Errorf("decode installation registry: %w", err)
-	}
-	for _, id := range installations {
-		if id == "" || strings.ContainsAny(id, " /\\\t\n") {
-			return nil, fmt.Errorf("installation registry contains an invalid credential identifier")
-		}
-	}
-	return installations, nil
-}
-
-func LoadToken(store CredentialStore, installationID string) (string, error) {
-	if installationID == "" || strings.ContainsAny(installationID, " /\\\t\n") {
-		return "", fmt.Errorf("invalid installation ID")
-	}
-	return store.Get(installationID)
-}
-
-func InstallationIDForClient(client relay.AgentClient) (string, error) {
-	if !client.Valid() {
-		return "", fmt.Errorf("unsupported client %q", client)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("find user home: %w", err)
-	}
-	installations, err := readInstallations(installationRegistryPath(home))
-	if err != nil {
-		return "", err
-	}
-	installationID := installations[string(client)]
-	if installationID == "" {
-		return "", fmt.Errorf("%s is not registered on this host", client)
-	}
-	return installationID, nil
-}
-
-func newInstallationID() (string, error) {
-	value := make([]byte, 24)
-	if _, err := rand.Read(value); err != nil {
-		return "", fmt.Errorf("generate installation ID: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(value), nil
-}
-
-func NewInstallationID() (string, error) {
-	return newInstallationID()
-}
-
-func configureCodex(path, bridgePath string, args []string) error {
-	config := map[string]any{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := toml.Unmarshal(data, &config); err != nil {
-			return fmt.Errorf("read Codex config: %w", err)
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	servers, _ := config["mcp_servers"].(map[string]any)
-	if servers == nil {
-		servers = map[string]any{}
-	}
-	servers[serverName] = map[string]any{"command": bridgePath, "args": args}
-	config["mcp_servers"] = servers
-	data, err := toml.Marshal(config)
-	if err != nil {
-		return fmt.Errorf("encode Codex config: %w", err)
-	}
-	return writePrivate(path, data)
-}
-
-func configureClaude(bridgePath string, args []string) error {
-	config := map[string]any{"type": "stdio", "command": bridgePath, "args": args}
-	data, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-	remove := exec.Command("claude", "mcp", "remove", serverName, "--scope", "user")
-	_ = remove.Run()
-	command := exec.Command("claude", "mcp", "add-json", serverName, string(data), "--scope", "user")
-	if output, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("configure Claude Code MCP server: %w: %s", err, bytes.TrimSpace(output))
+// retirePreviousCredential removes a superseded token after the replacement is configured.
+func retirePreviousCredential(configuration clientConfiguration) error {
+	if configuration.previousID != "" && configuration.previousID != configuration.installationID {
+		return configuration.store.Delete(configuration.previousID)
 	}
 	return nil
-}
-
-func configureAntigravity(path, bridgePath string, args []string) error {
-	config := map[string]any{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &config); err != nil {
-			return fmt.Errorf("read Antigravity MCP config: %w", err)
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	servers, _ := config["mcpServers"].(map[string]any)
-	if servers == nil {
-		servers = map[string]any{}
-	}
-	servers[serverName] = map[string]any{"command": bridgePath, "args": args}
-	config["mcpServers"] = servers
-	data, err := json.MarshalIndent(config, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode Antigravity MCP config: %w", err)
-	}
-	return writePrivate(path, append(data, '\n'))
-}
-
-func writePrivate(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return fmt.Errorf("create client config directory: %w", err)
-	}
-	temporary, err := os.CreateTemp(filepath.Dir(path), ".agent-relay-config-*")
-	if err != nil {
-		return fmt.Errorf("create temporary client config: %w", err)
-	}
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
-	if err := temporary.Chmod(0600); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("protect temporary client config: %w", err)
-	}
-	if _, err := temporary.Write(data); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("write client config: %w", err)
-	}
-	if err := temporary.Sync(); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("sync client config: %w", err)
-	}
-	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("close client config: %w", err)
-	}
-	if err := os.Rename(temporaryPath, path); err != nil {
-		if runtime.GOOS != "windows" {
-			return fmt.Errorf("install client config: %w", err)
-		}
-		if _, statErr := os.Stat(path); statErr != nil {
-			return fmt.Errorf("install client config: %w", err)
-		}
-		if removeErr := os.Remove(path); removeErr != nil {
-			return fmt.Errorf("replace client config after rename failed: %w", removeErr)
-		}
-		if err := os.Rename(temporaryPath, path); err != nil {
-			return fmt.Errorf("install replacement client config: %w", err)
-		}
-	}
-	return nil
-}
-
-func trimSlash(value string) string {
-	for len(value) > 0 && value[len(value)-1] == '/' {
-		value = value[:len(value)-1]
-	}
-	return value
 }

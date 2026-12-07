@@ -52,6 +52,7 @@ dependencies = [
 name = "agent-relay-crypto"
 version = "1.0.0"
 dependencies = [
+ "agent-relay-storage-key",
  "getrandom 0.4.3",
  "hex",
  "keyring",
@@ -67,6 +68,15 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tls_codec",
+ "zeroize",
+]
+
+[[package]]
+name = "agent-relay-storage-key"
+version = "1.0.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "thiserror",
  "zeroize",
 ]
 

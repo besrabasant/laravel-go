@@ -46,6 +46,9 @@ EXCLUDED_PARTS = {
     "dist",
     "build",
 }
+LICENSE_BY_PATH = {
+    Path("client/signal-crypto"): "AGPL-3.0-only",
+}
 LOCK_NAMES = {
     "Cargo.lock",
     "go.sum",
@@ -78,6 +81,14 @@ def is_first_party_source(path: Path) -> bool:
     )
 
 
+def expected_license(path: Path) -> str:
+    """Return the first-party license assigned to this source boundary."""
+    for directory, license_id in LICENSE_BY_PATH.items():
+        if path.is_relative_to(directory):
+            return license_id
+    return "MIT"
+
+
 def check_header(path: Path) -> str | None:
     """Return a diagnostic if a source file lacks either required header field."""
     full_path = ROOT / path
@@ -88,8 +99,9 @@ def check_header(path: Path) -> str | None:
 
     prefix = SOURCE_MARKERS[path.suffix.lower()]
     header = "\n".join(lines)
-    if "SPDX-License-Identifier: MIT" not in header:
-        return f"{path}: missing SPDX-License-Identifier: MIT in the first eight lines"
+    license_id = expected_license(path)
+    if f"SPDX-License-Identifier: {license_id}" not in header:
+        return f"{path}: missing SPDX-License-Identifier: {license_id} in the first eight lines"
     if "Version: 1.0.0" not in header:
         return f"{path}: missing Version: 1.0.0 in the first eight lines"
     if prefix not in header:

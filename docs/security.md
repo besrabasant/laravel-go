@@ -47,15 +47,17 @@ November 23, but the OpenMLS workspace manifest still depends on `0.10.0-rc.1`
 and the crates.io index does not resolve `openmls@0.10.0` (`cargo info
 openmls@0.10.0` reports that the version is unavailable). The published crate
 and compatible SQLite provider remain release candidates, not stable crates.
-An isolated dependency-upgrade check found the new SQLite storage crate requires
-rusqlite 0.41, which conflicts with this project's rusqlite 0.37 because Cargo
-permits only one `libsqlite3-sys` provider. Moving the experiment to rusqlite
-0.41 removed that resolver conflict but exposed 12 compile errors where this
-code binds unsigned IDs/counts to SQLite. This is fixable integration work, but
-a deployed upgrade also requires a coordinated MLS state/KeyPackage transition
-because the versions are incompatible. We therefore did not replace the
-running 0.9 client with a release candidate. Matching a provisional suite ID
-does not prove wire interoperability.
+An isolated, test-only interoperability harness now verifies the newer candidate
+against the independent Go implementation: OpenMLS 0.10.0-rc.1 accepts the Go PQ
+KeyPackage, Go joins the OpenMLS Welcome and decrypts an application message,
+then OpenMLS decrypts a Go reply. Run it with `go run .` from
+`client/interop/pq-mls/go`. The probe uses provisional suite assignments and
+does not exercise the relay, authenticated pins, or group-removal workflow. A
+separate disposable client-upgrade build also passed the existing Rust MLS tests
+after resolving the rusqlite 0.41 ID conversion errors. We did not replace the
+running 0.9 client: OpenMLS documents 0.9.x PQ group and KeyPackage state as
+incompatible, so migration requires a coordinated new-group transition. This
+candidate fixes the observed interop mismatch; it does not finalize the suite.
 
 Draft-08 assigns the requested `0x0022` suite ML-KEM-1024, ML-DSA-87,
 AES-256-GCM, and SHA-384. It is one of the draft's final three suites that use
@@ -65,14 +67,14 @@ in-progress HPKE PQ and ML-DSA signature specifications. Thus, NIST-standardized
 algorithms in the implementation do not make the MLS suite definition, wire
 code point, or complete authentication construction standards-final.
 
-This implementation therefore has a PQ crypto path, but it is **not
-interoperable across independent implementations or standards-final enough to
-claim production post-quantum compliance**. Keep the interop failure explicit;
-do not silently fall back to a classical suite. Re-run bidirectional message,
-Welcome, Commit, and removal tests against an independent implementation after a
-stable, reviewed MLS PQ implementation is available and the IETF suite is
-finalized and registered. This also does not imply FIPS 140 validation of the
-crypto provider. See the [OpenMLS PQ compatibility note](https://github.com/openmls/openmls/blob/main/CHANGELOG.md) and the [Go MLS implementation's draft and security status](https://pkg.go.dev/github.com/tmc/mls).
+The active 0.9 client still has a recorded interop failure. The 0.10 release
+candidate passes a two-client Welcome/message/reply probe, but it remains
+unstable and incompatible with persisted 0.9 PQ groups. Neither result makes
+the draft suite standards-final. This project is **not production post-quantum
+compliant**. Do not silently fall back to a classical suite. The stable library
+upgrade, finalized and registered suite, and independent Commit/removal vectors
+remain required. This also does not imply FIPS 140 validation of the crypto
+provider. See the [OpenMLS PQ compatibility note](https://github.com/openmls/openmls/blob/main/CHANGELOG.md), the [Go MLS implementation status](https://pkg.go.dev/github.com/tmc/mls), and the [test-only interop probe](../client/interop/pq-mls/README.md).
 
 The local bridge fails closed unless `--allow-experimental-pq-mls` is passed.
 Enrollment and crypto refresh require the same explicit flag and put it into the
@@ -125,7 +127,11 @@ project implements RFC 9420 and advertises an X-Wing hybrid suite at private
 code point `0xF001`; its published interoperability result covers classical
 suite `0x0001`, not that hybrid suite. It is therefore not a drop-in for the
 IETF ML-KEM MLS draft or a finalized IANA suite. This additional implementation
-does not close the PQ interoperability gate.
+does not close the PQ interoperability gate. Rechecked on 2026-12-06, GitHub
+reports no detected repository license, no tagged releases, no stars or forks,
+and a last push on 2026-07-03. These maintenance, adoption, and licensing
+signals make it unsuitable as a production dependency even before its private
+suite code point and missing PQ interoperability are considered.
 
 An additional Rust candidate check on 2026-12-05 found that `mls-rs` labels its
 post-quantum suite constants as unofficial and assigns them private-use values
@@ -135,9 +141,18 @@ production alternative for this requirement. See the [`mls-rs` cipher-suite
 source](https://docs.rs/mls-rs-core/latest/src/mls_rs_core/crypto/cipher_suite.rs.html)
 and the [IANA MLS registry](https://www.iana.org/assignments/mls).
 
-## Implementation direction
+## Current implementation
 
-Use Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. The Rust client pins OpenMLS 0.9.2. This includes upstream fixes for [malformed nested-extension denial of service](https://github.com/openmls/openmls/security/advisories/GHSA-gc79-23g3-8g52), [external-commit tree restoration](https://github.com/openmls/openmls/security/advisories/GHSA-94v4-rg25-x625), and [rejected-message ratchet handling](https://github.com/openmls/openmls/security/advisories/GHSA-p276-g3f3-wwgh). Updating the crate does not repair group state that was already affected by the external-commit issue; operators must identify and recreate any such groups before relying on their membership state. Pin reviewed releases and compatible supporting crates; do not use a release candidate. OpenMLS 0.10.0 changes PQ KEM derivation and explicitly breaks PQ group compatibility with 0.9.x; its release candidate is not an acceptable production upgrade. The Go relay remains Go. A Rust based, local MCP bridge is acceptable for the agent side so that the existing Go server never handles plaintext or private group state.
+The production-protocol migration candidates and their integration/license
+gates are tracked in the [post-quantum protocol adoption decision](security-protocol-decision.md).
+
+Signal integration is underway in an isolated AGPL-3.0-only Rust adapter. The
+existing OpenMLS bridge remains the active relay client until adapter, durable
+outbox, group lifecycle, and live interoperability gates pass. The local
+pairwise Signal and SQLCipher tests are not evidence that the relay has switched
+protocols or that the complete application is production-ready.
+
+The current client uses Messaging Layer Security (MLS, RFC 9420) for direct and room conversations. The Rust client pins OpenMLS 0.9.2. This includes upstream fixes for [malformed nested-extension denial of service](https://github.com/openmls/openmls/security/advisories/GHSA-gc79-23g3-8g52), [external-commit tree restoration](https://github.com/openmls/openmls/security/advisories/GHSA-94v4-rg25-x625), and [rejected-message ratchet handling](https://github.com/openmls/openmls/security/advisories/GHSA-p276-g3f3-wwgh). Updating the crate does not repair group state that was already affected by the external-commit issue; operators must identify and recreate any such groups before relying on their membership state. Pin reviewed releases and compatible supporting crates; do not use a release candidate. OpenMLS 0.10.0 changes PQ KEM derivation and explicitly breaks PQ group compatibility with 0.9.x; its release candidate is not an acceptable production upgrade. The Go relay remains Go. A Rust based, local MCP bridge keeps plaintext and private group state off the server.
 
 The local Rust crypto crate under `client/crypto` exposes MLS group creation,
 signed-KeyPackage invitation, Welcome joining, membership Commit processing,
@@ -196,6 +211,7 @@ review.
 - [x] The provisional MLS PQ suite fails closed unless an explicit non-production opt-in is provided during enrollment, refresh, and bridge startup.
 - [x] The secure bridge refreshes its KeyPackage when it starts and every 24 hours while connected.
 - [x] Automated relay and bridge tests verify a persisted invitation request resumes with a replacement after its consumed KeyPackage expires.
+- [x] Rust MLS integration coverage creates a genuinely expired signed KeyPackage, restarts both encrypted client providers, resumes the same pinned invitation with a fresh package, applies its Welcome, and decrypts a post-recovery application message.
 - [ ] Live offline-member recovery after prolonged absence and KeyPackage expiry is verified.
 - [ ] The MLS PQ ciphersuite wire code point is finalized and interoperable across independent implementations.
 - [x] Automated two-agent MLS coverage verifies own signing-key rotation updates an indexed group, persists its Commit, and resumes the same rotation after retry; bridge coverage verifies KeyPackage publication precedes old-key retirement.
@@ -229,6 +245,30 @@ reply were verified live on 2026-12-04. Claude's owner-verified pin rollover
 and two-way encrypted exchange were verified on 2026-12-05.
 `get_pinned_peer_identity` exposes each peer's current local pin and retained
 history so operators can supply the expected old fingerprint to this process.
+
+## Signal evaluation status
+
+The Go bridge still runs the OpenMLS draft suite for current conversations.
+The isolated `client/signal-crypto` crate is not yet selected by enrollment or
+the bridge. It pins Signal's upstream source revision and has SQLCipher
+identity/prekey/ratchet storage, a separate OS credential namespace, explicit
+peer pins, and a ciphertext outbox that can be committed with ratchet state.
+Tests cover a two-client encrypted request/reply across database reopen,
+credential-key persistence, outbox rollback/retry bytes, and rejection of
+conflicting idempotency keys. These are local adapter tests, not end-to-end
+relay tests. The credential-store tests use an in-memory backend; OS-specific
+keyring behavior has not yet been exercised on supported platforms.
+
+Signal's pairwise Triple Ratchet does not implement MLS group membership. A
+reviewed relay-hub fan-out and authorization design, removal with fresh pairwise
+keys, roster-change identity signatures, migration of existing MLS rooms, and
+independent wire vectors are still required. PQXDH authentication is classical,
+so this library alone does not meet the post-quantum identity-authentication
+requirement. The pinned upstream Rust API is best-effort for non-Signal use and
+requires ongoing compatibility and security review. Signal explicitly states
+that use outside its own products is unsupported, so this isolated spike is not
+an approved production dependency. Production readiness and post-quantum
+compliance remain unproven. See the [protocol decision](security-protocol-decision.md).
 
 ## GoAkt boundary
 

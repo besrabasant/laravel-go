@@ -8,6 +8,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+agent-relay-storage-key = { path = "../storage-key" }
 hex = "=0.4.3"
 getrandom = "=0.4.3"
 keyring = { version = "=4.2.0", features = ["v1"] }

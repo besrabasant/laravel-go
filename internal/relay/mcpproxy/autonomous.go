@@ -5,6 +5,7 @@ package mcpproxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -19,25 +20,30 @@ import (
 
 // autonomousPollInterval bounds normal inbox detection latency for an open bridge.
 const autonomousPollInterval = 5 * time.Second
+const autonomousInboxReconcileInterval = 5 * time.Second
+
+// autonomousPollFailureLimit restarts a watcher after repeated inbox transport failures.
+const autonomousPollFailureLimit = 3
 
 // autonomousBridge carries the local provider identity and secure relay connection.
 type autonomousBridge struct {
 	client         relay.AgentClient
 	relayURL       string
+	token          string
 	installationID string
 }
 
-// errAutonomousMessageUnacknowledged distinguishes a safe refusal from a failed tool call.
-// startAutonomousInbox adds a private polling client to the secure MCP server.
-func startAutonomousInbox(ctx context.Context, server *mcp.Server, bridge autonomousBridge) error {
+// startAutonomousInbox attempts one worker start and returns its completion channel and ownership result.
+func startAutonomousInbox(ctx context.Context, server *mcp.Server, bridge autonomousBridge) (<-chan error, bool, error) {
 	if autonomousWorkerDisabled() {
-		return nil
+		return nil, false, nil
 	}
 	lock, statePath, seen, err := prepareAutonomousWorker(bridge.installationID)
 	if err != nil || lock == nil {
-		return err
+		return nil, false, err
 	}
-	return connectAutonomousWorker(ctx, server, bridge, statePath, seen, lock)
+	done, err := connectAutonomousWorker(ctx, server, bridge, statePath, seen, lock)
+	return done, err == nil, err
 }
 
 // prepareAutonomousWorker acquires the per-installation lock and restores retry state.
@@ -54,19 +60,20 @@ func prepareAutonomousWorker(installationID string) (*flock.Flock, string, map[i
 	return lock, statePath, seen, nil
 }
 
-// connectAutonomousWorker attaches a polling client and releases its lease on exit.
-func connectAutonomousWorker(ctx context.Context, server *mcp.Server, bridge autonomousBridge, statePath string, seen map[int64]time.Time, lock *flock.Flock) error {
+// connectAutonomousWorker attaches a polling client and reports completion after releasing its lease.
+func connectAutonomousWorker(ctx context.Context, server *mcp.Server, bridge autonomousBridge, statePath string, seen map[int64]time.Time, lock *flock.Flock) (<-chan error, error) {
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(ctx, serverTransport, nil)
 	if err != nil {
 		_ = lock.Unlock()
-		return fmt.Errorf("connect autonomous inbox client: %w", err)
+		return nil, fmt.Errorf("connect autonomous inbox client: %w", err)
 	}
+	done := make(chan error, 1)
 	go func() {
 		defer lock.Unlock()
-		runAutonomousInbox(ctx, serverSession, clientTransport, bridge, statePath, seen)
+		done <- runAutonomousInbox(ctx, serverSession, clientTransport, bridge, statePath, seen)
 	}()
-	return nil
+	return done, nil
 }
 
 // autonomousWorkerDisabled prevents a triggered agent process from spawning another watcher.
@@ -99,15 +106,15 @@ func tryAutonomousLock(path string) (*flock.Flock, error) {
 }
 
 // runAutonomousInbox keeps the durable inbox checked while the bridge is open.
-func runAutonomousInbox(ctx context.Context, serverSession *mcp.ServerSession, transport mcp.Transport, bridge autonomousBridge, statePath string, seen map[int64]time.Time) {
+func runAutonomousInbox(ctx context.Context, serverSession *mcp.ServerSession, transport mcp.Transport, bridge autonomousBridge, statePath string, seen map[int64]time.Time) error {
 	defer serverSession.Close()
 	session, err := connectAutonomousClient(ctx, transport)
 	if err != nil {
 		slog.Error("connect autonomous relay inbox", "error", err)
-		return
+		return fmt.Errorf("connect autonomous relay inbox: %w", err)
 	}
 	defer session.Close()
-	processAutonomousInbox(ctx, session, bridge, statePath, seen)
+	return processAutonomousInbox(ctx, session, bridge, statePath, seen)
 }
 
 // connectAutonomousClient connects a local MCP client to the secure bridge.
@@ -117,21 +124,58 @@ func connectAutonomousClient(ctx context.Context, transport mcp.Transport) (*mcp
 }
 
 // processAutonomousInbox polls until the host closes its MCP bridge.
-func processAutonomousInbox(ctx context.Context, session *mcp.ClientSession, bridge autonomousBridge, statePath string, seen map[int64]time.Time) {
-	for ctx.Err() == nil {
-		pollAutonomousInbox(ctx, session, bridge, statePath, seen)
-		waitForAutonomousPoll(ctx)
+func processAutonomousInbox(ctx context.Context, session *mcp.ClientSession, bridge autonomousBridge, statePath string, seen map[int64]time.Time) error {
+	wakeups := make(chan struct{}, 1)
+	client, err := connectAutonomousWakeClient(ctx, bridge, wakeups)
+	if err != nil {
+		slog.Warn("connect autonomous Socket.IO wake client; retaining inbox polling", "error", err)
+	} else {
+		defer client.Close()
 	}
+	poll := func(pollContext context.Context) error {
+		return pollAutonomousInbox(pollContext, session, bridge, statePath, seen)
+	}
+	wait := func(waitContext context.Context) { waitForAutonomousWake(waitContext, wakeups) }
+	return processAutonomousInboxWith(ctx, poll, wait)
+}
+
+// processAutonomousInboxWith applies the repeated-failure restart policy to injectable poll operations.
+func processAutonomousInboxWith(ctx context.Context, poll autonomousInboxPoll, wait autonomousRetryWaiter) error {
+	failures := 0
+	for ctx.Err() == nil {
+		if err := poll(ctx); err != nil {
+			failures++
+			if failures >= autonomousPollFailureLimit {
+				return fmt.Errorf("autonomous inbox polling failed repeatedly: %w", err)
+			}
+		} else {
+			failures = 0
+		}
+		wait(ctx)
+	}
+	return nil
 }
 
 // pollAutonomousInbox reads and decrypts pending messages through the secure tools.
-func pollAutonomousInbox(ctx context.Context, session *mcp.ClientSession, bridge autonomousBridge, statePath string, seen map[int64]time.Time) {
+func pollAutonomousInbox(ctx context.Context, session *mcp.ClientSession, bridge autonomousBridge, statePath string, seen map[int64]time.Time) error {
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "read_inbox", Arguments: map[string]any{}})
 	if err != nil || result == nil || result.IsError {
 		logAutonomousPollFailure(err, result)
-		return
+		return autonomousPollError(err, result)
 	}
 	processAutonomousMessages(ctx, session, result, bridge, statePath, seen)
+	return nil
+}
+
+// autonomousPollError ensures supervisors restart after transport or secure-inbox failures.
+func autonomousPollError(err error, result *mcp.CallToolResult) error {
+	if err != nil {
+		return err
+	}
+	if result == nil || result.IsError {
+		return errors.New("secure inbox tool returned an error")
+	}
+	return nil
 }
 
 // logAutonomousPollFailure reports poll errors without including relay message contents.
@@ -168,6 +212,17 @@ func waitForAutonomousPoll(ctx context.Context) {
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
+	case <-timer.C:
+	}
+}
+
+// waitForAutonomousWake reconciles the durable inbox after a wake event or timeout.
+func waitForAutonomousWake(ctx context.Context, wakeups <-chan struct{}) {
+	timer := time.NewTimer(autonomousInboxReconcileInterval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-wakeups:
 	case <-timer.C:
 	}
 }
