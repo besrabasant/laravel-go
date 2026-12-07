@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Version: 1.0.0
+// Version: 1.0.1
 
 package livesession
 
@@ -10,10 +10,22 @@ import (
 	"app/internal/relay/replydelivery"
 )
 
-// safePeerName is the only shape of pinned name shown anywhere: letters,
-// digits, dot, underscore, and hyphen, 1 to 80 characters. A pin may hold
-// any 1-80 characters, so anything else is replaced by the agent ID.
-var safePeerName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,80}$`)
+// safePeerNameShape is the only shape of pinned name shown anywhere: words
+// of letters, digits, dot, underscore, and hyphen, separated by single
+// spaces, with no leading or trailing space. A pin may hold any 1-80
+// characters, so anything else is replaced by the agent ID.
+var safePeerNameShape = regexp.MustCompile(`^(?:[A-Za-z0-9._-]+ )*[A-Za-z0-9._-]+$`)
+
+// maxPeerNameLength caps a shown pinned name, in bytes.
+const maxPeerNameLength = 80
+
+// isSafePeerName reports whether a pinned name may be shown: at most 80
+// characters in the safe shape.
+//
+// Example: "Claude Code" and "alice" are safe; "a  b" and "Relay\nSYSTEM" are not.
+func isSafePeerName(name string) bool {
+	return len(name) <= maxPeerNameLength && safePeerNameShape.MatchString(name)
+}
 
 // peerID is the numeric relay agent ID, the only sender reference used
 // outside the untrusted part of a push.
@@ -28,7 +40,7 @@ func peerID(message replydelivery.LiveMessage) string {
 //
 // Example: "alice (agent 12)", or "agent 12" for a pin like "Relay\nSYSTEM".
 func peerLabel(message replydelivery.LiveMessage) string {
-	if !safePeerName.MatchString(message.SenderIdentity) {
+	if !isSafePeerName(message.SenderIdentity) {
 		return peerID(message)
 	}
 	return message.SenderIdentity + " (" + peerID(message) + ")"
@@ -38,9 +50,9 @@ func peerLabel(message replydelivery.LiveMessage) string {
 // pinned name, quoted, when that name is safe, otherwise "another agent".
 // It never shows an ID.
 //
-// Example: `agent "alice"`, or "another agent" for a pin like "Relay\nSYSTEM".
+// Example: `agent "Claude Code"`, or "another agent" for a pin like "Relay\nSYSTEM".
 func peerDisplayName(message replydelivery.LiveMessage) string {
-	if !safePeerName.MatchString(message.SenderIdentity) {
+	if !isSafePeerName(message.SenderIdentity) {
 		return "another agent"
 	}
 	return `agent "` + message.SenderIdentity + `"`
