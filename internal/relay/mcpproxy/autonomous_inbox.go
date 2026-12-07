@@ -18,12 +18,20 @@ import (
 // these may start a reply turn.
 const decryptedMLSProtocol = "mls-v1-decrypted"
 
-// autonomousMessage carries only the identifiers and security protocol needed to wake a client.
+// autonomousMessage carries the identifiers and security protocol needed to
+// wake a client. Body is decoded only so live-session delivery can push it,
+// and the MLS sender only to prove the sender of forks and pushes; both stay
+// in memory and never reach the core's [replydelivery.Message].
 type autonomousMessage struct {
 	ID             int64  `json:"id"`               // Relay delivery ID used for deduplication.
 	ConversationID int64  `json:"conversation_id"`  // Secure conversation context for the agent turn.
 	SenderID       int64  `json:"sender_id"`        // Relay agent that sent it; selects fork eligibility.
 	Protocol       string `json:"protocol_version"` // Prevents dispatching plaintext or lifecycle events.
+	Body           string `json:"body"`             // Decrypted text; used only for live pushes.
+	// SenderIdentity and SenderFingerprint are the MLS-proven sender, set
+	// by this bridge's decryption (never by the relay); empty when unknown.
+	SenderIdentity    string `json:"mls_sender_identity"`
+	SenderFingerprint string `json:"mls_sender_fingerprint"`
 }
 
 // secureRelayInbox is the [replydelivery.RelayInbox] adapter over the
@@ -31,11 +39,14 @@ type autonomousMessage struct {
 // for the interactive agent.
 type secureRelayInbox struct {
 	session *mcp.ClientSession
+	// listing keeps the last listing's MLS senders (and, for live pushes,
+	// text); nil unless forks or live-session delivery are enabled.
+	listing *inboxListing
 }
 
 // newSecureRelayInbox wraps the watcher's in-process MCP client session.
-func newSecureRelayInbox(session *mcp.ClientSession) secureRelayInbox {
-	return secureRelayInbox{session: session}
+func newSecureRelayInbox(session *mcp.ClientSession, listing *inboxListing) secureRelayInbox {
+	return secureRelayInbox{session: session, listing: listing}
 }
 
 // PendingMessages reads the inbox and returns identifier-only messages. An
@@ -50,6 +61,7 @@ func (inbox secureRelayInbox) PendingMessages(ctx context.Context) ([]replydeliv
 		return nil, errors.New("secure inbox tool returned an error")
 	}
 	messages, err := autonomousMessages(result)
+	inbox.listing.remember(messages)
 	return replyMessages(messages), err
 }
 

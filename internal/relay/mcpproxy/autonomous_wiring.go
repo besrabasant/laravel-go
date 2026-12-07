@@ -25,6 +25,22 @@ type autonomousWatcherFiles struct {
 	// owner-only). Only the user's relay:agent:working-session commands
 	// write it; the watcher only reads it.
 	workingSessionPath string
+	// liveSessionPath is the registered live session (JSON, owner-only),
+	// written only by the user's relay:agent:live-session commands.
+	liveSessionPath string
+	// socketDirectory holds the live-session sockets, see
+	// [liveSocketDirectory]; installationID names them.
+	socketDirectory string
+	installationID  string
+}
+
+// liveSocketPath is the owner-only Unix socket on which the bridge whose
+// stdio parent is the Claude process claudePID accepts forwarded live
+// offers. Its name is short so the path stays within the socket limit.
+//
+// Example: /run/user/1000/agent-relay/3f9a0c1b2d4e-4242.sock
+func (files autonomousWatcherFiles) liveSocketPath(claudePID int) string {
+	return filepath.Join(files.socketDirectory, liveSocketName(files.installationID, claudePID))
 }
 
 // newAutonomousWatcherFiles derives the watcher files for one installation.
@@ -32,7 +48,8 @@ type autonomousWatcherFiles struct {
 // deadlines and provider sessions still load.
 //
 // Example: <cache>/agent-relay/watcher/<id>.lock, <id>.lock.json,
-// <id>.lock.json.sessions.json, <id>.turns.json, <id>.working-session.json
+// <id>.lock.json.sessions.json, <id>.turns.json, <id>.working-session.json,
+// <id>.live-session.json
 func newAutonomousWatcherFiles(directory, installationID string) autonomousWatcherFiles {
 	lockPath := filepath.Join(directory, installationID+".lock")
 	return autonomousWatcherFiles{
@@ -41,11 +58,15 @@ func newAutonomousWatcherFiles(directory, installationID string) autonomousWatch
 		sessionPath:        lockPath + ".json.sessions.json",
 		journalPath:        filepath.Join(directory, installationID+".turns.json"),
 		workingSessionPath: filepath.Join(directory, installationID+".working-session.json"),
+		liveSessionPath:    filepath.Join(directory, installationID+".live-session.json"),
+		socketDirectory:    liveSocketDirectory(os.Getenv(runtimeDirectoryVariable), directory),
+		installationID:     installationID,
 	}
 }
 
 // prepareAutonomousWatcherFiles derives the installation's watcher files in
-// the user cache directory and creates their owner-only directory.
+// the user cache directory, creates their directory, and refuses it unless
+// it is the current user's own 0700 directory (a looser one is tightened).
 func prepareAutonomousWatcherFiles(installationID string) (autonomousWatcherFiles, error) {
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
@@ -55,7 +76,7 @@ func prepareAutonomousWatcherFiles(installationID string) (autonomousWatcherFile
 	if err := os.MkdirAll(filepath.Dir(files.lockPath), 0700); err != nil {
 		return files, fmt.Errorf("create autonomous watcher directory: %w", err)
 	}
-	return files, nil
+	return files, secureWatcherDirectory(filepath.Dir(files.lockPath))
 }
 
 // systemClock is the production [replydelivery.Clock].
@@ -69,8 +90,9 @@ func (systemClock) Now() time.Time { return time.Now() }
 // secure forwarding server; the bridge already carries the restored
 // provider sessions.
 func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBridge, files autonomousWatcherFiles) (*replydelivery.ReplyDelivery, error) {
+	listing := inboxListingFor(bridge)
 	ports := replydelivery.ReplyDeliveryPorts{
-		Inbox:        newSecureRelayInbox(session),
+		Inbox:        newSecureRelayInbox(session, listing),
 		Reachability: newChildBridgeProbe(newChildBridgeCommand(bridge)),
 		Launcher:     newProviderTurnLauncher(bridge),
 		State:        newJSONDeliveryState(files.statePath),
@@ -78,19 +100,20 @@ func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBri
 		Clock:        systemClock{},
 		Sessions:     newProviderSessionGuard(bridge),
 	}
-	return replydelivery.NewReplyDelivery(withWorkingSessionPorts(ports, bridge, files))
+	ports = withLiveDeliveryPorts(withWorkingSessionPorts(ports, bridge, files, listing), bridge, files, listing)
+	return replydelivery.NewReplyDelivery(ports)
 }
 
 // withWorkingSessionPorts adds the working-session ports only when the user
 // enabled replies from the working session. The forker is added only for
 // providers with a locked-down fork adapter (Claude), so others fall back to
 // fresh turns.
-func withWorkingSessionPorts(ports replydelivery.ReplyDeliveryPorts, bridge autonomousBridge, files autonomousWatcherFiles) replydelivery.ReplyDeliveryPorts {
+func withWorkingSessionPorts(ports replydelivery.ReplyDeliveryPorts, bridge autonomousBridge, files autonomousWatcherFiles, listing *inboxListing) replydelivery.ReplyDeliveryPorts {
 	if !bridge.replyFromWorkingSession {
 		return ports
 	}
 	ports.WorkingSessions = newWorkingSessionFile(files.workingSessionPath, bridge.client)
-	ports.Membership = bridge.membership
+	ports = withSenderProof(ports, bridge, listing)
 	if forker, supported := newWorkingSessionForkLauncher(bridge); supported {
 		ports.Forker = forker
 	}

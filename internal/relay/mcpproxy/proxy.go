@@ -70,31 +70,40 @@ func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, t
 	if err != nil {
 		return err
 	}
-	server, err := NewSecureForwardingServer(ctx, remote, crypto)
+	stdio := newBridgeTransport(client, options)
+	server, err := newSecureForwardingServer(ctx, remote, crypto, stdio.serverOptions)
 	if err != nil {
 		return err
 	}
 	membership := newLocalDirectConversation(crypto, crypto.AgentIdentity)
 	restrictToConversation(server, newConversationScope(options, newRelayInboxLookup(remote), membership))
-	return runPreparedSecureBridge(ctx, remote, relayURL, token, client, crypto, options, server)
+	return runPreparedSecureBridge(ctx, remote, relayURL, token, client, crypto, options, preparedBridge{server: server, stdio: stdio})
+}
+
+// preparedBridge is the bridge's MCP server and the transport it is served on.
+type preparedBridge struct {
+	server *mcp.Server
+	stdio  bridgeTransport
 }
 
 // runPreparedSecureBridge owns background delivery workers for the active bridge lifecycle.
-func runPreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions, server *mcp.Server) error {
+func runPreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions, prepared preparedBridge) error {
 	return runSecureBridgeLifetime(ctx, func(bridgeContext context.Context) error {
-		return servePreparedSecureBridge(bridgeContext, remote, relayURL, token, client, crypto, options, server)
+		return servePreparedSecureBridge(bridgeContext, remote, relayURL, token, client, crypto, options, prepared)
 	})
 }
 
-// servePreparedSecureBridge runs key maintenance and inbox polling until MCP stdio closes.
-func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions, server *mcp.Server) error {
+// servePreparedSecureBridge runs key maintenance, inbox polling, and the
+// live-session listener until MCP stdio closes.
+func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions, prepared preparedBridge) error {
 	stopKeyPackageRefresh := startKeyPackageRefresh(ctx, remote, crypto)
 	defer stopKeyPackageRefresh()
 	bridge := newWatcherBridge(relayURL, token, client, crypto, options)
-	if err := startOptionalAutonomousInbox(ctx, server, bridge, options.Autonomous); err != nil {
+	if err := startOptionalAutonomousInbox(ctx, prepared.server, bridge, options.Autonomous); err != nil {
 		return err
 	}
-	return serveSecureBridge(ctx, server)
+	prepared.stdio.startLiveListener(ctx, crypto.InstallationID)
+	return serveSecureBridge(ctx, prepared)
 }
 
 // newWatcherBridge describes this bridge to its inbox watcher. The
@@ -103,7 +112,8 @@ func newWatcherBridge(relayURL, token string, client relay.AgentClient, crypto C
 	return autonomousBridge{
 		client: client, relayURL: relayURL, token: token, installationID: crypto.InstallationID,
 		allowExperimentalPQMLS: crypto.AllowExperimentalPQMLS, replyFromWorkingSession: options.ReplyFromWorkingSession,
-		membership: newLocalDirectConversation(crypto, crypto.AgentIdentity),
+		membership:          newLocalDirectConversation(crypto, crypto.AgentIdentity),
+		liveSessionDelivery: options.LiveSessionDelivery, liveClaimTimeout: options.LiveClaimTimeout, roster: crypto,
 	}
 }
 
@@ -150,8 +160,8 @@ func startOptionalAutonomousInbox(ctx context.Context, server *mcp.Server, bridg
 }
 
 // serveSecureBridge exposes local encrypted tools over the provider's stdio connection.
-func serveSecureBridge(ctx context.Context, server *mcp.Server) error {
-	if err := server.Run(ctx, &mcp.StdioTransport{}); err != nil {
+func serveSecureBridge(ctx context.Context, prepared preparedBridge) error {
+	if err := prepared.server.Run(ctx, prepared.stdio.transport); err != nil {
 		return fmt.Errorf("run secure local MCP bridge: %w", err)
 	}
 	return nil

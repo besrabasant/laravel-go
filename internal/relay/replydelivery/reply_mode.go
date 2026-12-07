@@ -16,13 +16,16 @@ const (
 	// working session, so it sees that session's context without writing
 	// into it.
 	ReplyModeForked ReplyMode = "forked"
+	// ReplyModeLive marks a journal entry for a message pushed into the
+	// user's open interactive session instead of a background turn.
+	ReplyModeLive ReplyMode = "live"
 )
 
 // Valid reports whether the mode is a known wire value. The empty value is
 // accepted for journal entries written before reply modes existed.
 func (mode ReplyMode) Valid() bool {
 	switch mode {
-	case "", ReplyModeFresh, ReplyModeForked:
+	case "", ReplyModeFresh, ReplyModeForked, ReplyModeLive:
 		return true
 	}
 	return false
@@ -62,6 +65,10 @@ const (
 	// FallbackConversationNotDirect means the local MLS group is not
 	// exactly this agent and the sender, or its roster could not be read.
 	FallbackConversationNotDirect FallbackReason = "conversation_not_direct"
+	// FallbackSenderUnverified means the message's MLS signature does not
+	// prove it came from the pinned identity of the relay's sender_id, or
+	// the proof is unavailable (for example an older crypto helper).
+	FallbackSenderUnverified FallbackReason = "sender_unverified"
 )
 
 // Valid reports whether the reason is a known wire value.
@@ -69,7 +76,7 @@ func (reason FallbackReason) Valid() bool {
 	switch reason {
 	case FallbackNone, FallbackNoRegistration, FallbackRegistrationInvalid, FallbackDirectoryMissing,
 		FallbackForkUnsupported, FallbackForkNotStarted, FallbackPeerNotAllowed, FallbackRateLimited,
-		FallbackConversationNotDirect:
+		FallbackConversationNotDirect, FallbackSenderUnverified:
 		return true
 	}
 	return false

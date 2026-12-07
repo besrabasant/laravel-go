@@ -20,6 +20,7 @@ use tls_codec::{Deserialize, Serialize as TlsSerialize};
 
 mod application_outbox;
 mod groups;
+mod message_sender;
 mod outbox;
 mod receipts;
 mod roster;
@@ -35,6 +36,7 @@ pub use groups::{
     pinned_peer_identity, prepare_group_invitation, prepare_peer_inspection,
     rotate_peer_identity_pin,
 };
+pub use message_sender::{AuthenticatedMessage, MessageSender};
 pub use outbox::LifecycleOutboxEntry;
 pub use roster::group_member_identities;
 pub use secrets::{
@@ -448,6 +450,16 @@ pub fn decrypt_application_message<Provider: OpenMlsProvider>(
     provider: &Provider,
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, MessageError> {
+    decrypt_authenticated_message(group, provider, ciphertext).map(|message| message.plaintext)
+}
+
+/// Decrypt one application message and return it with the group member whose
+/// MLS signature authenticated it.
+pub fn decrypt_authenticated_message<Provider: OpenMlsProvider>(
+    group: &mut MlsGroup,
+    provider: &Provider,
+    ciphertext: &[u8],
+) -> Result<AuthenticatedMessage, MessageError> {
     let message = MlsMessageIn::tls_deserialize_exact(ciphertext)
         .map_err(|error| MessageError::Decode(error.to_string()))?;
     let protocol_message = message
@@ -456,9 +468,12 @@ pub fn decrypt_application_message<Provider: OpenMlsProvider>(
     let processed = group
         .process_message(provider, protocol_message)
         .map_err(|error| MessageError::Process(error.to_string()))?;
-
+    let sender = message_sender::processed_sender(group, &processed);
     match processed.into_content() {
-        ProcessedMessageContent::ApplicationMessage(message) => Ok(message.into_bytes()),
+        ProcessedMessageContent::ApplicationMessage(message) => Ok(AuthenticatedMessage {
+            plaintext: message.into_bytes(),
+            sender,
+        }),
         _ => Err(MessageError::NotApplicationMessage),
     }
 }
@@ -470,44 +485,95 @@ pub fn decrypt_application_message_once(
     conversation_id: u64,
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, MessageError> {
+    decrypt_authenticated_message_once(provider, message_id, conversation_id, ciphertext)
+        .map(|message| message.plaintext)
+}
+
+/// Decrypt one relay message once, like [`decrypt_application_message_once`],
+/// and also return its MLS-authenticated sender. A redelivered message reports
+/// the sender recorded with its receipt, or `None` when an older helper stored
+/// the receipt without one.
+pub fn decrypt_authenticated_message_once(
+    provider: &EncryptedMlsProvider,
+    message_id: i64,
+    conversation_id: u64,
+    ciphertext: &[u8],
+) -> Result<AuthenticatedMessage, MessageError> {
     if message_id <= 0 {
         return Err(MessageError::InvalidMessageId);
     }
     let transaction = provider
         .unchecked_transaction()
         .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
-    if let Some(receipt) = receipts::find(&transaction, message_id)
+    let message = match receipts::find(&transaction, message_id)
         .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?
     {
-        if receipt.conversation_id != conversation_id as i64
-            || receipt.kind != "application"
-            || receipt.payload_hash != receipts::payload_hash(ciphertext)
-        {
-            return Err(MessageError::ReceiptConflict);
-        }
-        let plaintext = receipt.plaintext.ok_or(MessageError::ReceiptConflict)?;
-        transaction
-            .commit()
-            .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
-        return Ok(plaintext);
-    }
+        Some(receipt) => redelivered_message(
+            &transaction,
+            receipt,
+            message_id,
+            conversation_id,
+            ciphertext,
+        )?,
+        None => first_delivery(
+            provider,
+            &transaction,
+            message_id,
+            conversation_id,
+            ciphertext,
+        )?,
+    };
+    transaction
+        .commit()
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+    Ok(message)
+}
 
+/// Returns the stored plaintext and sender of a message already received once.
+fn redelivered_message(
+    transaction: &rusqlite::Transaction<'_>,
+    receipt: receipts::MessageReceipt,
+    message_id: i64,
+    conversation_id: u64,
+    ciphertext: &[u8],
+) -> Result<AuthenticatedMessage, MessageError> {
+    if receipt.conversation_id != conversation_id as i64
+        || receipt.kind != "application"
+        || receipt.payload_hash != receipts::payload_hash(ciphertext)
+    {
+        return Err(MessageError::ReceiptConflict);
+    }
+    let plaintext = receipt.plaintext.ok_or(MessageError::ReceiptConflict)?;
+    let sender = message_sender::find(transaction, message_id)
+        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+    Ok(AuthenticatedMessage { plaintext, sender })
+}
+
+/// Decrypts a message for the first time and stores its receipt and sender.
+fn first_delivery(
+    provider: &EncryptedMlsProvider,
+    transaction: &rusqlite::Transaction<'_>,
+    message_id: i64,
+    conversation_id: u64,
+    ciphertext: &[u8],
+) -> Result<AuthenticatedMessage, MessageError> {
     let mut group = load_conversation_group(provider, conversation_id)
         .map_err(|error| MessageError::Process(error.to_string()))?;
-    let plaintext = decrypt_application_message(&mut group, provider, ciphertext)?;
+    let message = decrypt_authenticated_message(&mut group, provider, ciphertext)?;
     receipts::store(
-        &transaction,
+        transaction,
         message_id,
         conversation_id,
         "application",
         ciphertext,
-        Some(&plaintext),
+        Some(&message.plaintext),
     )
     .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
-    transaction
-        .commit()
-        .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
-    Ok(plaintext)
+    if let Some(sender) = &message.sender {
+        message_sender::store(transaction, message_id, sender)
+            .map_err(|error| MessageError::ReceiptStorage(error.to_string()))?;
+    }
+    Ok(message)
 }
 
 /// Cache a locally sent MLS application message after the relay assigns its message ID.
@@ -840,6 +906,11 @@ impl EncryptedMlsProvider {
                 payload_hash BLOB NOT NULL,
                 plaintext BLOB,
                 acknowledged INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS agent_relay_message_senders (
+                message_id INTEGER PRIMARY KEY,
+                identity TEXT NOT NULL CHECK (length(identity) > 0),
+                fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 64)
             );
             CREATE TABLE IF NOT EXISTS agent_relay_invitation_operations (
                 conversation_id INTEGER NOT NULL,

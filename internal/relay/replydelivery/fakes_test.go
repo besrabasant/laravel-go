@@ -13,6 +13,9 @@ import (
 // launcher acknowledges it, mirroring the relay's acknowledge_message tool.
 type fakeInbox struct {
 	pending []Message
+	// beforeListing, when set, runs before each listing, so a test can
+	// acknowledge a message the way the user's open session would.
+	beforeListing func()
 	// failVerification makes every listing after the first fail, as when
 	// the relay drops during a turn.
 	failVerification bool
@@ -23,6 +26,9 @@ type fakeInbox struct {
 // verification failure.
 func (inbox *fakeInbox) PendingMessages(context.Context) ([]Message, error) {
 	inbox.listings++
+	if inbox.beforeListing != nil {
+		inbox.beforeListing()
+	}
 	if inbox.failVerification && inbox.listings > 1 {
 		return nil, errors.New("relay inbox unreachable")
 	}
@@ -72,10 +78,12 @@ func (launcher *fakeLauncher) LaunchTurn(_ context.Context, turn FreshTurn) erro
 	return launcher.err
 }
 
-// fakeState keeps the schedule in memory and counts saves.
+// fakeState keeps the schedule in memory and counts saves; with failNextSave
+// set the next save fails once and stores nothing.
 type fakeState struct {
-	schedule DeliverySchedule
-	saves    int
+	schedule     DeliverySchedule
+	saves        int
+	failNextSave bool
 }
 
 // LoadSchedule returns the preset schedule.
@@ -84,6 +92,10 @@ func (state *fakeState) LoadSchedule() (DeliverySchedule, error) { return state.
 // SaveSchedule stores a copy so later core mutations do not leak into it.
 func (state *fakeState) SaveSchedule(schedule DeliverySchedule) error {
 	state.saves++
+	if state.failNextSave {
+		state.failNextSave = false
+		return errStateDiskFull
+	}
 	state.schedule = DeliverySchedule{}
 	for id, record := range schedule {
 		state.schedule[id] = record
@@ -120,6 +132,9 @@ type deliveryHarness struct {
 	workingSessions WorkingSessions
 	forker          WorkingSessionForker
 	membership      *fakeMembership
+	senders         *fakeSenders
+	// live stays nil unless a test enables live-session delivery.
+	live *LiveDeliveryPorts
 }
 
 // allowedPeer is the sender of the harness message and the peer named in
@@ -145,7 +160,16 @@ func (harness *deliveryHarness) ports() ReplyDeliveryPorts {
 		State: harness.state, Journal: harness.journal, Clock: harness.clock,
 		Sessions:        harness.sessions,
 		WorkingSessions: harness.workingSessions, Forker: harness.forker, Membership: harness.membershipPort(),
+		Senders: harness.sendersPort(), Live: harness.live,
 	}
+}
+
+// sendersPort returns the fake as a port, or nil when none is wired.
+func (harness *deliveryHarness) sendersPort() SenderAuthentication {
+	if harness.senders == nil {
+		return nil
+	}
+	return harness.senders
 }
 
 // membershipPort returns the fake as a port, or nil when none is wired, so a

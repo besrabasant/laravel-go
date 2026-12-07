@@ -97,7 +97,7 @@ func TestFailedSessionPersistenceDoesNotPublishUnstoredThread(t *testing.T) {
 // TestAutonomousPromptCarriesOnlyRelayIdentifiers protects message plaintext from argv.
 func TestAutonomousPromptCarriesOnlyRelayIdentifiers(t *testing.T) {
 	prompt := autonomousPrompt(autonomousMessage{ID: 41, ConversationID: 9})
-	assertAutonomousPrompt(t, prompt, "message 41", "conversation 9", "untrusted", "relay-auto-reply-41", "human-readable summary", "Do not include relay message or conversation IDs")
+	assertAutonomousPrompt(t, prompt, "message 41", "conversation 9", "untrusted", "relay-auto-reply-41", "human-readable summary", "Do not include relay message or conversation IDs", "no longer lists that message")
 }
 
 // TestAntigravityRuntimeResumesConversation checks the local CLI's restricted tool policy.

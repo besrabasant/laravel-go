@@ -128,7 +128,31 @@ func (helper CryptoHelper) CacheSentMessage(ctx context.Context, conversationID,
 	return err
 }
 
-// Decrypt authenticates and opens one peer application message in its MLS group.
-func (helper CryptoHelper) Decrypt(ctx context.Context, conversationID, messageID int64, ciphertext []byte) ([]byte, error) {
-	return helper.run(ctx, []string{"decrypt-message-stdin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(messageID, 10)}, ciphertext)
+// Decrypt authenticates and opens one peer application message in its MLS
+// group. The sender is empty when the helper predates sender proofs, so
+// callers that need it fail closed.
+func (helper CryptoHelper) Decrypt(ctx context.Context, conversationID, messageID int64, ciphertext []byte) (DecryptedMessage, error) {
+	output, err := helper.runRaw(ctx, []string{"decrypt-message-stdin", helper.InstallationID, helper.DatabasePath, strconv.FormatInt(conversationID, 10), strconv.FormatInt(messageID, 10)}, ciphertext)
+	if err != nil {
+		return DecryptedMessage{}, err
+	}
+	return decodeDecryptedMessage(output)
+}
+
+// decodeDecryptedMessage reads the helper's plaintext and optional sender.
+//
+// Example: {"value_hex":"6869","sender_identity":"codex:alice","sender_fingerprint":"ab…"}
+func decodeDecryptedMessage(output []byte) (DecryptedMessage, error) {
+	plaintext, err := decodeHexOperationResult(output)
+	if err != nil {
+		return DecryptedMessage{}, err
+	}
+	var sender struct {
+		Identity    string `json:"sender_identity"`
+		Fingerprint string `json:"sender_fingerprint"`
+	}
+	if err := json.Unmarshal(output, &sender); err != nil {
+		return DecryptedMessage{}, fmt.Errorf("decode local MLS sender: %w", err)
+	}
+	return DecryptedMessage{Plaintext: plaintext, Sender: MLSSender(sender)}, nil
 }

@@ -29,6 +29,9 @@ type TurnRecord struct {
 	// Fallback is why a fresh turn ran although working-session replies are
 	// enabled; [FallbackNone] otherwise.
 	Fallback FallbackReason
+	// LiveFallback is why a background turn ran although live-session
+	// delivery is enabled; [LiveFallbackNone] otherwise.
+	LiveFallback LiveFallbackReason
 	// BridgeError is the reachability failure that stopped the attempt
 	// before a model turn, empty otherwise. The probe runs only MCP
 	// initialize, so it cannot contain message text.

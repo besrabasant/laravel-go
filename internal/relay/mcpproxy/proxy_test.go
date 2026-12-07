@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package mcpproxy
 
 import (
@@ -406,8 +409,8 @@ func (fakeMLSClient) RotateIdentity(context.Context) (IdentityRotation, error) {
 }
 func (fakeMLSClient) CompleteIdentityRotation(context.Context, string) error { return nil }
 
-func (fakeMLSClient) Decrypt(_ context.Context, _, _ int64, ciphertext []byte) ([]byte, error) {
-	return []byte("decrypted:" + string(ciphertext)), nil
+func (fakeMLSClient) Decrypt(_ context.Context, _, _ int64, ciphertext []byte) (DecryptedMessage, error) {
+	return DecryptedMessage{Plaintext: []byte("decrypted:" + string(ciphertext))}, nil
 }
 
 func (fakeMLSClient) PrepareInvite(context.Context, int64, int64) (string, bool, error) {
@@ -475,8 +478,8 @@ func (client *lifecycleMLSClient) RotateIdentity(context.Context) (IdentityRotat
 }
 func (client *lifecycleMLSClient) CompleteIdentityRotation(context.Context, string) error { return nil }
 
-func (client *lifecycleMLSClient) Decrypt(_ context.Context, _, _ int64, ciphertext []byte) ([]byte, error) {
-	return append([]byte("clear:"), ciphertext...), nil
+func (client *lifecycleMLSClient) Decrypt(_ context.Context, _, _ int64, ciphertext []byte) (DecryptedMessage, error) {
+	return DecryptedMessage{Plaintext: append([]byte("clear:"), ciphertext...)}, nil
 }
 
 func (client *lifecycleMLSClient) PrepareInvite(context.Context, int64, int64) (string, bool, error) {
@@ -997,8 +1000,8 @@ func TestSecureBridgeRefusesLegacyPlaintextInboxMessages(t *testing.T) {
 
 type replayErrorMLSClient struct{ fakeMLSClient }
 
-func (replayErrorMLSClient) Decrypt(context.Context, int64, int64, []byte) ([]byte, error) {
-	return nil, errors.New("MLS generation is too old")
+func (replayErrorMLSClient) Decrypt(context.Context, int64, int64, []byte) (DecryptedMessage, error) {
+	return DecryptedMessage{}, errors.New("MLS generation is too old")
 }
 
 func TestSecureBridgeKeepsHistoryReadableWhenLegacySentCiphertextCannotBeReplayed(t *testing.T) {

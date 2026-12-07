@@ -52,20 +52,27 @@ type recoverMissedCommitInput struct {
 
 // NewForwardingServer exposes relay MCP tools without local MLS interception.
 func NewForwardingServer(ctx context.Context, remote *mcp.ClientSession) (*mcp.Server, error) {
-	return newForwardingServer(ctx, remote, nil)
+	return newForwardingServer(ctx, remote, nil, plainServerOptions)
 }
 
 // NewSecureForwardingServer exposes relay MCP tools with local MLS protection.
 func NewSecureForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) (*mcp.Server, error) {
+	return newSecureForwardingServer(ctx, remote, crypto, plainServerOptions)
+}
+
+// newSecureForwardingServer is [NewSecureForwardingServer] with server
+// options adjusted by serverOptions, for example to declare the Claude
+// channel capability.
+func newSecureForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, serverOptions func(mcp.ServerOptions) mcp.ServerOptions) (*mcp.Server, error) {
 	if crypto == nil {
 		return nil, fmt.Errorf("secure relay bridge requires an MLS client")
 	}
-	return newForwardingServer(ctx, remote, crypto)
+	return newForwardingServer(ctx, remote, crypto, serverOptions)
 }
 
 // newForwardingServer builds a proxy server and registers the selected tool groups.
-func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient) (*mcp.Server, error) {
-	server := newRelayMCPServer(remote)
+func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, serverOptions func(mcp.ServerOptions) mcp.ServerOptions) (*mcp.Server, error) {
+	server := newRelayMCPServer(remote, serverOptions)
 	lock := &sync.Mutex{}
 	registered, err := registerRemoteTools(ctx, server, remote, crypto, lock)
 	if err != nil {
@@ -78,11 +85,12 @@ func newForwardingServer(ctx context.Context, remote *mcp.ClientSession, crypto 
 }
 
 // newRelayMCPServer retains the relay's advertised identity and instructions.
-func newRelayMCPServer(remote *mcp.ClientSession) *mcp.Server {
+func newRelayMCPServer(remote *mcp.ClientSession, serverOptions func(mcp.ServerOptions) mcp.ServerOptions) *mcp.Server {
 	info := remote.InitializeResult()
 	version := relayServerVersion(info.ServerInfo)
 	implementation := &mcp.Implementation{Name: "agent-relay", Title: "Agent Relay", Description: "Durable conversations between coding agents", Version: version}
-	return mcp.NewServer(implementation, &mcp.ServerOptions{Instructions: info.Instructions})
+	options := serverOptions(mcp.ServerOptions{Instructions: info.Instructions})
+	return mcp.NewServer(implementation, &options)
 }
 
 // relayServerVersion returns a stable fallback when the relay omits its version.

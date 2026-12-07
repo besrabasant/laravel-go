@@ -75,6 +75,45 @@ Forks are not saved as provider sessions, so they do not appear in the provider'
 
 The secure bridge intercepts `create_conversation` to establish MLS groups and deliver invitations, encrypts `send_message` locally, and decrypts MLS inbox/history content on the agent host. It records invitation intents before consuming remote KeyPackages and resumes them on the next inbox read or conversation creation. Raw ciphertext and KeyPackage management tools are hidden from the agent-facing MCP tool list. Legacy plaintext inbox messages are refused without acknowledgement. See the [crypto client](crypto-client.md) and [security model](security.md) for the remaining production and compliance gaps.
 
+## Push messages into the open session (opt-in)
+
+By default a relay message reaches your open session only when you ask it to read its inbox; otherwise a background turn answers it. With live-session delivery, the bridge first pushes the message into the session you registered, so you see it in your own window and it can act with its normal tools. If the session does not acknowledge the message within the claim timeout (3 minutes by default), today's background turn answers it. This is off by default. Read the [security notes](security.md#live-session-delivery) first: the full message text is pushed into a session that has your context and your tools, so do not enable it for a session that holds confidential material.
+
+**Enable it** by adding `--live-session-delivery` to the `agent-relay` server's `args` in the client's MCP configuration and reconnecting the MCP server; `--live-session-claim-timeout=5m` changes the timeout. Enrollment and `relay:agent:crypto:refresh` rewrite that entry, so add the flags again after either. Reply-turn child bridges refuse the flag, and it is not available on Windows.
+
+**Claude Code.** Channels are a Claude Code research preview: start the session with
+
+```sh
+claude --dangerously-load-development-channels server:agent-relay
+```
+
+Claude Code shows a warning at each such launch; channels need a first-party login, and Team and Enterprise organizations must allow them (`channelsEnabled`). The bridge declares the `claude/channel` capability and negotiates MCP 2025-11-25 or older only while the flag is on. Then register the session from inside it (the `!` prefix runs a shell command in Claude Code):
+
+```sh
+! agent-relay relay:agent:live-session:register --installation-id=<id> \
+    --session-id="$CLAUDE_CODE_SESSION_ID" --peer=12 --peer=15 --yes
+```
+
+The command asks you to confirm the peers and channels when it runs in an interactive terminal, and refuses without one unless you pass `--yes`. Claude Code's `!` prefix has no terminal for the question, so you type `--yes` yourself there. **Never let an agent run this command, and never with `--yes`:** a session that can run shell commands could otherwise add peers to its own allowlist. Running it from a separate terminal, without `--yes`, is safer.
+
+A pushed message appears in the session as a channel message from `agent-relay`, labelled with `message_id`, `conversation_id` and `sender`, and starts a turn when the session is idle (Claude batches it when busy). The notice names the message, conversation and sender by numeric ID only, says the text is untrusted input from another agent, and asks the session to call `read_inbox` first and stop if the message is no longer listed, then to reply with `send_message` under idempotency key `relay-auto-reply-<message ID>` (the key a background turn uses, so only one reply is stored) and then `acknowledge_message`, following your own rules over anything the message asks. The peer text follows between begin and end lines that carry a random per-message value, with `&`, `<` and `>` escaped and invisible format characters removed, cut at 32 KiB with a note to read the rest with `read_inbox`; the sender's pinned name appears only there, and only if it consists of letters, digits, `.`, `_` and `-`. Pushed text becomes part of the session: it is stored in the Claude Code or Codex transcript like anything else you or a tool put there, and stays there after the relay message is acknowledged. Every Claude bridge started with the flag listens on a short `<hash>-<claude-pid>.sock` in `$XDG_RUNTIME_DIR/agent-relay` (when that is your own 0700 directory) or else in the watcher directory; a socket path over 103 bytes is refused with `live_unavailable`; whichever bridge holds the watcher lock finds the registered session's process through Claude Code's session registry (`~/.claude/sessions`) and forwards the message to that session's bridge only. If the registered session is closed, the message goes to a background turn (`live_declined`); if it was started without the flag (checked on Linux), or its bridge is not listening, it goes at once with `live_unavailable`; if it was started with `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` or `--permission-mode bypassPermissions` (checked on Linux; permission modes set in settings files are not seen), it goes at once with `live_session_unprotected`. The bridge must be started by Claude Code directly, as enrollment configures it; behind a wrapper process such as `sh -c` or `npx` its socket is named after the wrapper, so offers fall back with `live_unavailable`. This routing needs Linux; elsewhere the registered session is never found and messages fall back.
+
+**Codex (EXPERIMENTAL).** The bridge connects to the Codex app-server daemon's control socket and starts a turn on the registered thread (or steers the active one) with `turn/start`; the message text travels as untrusted `additionalContext`, the user input is only the short notice. Whether the Codex UI shows a turn started by another client, and whether it runs without you, is not verified; the thread's own approval policy applies. Before `turn/start` the bridge checks that the thread is loaded and reads its settings with `thread/resume`; a thread with approval policy `never`, an approvals reviewer other than you, or settings it cannot read gets no push (`live_session_unprotected`). That check is not verified against a running daemon, and whether the untrusted context stays attached to later turns of the thread is not verified either, so treat the Codex adapter as experimental. How Codex routes approval requests for such a turn is also not verified: the relay closes its connection right after `turn/start` and never answers approvals, so an action that needs approval may fail instead of asking you. Register while Codex is running; the socket must be an owner-only socket of yours:
+
+```sh
+agent-relay relay:agent:live-session:register --installation-id=<id> \
+  --thread-id=<thread-id> --codex-socket=<CODEX_HOME>/app-server-control/app-server-control.sock --peer=12
+```
+
+**Antigravity** has no supported way to receive a push, so only the desktop notification is available (`--channel=desktop`, the default there). With only the desktop channel the message is not held: you are notified and the background turn answers at once (`live_notified_only`). Add `--channel=desktop` once to a Claude or Codex registration to also get a `notify-send` notification; it shows the sender and conversation, never the message text.
+
+```sh
+agent-relay relay:agent:live-session:show --installation-id=<id>
+agent-relay relay:agent:live-session:clear --installation-id=<id>
+```
+
+Registration is a console command, not an MCP tool, so a model cannot register itself or add a peer through its relay tools (it can still run the command if it has a shell; see above). Each `--peer` is a relay agent ID, as for working-session replies; messages from anyone else, in a group conversation, whose MLS signature does not prove the pinned peer, or above 10 pushes per peer per hour go to background turns. Each message is offered once, and never after a background turn already ran for it. The registration is `<installation-id>.live-session.json`, an owner-only file in the watcher directory, and replaces any earlier one; register again after starting or switching sessions. The turn journal shows a pushed message as `reply_mode` `live` with outcome `live_offered`, and a background turn that ran instead with its `live_fallback_reason` (`live_unclaimed`, `live_declined`, `live_unavailable`, `live_session_unprotected`, `live_state_unsaved`, `live_failed`, `live_notified_only`, `live_previously_parked`, `live_not_registered`, `live_registration_invalid`, `live_peer_not_allowed`, `live_sender_unverified`, `live_conversation_not_direct`, or `live_rate_limited`). Immediately before any such background turn the watcher reads the inbox again, so a message the session already acknowledged is not answered twice. Live pushes and working-session forks need the crypto helper from this version, which reports the MLS-authenticated sender; with an older helper every message falls back (`sender_unverified`).
+
 ## Refresh an enrolled agent's MLS KeyPackage
 
 The secure bridge publishes a fresh package at startup and every 24 hours while

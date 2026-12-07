@@ -23,7 +23,7 @@ func freshTurnChoice(reason FallbackReason) turnChoice {
 
 // chooseTurn forks the registered working session when the feature is
 // enabled, the provider can fork, a usable registration exists, the sender
-// is one of its allowed peers, the conversation is direct with that sender,
+// is one of its allowed peers and proven by the message's MLS signature, the conversation is direct with that sender,
 // and the sender is within its hourly fork budget. A fresh turn without a fallback reason is the configured mode, not
 // a fallback.
 func (delivery *ReplyDelivery) chooseTurn(ctx context.Context, message Message) turnChoice {
@@ -40,12 +40,15 @@ func (delivery *ReplyDelivery) chooseTurn(ctx context.Context, message Message) 
 	return delivery.choiceForSender(ctx, session, message)
 }
 
-// choiceForSender applies the per-peer opt-in, the direct-conversation
-// check, then the rate limit. Only a fork that will actually run uses the
+// choiceForSender applies the per-peer opt-in, the MLS proof of the sender,
+// the direct-conversation check, then the rate limit. Only a fork that will actually run uses the
 // sender's budget.
 func (delivery *ReplyDelivery) choiceForSender(ctx context.Context, session WorkingSession, message Message) turnChoice {
 	if !session.AllowedPeers.Contains(message.Sender) {
 		return freshTurnChoice(FallbackPeerNotAllowed)
+	}
+	if !delivery.senderProven(ctx, message) {
+		return freshTurnChoice(FallbackSenderUnverified)
 	}
 	if !delivery.directWithSender(ctx, message) {
 		return freshTurnChoice(FallbackConversationNotDirect)

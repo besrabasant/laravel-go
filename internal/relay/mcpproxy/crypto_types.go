@@ -48,7 +48,7 @@ type MLSClient interface {
 	EncryptApplicationMessage(context.Context, int64, string, []byte) (EncryptedApplicationMessage, error)
 	PendingApplicationMessages(context.Context) ([]ApplicationMessageDelivery, error)
 	CompleteApplicationMessage(context.Context, string, int64) error
-	Decrypt(context.Context, int64, int64, []byte) ([]byte, error)
+	Decrypt(context.Context, int64, int64, []byte) (DecryptedMessage, error)
 	PrepareInvite(context.Context, int64, int64) (string, bool, error)
 	Invite(context.Context, int64, int64, string, string, []byte) error
 	RemoveMember(context.Context, int64, int64, string) error
@@ -107,6 +107,28 @@ type IdentityRotation struct {
 	Fingerprint   string `json:"fingerprint"`
 	UpdatedGroups int    `json:"updated_groups"`
 	Resumed       bool   `json:"resumed"`
+}
+
+// MLSSender is the author of a decrypted message as proven by its MLS
+// signature: the signing leaf's credential identity (`<client>:<agent name>`)
+// and the SHA-256 fingerprint of its signing key, in pin form. The zero value
+// means the proof is unavailable, for example from an older helper or for a
+// receipt stored before senders were recorded; callers must fail closed.
+type MLSSender struct {
+	Identity    string
+	Fingerprint string
+}
+
+// Proven reports whether both parts of the proof are present.
+func (sender MLSSender) Proven() bool {
+	return sender.Identity != "" && sender.Fingerprint != ""
+}
+
+// DecryptedMessage is one opened application message and its MLS-proven
+// sender.
+type DecryptedMessage struct {
+	Plaintext []byte
+	Sender    MLSSender
 }
 
 // PinnedPeerIdentity holds the locally trusted name and fingerprint history for a peer.

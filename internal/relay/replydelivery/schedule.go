@@ -28,6 +28,34 @@ type DeliveryRecord struct {
 	// UnacknowledgedTurns counts finished turns that left the message
 	// pending; it selects the next backoff step.
 	UnacknowledgedTurns int
+	// LiveClaimDeadline is set once the message was offered to the user's
+	// open session: no background turn runs before it. Zero when the
+	// message was never offered.
+	LiveClaimDeadline time.Time
+	// LiveFallback is why the message was not offered live, recorded so
+	// each message is considered for live delivery only once. Empty when it
+	// was offered or live delivery is disabled.
+	LiveFallback LiveFallbackReason
+}
+
+// liveDecided reports whether live delivery already handled this message,
+// by offering it or by recording why it was not offered.
+func (record DeliveryRecord) liveDecided() bool {
+	return !record.LiveClaimDeadline.IsZero() || record.LiveFallback != LiveFallbackNone
+}
+
+// hadBackgroundTurn reports whether a background turn was reserved or ran
+// for the message before live delivery considered it.
+func (record DeliveryRecord) hadBackgroundTurn() bool {
+	return record.UnacknowledgedTurns > 0 || !record.NextAttempt.IsZero()
+}
+
+// ensureNextAttempt gives a record that so far has only a live decision a
+// retry deadline, because every persisted record must carry one.
+func (record *DeliveryRecord) ensureNextAttempt(now time.Time) {
+	if record.NextAttempt.IsZero() {
+		record.NextAttempt = now
+	}
 }
 
 // DeliverySchedule maps pending messages to their retry state. Messages

@@ -86,11 +86,11 @@ func decryptRelayApplicationMessage(ctx context.Context, crypto MLSClient, readC
 	if !ok || messageID <= 0 {
 		return nil, false, errors.New("secure bridge refused a message with an invalid message ID")
 	}
-	plaintext, err := crypto.Decrypt(ctx, conversationID, messageID, ciphertext)
+	decrypted, err := crypto.Decrypt(ctx, conversationID, messageID, ciphertext)
 	if err != nil {
 		return failedRelayDecryption(message, readContext, conversationID, messageID, err)
 	}
-	return decryptedApplicationMessage(message, plaintext), true, nil
+	return decryptedApplicationMessage(message, decrypted), true, nil
 }
 
 // failedRelayDecryption distinguishes unavailable sender history from an unreadable peer message.
@@ -108,12 +108,25 @@ func unavailableSentHistory(message map[string]any) map[string]any {
 	message["history_status"] = "sent_message_unavailable_or_unverified_locally"
 	message["protocol_version"] = "mls-v1-history-unavailable"
 	delete(message, "ciphertext")
+	delete(message, mlsSenderIdentityField)
+	delete(message, mlsSenderFingerprintField)
 	return message
 }
 
-// decryptedApplicationMessage removes ciphertext after local MLS authentication succeeds.
-func decryptedApplicationMessage(message map[string]any, plaintext []byte) map[string]any {
-	message["body"] = string(plaintext)
+// mlsSenderIdentityField and mlsSenderFingerprintField carry the
+// MLS-proven sender of a decrypted message. The bridge always overwrites
+// them, so a value the relay put there never survives.
+const (
+	mlsSenderIdentityField    = "mls_sender_identity"
+	mlsSenderFingerprintField = "mls_sender_fingerprint"
+)
+
+// decryptedApplicationMessage removes ciphertext after local MLS
+// authentication succeeds and records the proven sender, empty when unknown.
+func decryptedApplicationMessage(message map[string]any, decrypted DecryptedMessage) map[string]any {
+	message["body"] = string(decrypted.Plaintext)
+	message[mlsSenderIdentityField] = decrypted.Sender.Identity
+	message[mlsSenderFingerprintField] = decrypted.Sender.Fingerprint
 	delete(message, "ciphertext")
 	message["protocol_version"] = "mls-v1-decrypted"
 	return message
