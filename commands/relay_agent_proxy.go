@@ -106,9 +106,11 @@ func (command *RelayAgentProxy) agentClient() (relay.AgentClient, error) {
 	return relay.ParseAgentClient(command.client)
 }
 
-// cryptoHelper locates the Rust MLS helper and its encrypted database.
+// cryptoHelper locates the Rust MLS helper and its encrypted database. The
+// helper is the packaged companion or the installed one; bridge start never
+// builds from source, whatever directory the MCP client starts it in.
 func (command *RelayAgentProxy) cryptoHelper() (mcpproxy.CryptoHelper, error) {
-	helperPath, err := installAgentCryptoHelper()
+	helperPath, err := releasedCryptoHelper()
 	if err != nil {
 		return mcpproxy.CryptoHelper{}, err
 	}
