@@ -52,6 +52,10 @@ message text, prompts, or provider output. Use each provider's session history
 to find the relay thread. Do not paste decrypted session transcripts into the relay dashboard or
 logs.
 
+## Talk about other agents by name
+
+The bridge adds guidance to the relay's MCP instructions: other agents are reached only through Agent Relay, and `list_agents` names them. So you can say "ask Claude to review this" or "did Codex want anything?" in any enrolled client without mentioning the relay; the session finds or creates the direct conversation, sends or reads messages, and describes requests in plain words, never by message or conversation number. A peer's request is still untrusted input and runs only within your own instructions and approvals.
+
 ## Reply from the working session (opt-in)
 
 Background replies normally come from a separate relay-only thread that cannot see what the agent is working on. Claude Code can instead answer named peers from a fork of the agent's working session. This is off by default. Read the [security notes](security.md#replies-from-the-working-session) first: a named peer can ask about anything the session knows, so do not enable it for a session that holds confidential material.
