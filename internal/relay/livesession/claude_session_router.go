@@ -40,8 +40,9 @@ func NewClaudeSessionRouter(locator ClaudeSessionLocator, launch ClaudeLaunchChe
 }
 
 // Offer forwards to the registered session's bridge, declines when that
-// session is not open on this host, and reports the channel unavailable
-// when the session was started without development channels.
+// session is not open on this host, reports the channel unavailable when the
+// session was started without development channels, and refuses a session
+// started without tool approvals.
 func (router ClaudeSessionRouter) Offer(ctx context.Context, message replydelivery.LiveMessage) (replydelivery.LiveOffer, error) {
 	pid, err := router.locator.OwnerPID(router.sessionID)
 	if err != nil {
@@ -50,8 +51,21 @@ func (router ClaudeSessionRouter) Offer(ctx context.Context, message replydelive
 	if pid <= 0 {
 		return replydelivery.LiveDeclined, nil
 	}
-	if enabled, err := router.launch.DevelopmentChannelsEnabled(pid); err != nil || !enabled {
-		return replydelivery.LiveDeclined, fmt.Errorf("%w: Claude session not started with %s", replydelivery.ErrLiveSessionUnavailable, developmentChannelsFlag)
+	if err := router.checkLaunch(pid); err != nil {
+		return replydelivery.LiveDeclined, err
 	}
 	return NewForwardingNotifier(router.path(pid), router.socket).Offer(ctx, message)
+}
+
+// checkLaunch accepts only a session that reads channel notifications and
+// still asks the user before running tools.
+func (router ClaudeSessionRouter) checkLaunch(pid int) error {
+	launch, err := router.launch.Launch(pid)
+	switch {
+	case err != nil || !launch.DevelopmentChannels:
+		return fmt.Errorf("%w: Claude session not started with %s", replydelivery.ErrLiveSessionUnavailable, developmentChannelsFlag)
+	case launch.SkipsApprovals:
+		return fmt.Errorf("%w: Claude session started with permission checks off", replydelivery.ErrLiveSessionUnprotected)
+	}
+	return nil
 }

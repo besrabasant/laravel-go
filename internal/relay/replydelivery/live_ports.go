@@ -31,6 +31,12 @@ var ErrLiveOfferNotSent = errors.New("live offer was not sent")
 // ([LiveFallbackUnavailable]).
 var ErrLiveSessionUnavailable = errors.New("live session channel is unavailable")
 
+// ErrLiveSessionUnprotected marks a notifier error for a registered session
+// that runs its actions without the user's approval, or whose approval
+// setting could not be confirmed; nothing was sent
+// ([LiveFallbackUnprotected]).
+var ErrLiveSessionUnprotected = errors.New("live session runs without user approvals")
+
 // LiveSessionNotifier offers one relay message to the user's open
 // interactive session (Claude Code channel, Codex app-server thread, or a
 // desktop notification). It is consumer-defined and deliberately small: the
@@ -40,8 +46,9 @@ var ErrLiveSessionUnavailable = errors.New("live session channel is unavailable"
 // no delivery acknowledgement, so the core still waits for the relay
 // acknowledgement and falls back after the claim timeout. [LiveDeclined]
 // means no session could take it now, and [LiveNotifiedOnly] that only the
-// user was notified. An error wrapping [ErrLiveOfferNotSent] or
-// [ErrLiveSessionUnavailable] is treated like a decline; any other error is
+// user was notified. An error wrapping [ErrLiveOfferNotSent],
+// [ErrLiveSessionUnavailable], or [ErrLiveSessionUnprotected] is treated
+// like a decline; any other error is
 // treated as a possible delivery.
 // Adapters must never write message text to logs or local records.
 type LiveSessionNotifier interface {

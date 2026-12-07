@@ -135,6 +135,8 @@ func offerFallback(offer LiveOffer, err error, id MessageID) LiveFallbackReason 
 	switch {
 	case errors.Is(err, ErrLiveSessionUnavailable):
 		return LiveFallbackUnavailable
+	case errors.Is(err, ErrLiveSessionUnprotected):
+		return LiveFallbackUnprotected
 	case errors.Is(err, ErrLiveOfferNotSent):
 		slog.Warn("offer relay message to live session", "message_id", id, "error", err)
 		return LiveFallbackFailed

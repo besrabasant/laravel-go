@@ -5,10 +5,11 @@
 
 package livesession
 
-// DevelopmentChannelsEnabled cannot read another process's arguments
-// portably outside Linux, so it reports true. A Claude session started
-// without the flag then drops the push silently, and the message falls back
-// to a background turn after the claim timeout.
-func (ProcClaudeLaunchCheck) DevelopmentChannelsEnabled(int) (bool, error) {
-	return true, nil
+// Launch cannot read another process's arguments portably outside Linux, so
+// it reports channels enabled and approvals on. A Claude session started
+// without channels then drops the push silently and the message falls back
+// after the claim timeout; a session started without approvals is not
+// detected there.
+func (ProcClaudeLaunchCheck) Launch(int) (ClaudeLaunch, error) {
+	return ClaudeLaunch{DevelopmentChannels: true}, nil
 }

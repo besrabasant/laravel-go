@@ -45,7 +45,10 @@ type AppServerDialer interface {
 // instead of as the user's own words, and Codex documents that a turn/start
 // on a thread with an active turn steers that turn instead of failing. The
 // user input is only [HandlingNotice]. The thread's own approval policy
-// governs any action the turn takes.
+// governs any action the turn takes, and a thread that is not loaded, runs
+// with approval policy "never", or has a reviewer other than the user is
+// refused before turn/start (read with thread/resume, which overrides
+// nothing; UNVERIFIED against a live daemon).
 //
 // Approvals are UNVERIFIED: the app-server sends approval requests as server
 // requests, and its schema does not say whether they go to the connection
@@ -86,7 +89,8 @@ func (notifier CodexAppServerNotifier) Offer(ctx context.Context, message replyd
 	return replydelivery.LiveOffered, nil
 }
 
-// push runs the exchange on one connection and always closes it.
+// push runs the exchange on one connection and always closes it: initialize,
+// the open-and-attended thread check, then turn/start.
 func (notifier CodexAppServerNotifier) push(ctx context.Context, message replydelivery.LiveMessage) error {
 	conn, err := notifier.dialer.Dial(ctx, notifier.target.SocketPath)
 	if err != nil {
@@ -95,6 +99,9 @@ func (notifier CodexAppServerNotifier) push(ctx context.Context, message replyde
 	defer conn.Close()
 	if err := initializeAppServer(ctx, conn); err != nil {
 		return fmt.Errorf("%w: %w", replydelivery.ErrLiveOfferNotSent, err)
+	}
+	if err := requireAttendedThread(ctx, conn, notifier.target.Thread); err != nil {
+		return err
 	}
 	return startTurn(ctx, conn, codexTurnParams(notifier.target.Thread, message))
 }

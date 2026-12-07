@@ -68,12 +68,13 @@ func serveListener(t *testing.T) (ClaudeSocketPath, *recordingNotifier) {
 	return path, notifier
 }
 
-// channelsLaunch is a [ClaudeLaunchCheck] with a scripted answer.
+// channelsLaunch is a [ClaudeLaunchCheck] that reports whether channels are
+// on, with approvals always on.
 type channelsLaunch bool
 
-// DevelopmentChannelsEnabled returns the scripted answer.
-func (launch channelsLaunch) DevelopmentChannelsEnabled(int) (bool, error) {
-	return bool(launch), nil
+// Launch returns the scripted answer.
+func (launch channelsLaunch) Launch(int) (ClaudeLaunch, error) {
+	return ClaudeLaunch{DevelopmentChannels: bool(launch)}, nil
 }
 
 // shortTempDir returns a fresh owner-only directory with a short path,

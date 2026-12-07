@@ -6,25 +6,19 @@
 package livesession
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 )
 
-// DevelopmentChannelsEnabled reads the Claude process's command line from
-// /proc and reports whether it was started with the development-channels
-// flag. Without it Claude Code ignores channel notifications, so a push
-// would never be seen.
-func (ProcClaudeLaunchCheck) DevelopmentChannelsEnabled(pid int) (bool, error) {
+// Launch reads the Claude process's command line from /proc. Settings files
+// (permissions.defaultMode) and a mode switched inside the session are not
+// visible here; only the launch flags are.
+func (ProcClaudeLaunchCheck) Launch(pid int) (ClaudeLaunch, error) {
 	cmdline, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
 	if err != nil {
-		return false, fmt.Errorf("read the Claude process command line: %w", err)
+		return ClaudeLaunch{}, fmt.Errorf("read the Claude process command line: %w", err)
 	}
-	for _, argument := range bytes.Split(cmdline, []byte{0}) {
-		if bytes.Equal(argument, []byte(developmentChannelsFlag)) || bytes.HasPrefix(argument, []byte(developmentChannelsFlag+"=")) {
-			return true, nil
-		}
-	}
-	return false, nil
+	return parseClaudeLaunch(strings.Split(strings.TrimSuffix(string(cmdline), "\x00"), "\x00")), nil
 }

@@ -25,19 +25,30 @@ import (
 
 // fakeAppServer is a JSON-RPC-over-WebSocket server on a temporary Unix
 // socket that records every message and answers requests, optionally with
-// an error for turn/start.
+// an error for turn/start. results holds the result per method; methods
+// without one get an empty result.
 type fakeAppServer struct {
 	socketPath string
 	failTurn   bool
 	silentTurn bool // Never answer turn/start, like a daemon that stalls.
+	results    map[string]any
 	mu         sync.Mutex
 	received   []map[string]any
+}
+
+// attendedThreads is the default daemon state: both test threads are open
+// and ask the user for approvals.
+func attendedThreads() map[string]any {
+	return map[string]any{
+		"thread/loaded/list": map[string]any{"data": []string{"019a5c1e-7a6b-7c2d-9e0f-112233445566", "thread-1"}},
+		"thread/resume":      map[string]any{"approvalPolicy": "on-request", "approvalsReviewer": "user"},
+	}
 }
 
 // startFakeAppServer listens in a fresh owner-only directory.
 func startFakeAppServer(t *testing.T) *fakeAppServer {
 	t.Helper()
-	server := &fakeAppServer{socketPath: filepath.Join(shortTempDir(t), "app-server-control.sock")}
+	server := &fakeAppServer{socketPath: filepath.Join(shortTempDir(t), "app-server-control.sock"), results: attendedThreads()}
 	listener, err := net.Listen("unix", server.socketPath)
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +102,11 @@ func (server *fakeAppServer) reply(message map[string]any) map[string]any {
 	if message["method"] == "turn/start" && server.failTurn {
 		return map[string]any{"id": message["id"], "error": map[string]any{"code": -32600, "message": "thread not loaded"}}
 	}
-	return map[string]any{"id": message["id"], "result": map[string]any{}}
+	result, scripted := server.results[message["method"].(string)]
+	if !scripted {
+		result = map[string]any{}
+	}
+	return map[string]any{"id": message["id"], "result": result}
 }
 
 // TestCodexNotifierStartsTurnWithUntrustedContext checks the exact
@@ -104,10 +119,16 @@ func TestCodexNotifierStartsTurnWithUntrustedContext(t *testing.T) {
 		t.Fatalf("offer = %v, %v", offer, err)
 	}
 	received := server.messages()
-	if len(received) != 3 || received[0]["method"] != "initialize" || received[1]["method"] != "initialized" || received[2]["method"] != "turn/start" || received[0]["jsonrpc"] != nil {
+	methods := []string{"initialize", "initialized", "thread/loaded/list", "thread/resume", "turn/start"}
+	if len(received) != len(methods) || received[0]["jsonrpc"] != nil {
 		t.Fatalf("messages = %v", received)
 	}
-	assertTurnStart(t, received[2]["params"])
+	for index, method := range methods {
+		if received[index]["method"] != method {
+			t.Fatalf("message %d = %v, want %s", index, received[index]["method"], method)
+		}
+	}
+	assertTurnStart(t, received[4]["params"])
 }
 
 // assertTurnStart checks the thread, the notice-only input, and that the
