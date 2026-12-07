@@ -8,19 +8,16 @@ import (
 	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"app/internal/relay/replydelivery"
 )
 
-// restrictToConversation applies a [conversationScope] to every request the
-// bridge receives when conversation is positive; otherwise the server is
-// left unchanged. It wraps the server rather than its tools, so tools added
-// later are hidden and refused by default.
-func restrictToConversation(server *mcp.Server, lookup messageConversationLookup, conversation replydelivery.ConversationID) {
-	if conversation <= 0 {
+// restrictToConversation applies a scope to every request the bridge
+// receives when it names a conversation; otherwise the server is left
+// unchanged. It wraps the server rather than its tools, so tools added later
+// are hidden and refused by default.
+func restrictToConversation(server *mcp.Server, scope conversationScope) {
+	if scope.conversation <= 0 {
 		return
 	}
-	scope := conversationScope{conversation: conversation, lookup: lookup}
 	server.AddReceivingMiddleware(scope.middleware)
 }
 

@@ -17,6 +17,10 @@ import (
 // that targets a conversation other than the one the reply turn was woken for.
 var errOutsideConversation = errors.New("this reply turn may only read and post in the conversation it was started for")
 
+// errConversationNotDirect refuses a send once the local MLS group is no
+// longer exactly this agent and the peer the reply turn answers.
+var errConversationNotDirect = errors.New("this reply turn may only post while the conversation is direct with its sender")
+
 // messageConversationLookup finds the conversation of a pending inbox
 // message. It returns an error when the message is not pending for this
 // agent, which the scope treats as outside the conversation. Adapter: a raw
@@ -30,7 +34,15 @@ type messageConversationLookup interface {
 // is neither listed nor callable.
 type conversationScope struct {
 	conversation replydelivery.ConversationID
+	peer         replydelivery.PeerID
 	lookup       messageConversationLookup
+	membership   replydelivery.ConversationMembership
+}
+
+// newConversationScope builds the scope the options name; a zero
+// conversation means the bridge is not scoped.
+func newConversationScope(options SecureBridgeOptions, lookup messageConversationLookup, membership replydelivery.ConversationMembership) conversationScope {
+	return conversationScope{conversation: options.OnlyConversation, peer: options.OnlyPeer, lookup: lookup, membership: membership}
 }
 
 // scopedToolGuard checks, and may canonicalize, the arguments of one tool
@@ -39,14 +51,15 @@ type scopedToolGuard func(scope conversationScope, ctx context.Context, params *
 
 // scopedToolGuards are the only tools a scoped bridge serves; they match
 // [autonomousRelayTools]. Strategy per tool: identity and inbox reads need
-// no argument check (the inbox is filtered afterwards), history reads and
-// sends must name the scoped conversation, and acknowledgements must name a
+// no argument check (the inbox is filtered afterwards), history reads must
+// name the scoped conversation, sends must also find it still direct with
+// the peer in the local MLS roster, and acknowledgements must name a
 // pending message in it.
 var scopedToolGuards = map[string]scopedToolGuard{
 	"who_am_i":            allowWithoutCheck,
 	"read_inbox":          allowWithoutCheck,
 	"read_conversation":   conversationScope.requireConversationArgument,
-	"send_message":        conversationScope.requireConversationArgument,
+	"send_message":        conversationScope.requireDirectConversationArgument,
 	"acknowledge_message": conversationScope.requireMessageInConversation,
 }
 
@@ -78,6 +91,20 @@ func (scope conversationScope) requireConversationArgument(_ context.Context, pa
 		return err
 	}
 	return scope.requireConversation(replydelivery.ConversationID(id))
+}
+
+// requireDirectConversationArgument accepts only the scoped conversation,
+// and only while its local MLS group is exactly this agent and the peer. A
+// roster error refuses the send.
+func (scope conversationScope) requireDirectConversationArgument(ctx context.Context, params *mcp.CallToolParamsRaw) error {
+	if err := scope.requireConversationArgument(ctx, params); err != nil {
+		return err
+	}
+	direct, err := scope.membership.IsDirectWith(ctx, scope.conversation, scope.peer)
+	if err != nil || !direct {
+		return errConversationNotDirect
+	}
+	return nil
 }
 
 // requireMessageInConversation accepts only a pending message of the scoped

@@ -59,13 +59,17 @@ const (
 	// FallbackRateLimited means the sender already received
 	// [MaxForkedTurnsPerPeerPerHour] forked turns in the last hour.
 	FallbackRateLimited FallbackReason = "rate_limited"
+	// FallbackConversationNotDirect means the local MLS group is not
+	// exactly this agent and the sender, or its roster could not be read.
+	FallbackConversationNotDirect FallbackReason = "conversation_not_direct"
 )
 
 // Valid reports whether the reason is a known wire value.
 func (reason FallbackReason) Valid() bool {
 	switch reason {
 	case FallbackNone, FallbackNoRegistration, FallbackRegistrationInvalid, FallbackDirectoryMissing,
-		FallbackForkUnsupported, FallbackForkNotStarted, FallbackPeerNotAllowed, FallbackRateLimited:
+		FallbackForkUnsupported, FallbackForkNotStarted, FallbackPeerNotAllowed, FallbackRateLimited,
+		FallbackConversationNotDirect:
 		return true
 	}
 	return false

@@ -27,6 +27,8 @@ type RelayAgentProxy struct {
 	// onlyConversation limits a reply-turn child bridge to one relay
 	// conversation; the bridge refuses it outside such a child.
 	onlyConversation int64
+	// onlyPeer is the sender a scoped reply-turn child bridge answers.
+	onlyPeer int64
 }
 
 // Name identifies this command in the Laravel for Go command registry.
@@ -46,6 +48,7 @@ func (command *RelayAgentProxy) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&command.allowExperimentalPQMLS, "allow-experimental-pq-mls", false, "Enable the draft-only MLS post-quantum suite; not for production compliance")
 	flags.BoolVar(&command.replyFromWorkingSession, "reply-from-working-session", false, "Let automatic replies to the peers named at registration fork the registered Claude Code session; see docs/security.md before enabling")
 	flags.Int64Var(&command.onlyConversation, mcpproxy.OnlyConversationFlag, 0, "Internal: limit a reply-turn child bridge to one relay conversation")
+	flags.Int64Var(&command.onlyPeer, mcpproxy.OnlyPeerFlag, 0, "Internal: the sender a reply-turn child bridge answers")
 }
 
 // Run starts the secure local MCP bridge and its optional autonomous poller.
@@ -66,6 +69,7 @@ func (command *RelayAgentProxy) bridgeOptions() mcpproxy.SecureBridgeOptions {
 		Autonomous:              !command.disableAutonomous,
 		ReplyFromWorkingSession: command.replyFromWorkingSession,
 		OnlyConversation:        replydelivery.ConversationID(command.onlyConversation),
+		OnlyPeer:                replydelivery.PeerID(command.onlyPeer),
 	}
 }
 

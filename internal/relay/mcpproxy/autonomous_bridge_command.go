@@ -45,15 +45,22 @@ func newChildBridgeCommand(bridge autonomousBridge) childBridgeCommand {
 // only from a process carrying the autonomous-child marker.
 const OnlyConversationFlag = "only-conversation"
 
-// newScopedChildBridgeCommand is [newChildBridgeCommand] limited to one
-// relay conversation, for forked reply turns.
+// OnlyPeerFlag names the sender a scoped reply-turn child bridge answers;
+// it is accepted only together with [OnlyConversationFlag].
+const OnlyPeerFlag = "only-peer"
+
+// newScopedChildBridgeCommand is [newChildBridgeCommand] limited to the
+// conversation of one message and to answering its sender, for forked
+// reply turns.
 //
 // Example arguments:
 //
-//	relay:agent:proxy --url https://relay.example --installation-id=<id> --client claude --only-conversation=9
-func newScopedChildBridgeCommand(bridge autonomousBridge, conversationID replydelivery.ConversationID) childBridgeCommand {
+//	relay:agent:proxy --url https://relay.example --installation-id=<id> --client claude --only-conversation=9 --only-peer=12
+func newScopedChildBridgeCommand(bridge autonomousBridge, message replydelivery.Message) childBridgeCommand {
 	command := newChildBridgeCommand(bridge)
-	command.arguments = append(command.arguments, "--"+OnlyConversationFlag+"="+strconv.FormatInt(int64(conversationID), 10))
+	command.arguments = append(command.arguments,
+		"--"+OnlyConversationFlag+"="+strconv.FormatInt(int64(message.ConversationID), 10),
+		"--"+OnlyPeerFlag+"="+strconv.FormatInt(int64(message.Sender), 10))
 	return command
 }
 

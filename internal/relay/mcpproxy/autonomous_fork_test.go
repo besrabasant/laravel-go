@@ -22,12 +22,12 @@ var forkTestSession = replydelivery.WorkingSession{
 }
 
 // wantClaudeForkArguments is the complete pinned Claude fork command line
-// for conversation 9 of install-1, with HOME set to /home/test.
+// for conversation 9 and sender 12 of install-1, with HOME set to /home/test.
 var wantClaudeForkArguments = []string{
 	"-p", "--permission-mode", "default", "--tools", "", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose",
 	"--resume", "3f1c2a4e-1111-4222-8333-944455556666", "--fork-session", "--no-session-persistence",
 	"--settings", `{"disableAllHooks":true}`, "--strict-mcp-config", "--mcp-config",
-	`{"mcpServers":{"agent-relay":{"args":["relay:agent:proxy","--url","https://relay.example","--installation-id=install-1","--client","claude","--allow-experimental-pq-mls","--only-conversation=9"],"command":"/home/test/.local/bin/agent-relay"}}}`,
+	`{"mcpServers":{"agent-relay":{"args":["relay:agent:proxy","--url","https://relay.example","--installation-id=install-1","--client","claude","--allow-experimental-pq-mls","--only-conversation=9","--only-peer=12"],"command":"/home/test/.local/bin/agent-relay"}}}`,
 	"--allowedTools", "mcp__agent-relay__who_am_i", "--allowedTools", "mcp__agent-relay__read_inbox",
 	"--allowedTools", "mcp__agent-relay__read_conversation", "--allowedTools", "mcp__agent-relay__send_message",
 	"--allowedTools", "mcp__agent-relay__acknowledge_message",
@@ -48,7 +48,7 @@ var wantClaudeForkArguments = []string{
 func TestClaudeForkArgumentsArePinned(t *testing.T) {
 	t.Setenv("HOME", "/home/test")
 	bridge := autonomousBridge{client: relay.ClientClaude, relayURL: "https://relay.example", installationID: "install-1", allowExperimentalPQMLS: true}
-	turn := replydelivery.ForkedTurn{Message: replydelivery.Message{ID: 41, ConversationID: 9}, Session: forkTestSession}
+	turn := replydelivery.ForkedTurn{Message: replydelivery.Message{ID: 41, ConversationID: 9, Sender: 12}, Session: forkTestSession}
 	process := claudeForkProcess("PROMPT", turn, bridge)
 	if process.executable != "claude" || process.directory != forkTestSession.Directory || !slices.Equal(process.arguments, wantClaudeForkArguments) {
 		t.Fatalf("claude fork = %q in %q\nwant %q", process.arguments, process.directory, wantClaudeForkArguments)

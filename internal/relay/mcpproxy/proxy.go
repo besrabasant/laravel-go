@@ -74,7 +74,8 @@ func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, t
 	if err != nil {
 		return err
 	}
-	restrictToConversation(server, newRelayInboxLookup(remote), options.OnlyConversation)
+	membership := newLocalDirectConversation(crypto, crypto.AgentIdentity)
+	restrictToConversation(server, newConversationScope(options, newRelayInboxLookup(remote), membership))
 	return runPreparedSecureBridge(ctx, remote, relayURL, token, client, crypto, options, server)
 }
 
@@ -89,11 +90,21 @@ func runPreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, rel
 func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions, server *mcp.Server) error {
 	stopKeyPackageRefresh := startKeyPackageRefresh(ctx, remote, crypto)
 	defer stopKeyPackageRefresh()
-	bridge := autonomousBridge{client: client, relayURL: relayURL, token: token, installationID: crypto.InstallationID, allowExperimentalPQMLS: crypto.AllowExperimentalPQMLS, replyFromWorkingSession: options.ReplyFromWorkingSession}
+	bridge := newWatcherBridge(relayURL, token, client, crypto, options)
 	if err := startOptionalAutonomousInbox(ctx, server, bridge, options.Autonomous); err != nil {
 		return err
 	}
 	return serveSecureBridge(ctx, server)
+}
+
+// newWatcherBridge describes this bridge to its inbox watcher. The
+// working-session roster check reads this installation's own MLS state.
+func newWatcherBridge(relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions) autonomousBridge {
+	return autonomousBridge{
+		client: client, relayURL: relayURL, token: token, installationID: crypto.InstallationID,
+		allowExperimentalPQMLS: crypto.AllowExperimentalPQMLS, replyFromWorkingSession: options.ReplyFromWorkingSession,
+		membership: newLocalDirectConversation(crypto, crypto.AgentIdentity),
+	}
 }
 
 // runSecureBridgeLifetime cancels every bridge-owned worker when the MCP session ends.

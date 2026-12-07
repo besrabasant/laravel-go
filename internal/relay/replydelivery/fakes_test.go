@@ -119,6 +119,7 @@ type deliveryHarness struct {
 	// working-session replies.
 	workingSessions WorkingSessions
 	forker          WorkingSessionForker
+	membership      *fakeMembership
 }
 
 // allowedPeer is the sender of the harness message and the peer named in
@@ -143,6 +144,15 @@ func (harness *deliveryHarness) ports() ReplyDeliveryPorts {
 		Inbox: harness.inbox, Reachability: harness.reachability, Launcher: harness.launcher,
 		State: harness.state, Journal: harness.journal, Clock: harness.clock,
 		Sessions:        harness.sessions,
-		WorkingSessions: harness.workingSessions, Forker: harness.forker,
+		WorkingSessions: harness.workingSessions, Forker: harness.forker, Membership: harness.membershipPort(),
 	}
+}
+
+// membershipPort returns the fake as a port, or nil when none is wired, so a
+// nil fake never becomes a non-nil interface.
+func (harness *deliveryHarness) membershipPort() ConversationMembership {
+	if harness.membership == nil {
+		return nil
+	}
+	return harness.membership
 }

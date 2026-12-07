@@ -49,7 +49,7 @@ func claudeForkProcess(prompt string, turn replydelivery.ForkedTurn, bridge auto
 // claudeForkMCPConfig is the relay bridge for one fork, limited to the
 // conversation the turn was woken for.
 func claudeForkMCPConfig(turn replydelivery.ForkedTurn, bridge autonomousBridge) string {
-	return claudeRelayMCPConfig(newScopedChildBridgeCommand(bridge, turn.Message.ConversationID))
+	return claudeRelayMCPConfig(newScopedChildBridgeCommand(bridge, turn.Message))
 }
 
 // appendClaudeRelayDenylist denies every relay tool outside the five.

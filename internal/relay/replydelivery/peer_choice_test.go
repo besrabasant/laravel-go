@@ -23,6 +23,31 @@ func TestSenderNotNamedAtRegistrationGetsFreshTurn(t *testing.T) {
 	}
 }
 
+// TestForkRequiresDirectConversationWithSender gives a fresh turn when the
+// local roster is a larger group or cannot be read, and forks for a direct
+// conversation with the sender.
+func TestForkRequiresDirectConversationWithSender(t *testing.T) {
+	for _, membership := range []*fakeMembership{{direct: false}, {direct: true, err: errRosterUnreadable}} {
+		harness := newDeliveryHarness()
+		forker := harness.enableWorkingSessions(fakeWorkingSessions{session: registeredWorkingSession})
+		harness.membership = membership
+		deliverOnce(t, harness)
+		assertFreshFallback(t, harness, FallbackConversationNotDirect)
+		if len(forker.forks) != 0 || len(membership.checks) != 1 || membership.checks[0] != allowedPeer {
+			t.Fatalf("membership %+v: forks %d", membership, len(forker.forks))
+		}
+	}
+}
+
+// TestMissingMembershipPortNeverForks fails closed when no roster is wired.
+func TestMissingMembershipPortNeverForks(t *testing.T) {
+	harness := newDeliveryHarness()
+	harness.enableWorkingSessions(fakeWorkingSessions{session: registeredWorkingSession})
+	harness.membership = nil
+	deliverOnce(t, harness)
+	assertFreshFallback(t, harness, FallbackConversationNotDirect)
+}
+
 // TestForkedTurnsAreRateLimitedPerPeer lets one peer fork ten times per
 // hour, gives the eleventh message a fresh turn, and forks again once the
 // window has passed.

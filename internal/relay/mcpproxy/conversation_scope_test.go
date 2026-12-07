@@ -30,20 +30,22 @@ func TestScopedBridgeListsOnlyCommunicationTools(t *testing.T) {
 	}
 }
 
+// refusedScopedCalls name another conversation or an unlisted tool.
+var refusedScopedCalls = map[string]string{
+	"send_message":        `{"conversation_id":10,"idempotency_key":"k","body":"hi"}`,
+	"read_conversation":   `{"conversation_id":9,"conversation_id":10}`,
+	"acknowledge_message": `{"message_id":42}`,
+	"create_conversation": `{"kind":"direct","agent_ids":[3]}`,
+	"list_agents":         `{}`,
+}
+
 // TestScopedBridgeRefusesOtherConversations refuses every call that names
 // another conversation, an unlisted tool, or an ambiguous key, and never
 // lets it reach the relay.
 func TestScopedBridgeRefusesOtherConversations(t *testing.T) {
 	relay := newScopeRelay()
 	session := connectScopedBridge(t, relay)
-	refused := map[string]string{
-		"send_message":        `{"conversation_id":10,"idempotency_key":"k","body":"hi"}`,
-		"read_conversation":   `{"conversation_id":9,"conversation_id":10}`,
-		"acknowledge_message": `{"message_id":42}`,
-		"create_conversation": `{"kind":"direct","agent_ids":[3]}`,
-		"list_agents":         `{}`,
-	}
-	for name, arguments := range refused {
+	for name, arguments := range refusedScopedCalls {
 		assertScopedCall(t, session, name, arguments, true)
 	}
 	assertScopedCall(t, session, "read_conversation", `{"Conversation_ID":10,"conversation_id":9}`, true)
@@ -83,14 +85,20 @@ func TestScopedBridgeFiltersInbox(t *testing.T) {
 }
 
 // TestOnlyConversationRequiresAutonomousChildMarker refuses the scope option
-// for bridges the watcher did not start, and negative IDs everywhere.
+// for bridges the watcher did not start, negative IDs, and a conversation
+// without its peer or the reverse.
 func TestOnlyConversationRequiresAutonomousChildMarker(t *testing.T) {
-	if (SecureBridgeOptions{OnlyConversation: 9}).validate() == nil {
+	if (SecureBridgeOptions{OnlyConversation: 9, OnlyPeer: 12}).validate() == nil {
 		t.Fatal("conversation scope accepted without the autonomous-child marker")
 	}
 	t.Setenv(autonomousChildEnvironment, "1")
-	if (SecureBridgeOptions{OnlyConversation: 9}).validate() != nil || (SecureBridgeOptions{OnlyConversation: -1}).validate() == nil {
-		t.Fatal("conversation scope validation is wrong for a reply-turn child")
+	for _, invalid := range []SecureBridgeOptions{{OnlyConversation: -1, OnlyPeer: 12}, {OnlyConversation: 9}, {OnlyPeer: 12}} {
+		if invalid.validate() == nil {
+			t.Errorf("accepted %+v", invalid)
+		}
+	}
+	if (SecureBridgeOptions{OnlyConversation: 9, OnlyPeer: 12}).validate() != nil {
+		t.Fatal("conversation scope refused for a reply-turn child")
 	}
 }
 

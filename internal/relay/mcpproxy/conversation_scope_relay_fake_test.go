@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"app/internal/relay/replydelivery"
 )
 
 // scopeRelayTools are the tool names the fake relay advertises, matching the
@@ -45,8 +47,8 @@ func (relay *scopeRelay) server() *mcp.Server {
 // handle records the call and returns the fake relay's response for it.
 func (relay *scopeRelay) handle(_ context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	relay.mu.Lock()
+	defer relay.mu.Unlock()
 	relay.calls[request.Params.Name] = append(relay.calls[request.Params.Name], request.Params.Arguments)
-	relay.mu.Unlock()
 	return &mcp.CallToolResult{StructuredContent: scopeRelayResponse(request.Params.Name)}, nil
 }
 
@@ -77,16 +79,35 @@ func (relay *scopeRelay) callsTo(name string) []json.RawMessage {
 }
 
 // connectScopedBridge serves a secure bridge over the fake relay, limited to
-// conversation 9, and returns an agent-side client session.
+// conversation 9 and sender 12 in a direct group, and returns an agent-side
+// client session.
 func connectScopedBridge(t *testing.T, relay *scopeRelay) *mcp.ClientSession {
+	t.Helper()
+	return connectScopedBridgeWith(t, relay, scriptedMembership{direct: true})
+}
+
+// connectScopedBridgeWith is [connectScopedBridge] with a scripted roster.
+func connectScopedBridgeWith(t *testing.T, relay *scopeRelay, membership scriptedMembership) *mcp.ClientSession {
 	t.Helper()
 	remote := connectInvitationRelay(t, relay.server())
 	server, err := NewSecureForwardingServer(t.Context(), remote, fakeMLSClient{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	restrictToConversation(server, newRelayInboxLookup(remote), 9)
+	options := SecureBridgeOptions{OnlyConversation: 9, OnlyPeer: 12}
+	restrictToConversation(server, newConversationScope(options, newRelayInboxLookup(remote), membership))
 	return connectInMemoryClient(t, server)
+}
+
+// scriptedMembership answers the scoped send's roster re-check.
+type scriptedMembership struct {
+	direct bool
+	err    error
+}
+
+// IsDirectWith returns the scripted verdict for any conversation and peer.
+func (membership scriptedMembership) IsDirectWith(context.Context, replydelivery.ConversationID, replydelivery.PeerID) (bool, error) {
+	return membership.direct, membership.err
 }
 
 // connectInMemoryClient connects a test client to server for the test's lifetime.

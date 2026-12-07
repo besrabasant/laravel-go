@@ -90,6 +90,7 @@ func withWorkingSessionPorts(ports replydelivery.ReplyDeliveryPorts, bridge auto
 		return ports
 	}
 	ports.WorkingSessions = newWorkingSessionFile(files.workingSessionPath, bridge.client)
+	ports.Membership = bridge.membership
 	if forker, supported := newWorkingSessionForkLauncher(bridge); supported {
 		ports.Forker = forker
 	}

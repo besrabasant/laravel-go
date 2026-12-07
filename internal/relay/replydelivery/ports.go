@@ -95,7 +95,7 @@ type ProviderSessionGuard interface {
 }
 
 // ReplyDeliveryPorts groups the driven adapters the core needs. Every field
-// is required except the two working-session ports.
+// is required except the three working-session ports.
 type ReplyDeliveryPorts struct {
 	Inbox        RelayInbox
 	Reachability RelayReachability
@@ -110,4 +110,8 @@ type ReplyDeliveryPorts struct {
 	// Forker is nil when the provider cannot fork a session; with
 	// WorkingSessions set, turns then fall back to fresh turns.
 	Forker WorkingSessionForker
+	// Membership confirms a conversation is direct with the sender before a
+	// fork. Nil with WorkingSessions set means no fork can be confirmed, so
+	// every turn falls back to fresh.
+	Membership ConversationMembership
 }

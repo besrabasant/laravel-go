@@ -23,10 +23,10 @@ func freshTurnChoice(reason FallbackReason) turnChoice {
 
 // chooseTurn forks the registered working session when the feature is
 // enabled, the provider can fork, a usable registration exists, the sender
-// is one of its allowed peers, and that peer is within its hourly fork
-// budget. A fresh turn without a fallback reason is the configured mode, not
+// is one of its allowed peers, the conversation is direct with that sender,
+// and the sender is within its hourly fork budget. A fresh turn without a fallback reason is the configured mode, not
 // a fallback.
-func (delivery *ReplyDelivery) chooseTurn(message Message) turnChoice {
+func (delivery *ReplyDelivery) chooseTurn(ctx context.Context, message Message) turnChoice {
 	switch {
 	case delivery.ports.WorkingSessions == nil:
 		return freshTurnChoice(FallbackNone)
@@ -37,19 +37,33 @@ func (delivery *ReplyDelivery) chooseTurn(message Message) turnChoice {
 	if err != nil {
 		return freshTurnChoice(fallbackForLookup(err))
 	}
-	return delivery.choiceForSender(session, message.Sender)
+	return delivery.choiceForSender(ctx, session, message)
 }
 
-// choiceForSender applies the per-peer opt-in, then the rate limit. Only a
-// fork that will actually run uses the sender's budget.
-func (delivery *ReplyDelivery) choiceForSender(session WorkingSession, sender PeerID) turnChoice {
-	if !session.AllowedPeers.Contains(sender) {
+// choiceForSender applies the per-peer opt-in, the direct-conversation
+// check, then the rate limit. Only a fork that will actually run uses the
+// sender's budget.
+func (delivery *ReplyDelivery) choiceForSender(ctx context.Context, session WorkingSession, message Message) turnChoice {
+	if !session.AllowedPeers.Contains(message.Sender) {
 		return freshTurnChoice(FallbackPeerNotAllowed)
 	}
-	if !delivery.forkBudget.take(sender, delivery.ports.Clock.Now()) {
+	if !delivery.directWithSender(ctx, message) {
+		return freshTurnChoice(FallbackConversationNotDirect)
+	}
+	if !delivery.forkBudget.take(message.Sender, delivery.ports.Clock.Now()) {
 		return freshTurnChoice(FallbackRateLimited)
 	}
 	return turnChoice{mode: ReplyModeForked, session: session}
+}
+
+// directWithSender fails closed: a missing port or a roster error counts as
+// not direct, so a fork never answers into a group it cannot confirm.
+func (delivery *ReplyDelivery) directWithSender(ctx context.Context, message Message) bool {
+	if delivery.ports.Membership == nil {
+		return false
+	}
+	direct, err := delivery.ports.Membership.IsDirectWith(ctx, message.ConversationID, message.Sender)
+	return err == nil && direct
 }
 
 // fallbackForLookup maps a [WorkingSessions] error to its journaled reason.
@@ -68,7 +82,7 @@ func fallbackForLookup(err error) FallbackReason {
 // has not been answered; a fork that started keeps its own result and is
 // retried by the normal policy.
 func (delivery *ReplyDelivery) launch(ctx context.Context, message Message, record *TurnRecord) error {
-	choice := delivery.chooseTurn(message)
+	choice := delivery.chooseTurn(ctx, message)
 	if choice.mode == ReplyModeForked {
 		err := delivery.ports.Forker.ForkTurn(ctx, ForkedTurn{Message: message, Session: choice.session})
 		if !errors.Is(err, ErrForkNotStarted) || ctx.Err() != nil {

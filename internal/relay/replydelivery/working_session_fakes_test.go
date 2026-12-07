@@ -3,7 +3,10 @@
 
 package replydelivery
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // fakeWorkingSessions returns a scripted registration or lookup error.
 type fakeWorkingSessions struct {
@@ -39,10 +42,28 @@ var registeredWorkingSession = WorkingSession{
 	ID: "3f1c2a4e-1111-4222-8333-944455556666", Directory: "/work/project", AllowedPeers: PeerAllowlist{allowedPeer},
 }
 
+// fakeMembership answers the direct-conversation check from a scripted
+// roster verdict or error and records each check.
+type fakeMembership struct {
+	direct bool
+	err    error
+	checks []PeerID
+}
+
+// IsDirectWith records the checked sender and returns the scripted verdict.
+func (membership *fakeMembership) IsDirectWith(_ context.Context, _ ConversationID, peer PeerID) (bool, error) {
+	membership.checks = append(membership.checks, peer)
+	return membership.direct, membership.err
+}
+
+// errRosterUnreadable is a scripted roster lookup failure.
+var errRosterUnreadable = errors.New("local MLS group not found")
+
 // enableWorkingSessions wires fakes for an enabled bridge with a forking
-// provider and returns the forker for scripting.
+// provider and a direct conversation, and returns the forker for scripting.
 func (harness *deliveryHarness) enableWorkingSessions(sessions fakeWorkingSessions) *fakeForker {
 	forker := &fakeForker{inbox: harness.inbox}
 	harness.workingSessions, harness.forker = sessions, forker
+	harness.membership = &fakeMembership{direct: true}
 	return forker
 }

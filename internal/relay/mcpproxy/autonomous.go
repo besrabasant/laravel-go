@@ -42,8 +42,11 @@ type autonomousBridge struct {
 	// --reply-from-working-session opt-in: reply turns fork the registered
 	// working session instead of running fresh.
 	replyFromWorkingSession bool
-	sessions                map[int64]string // Provider session ID per relay conversation.
-	sessionPath             string           // Owner-only file that persists sessions.
+	// membership confirms from the local MLS roster that a conversation is
+	// direct with the sender before a fork; nil means no fork can run.
+	membership  replydelivery.ConversationMembership
+	sessions    map[int64]string // Provider session ID per relay conversation.
+	sessionPath string           // Owner-only file that persists sessions.
 }
 
 // startAutonomousInbox attempts one worker start and returns its completion channel and ownership result.

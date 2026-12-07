@@ -85,11 +85,12 @@ The reply delivery core only chooses between a fork and a fresh turn; it holds n
 
 - `WorkingSessionRegistration` (driving): the user records or removes the session, its directory, and the peers a fork may answer. Adapter: the `relay:agent:working-session:register`, `:show`, and `:clear` console commands. No MCP tool drives this port, so a model cannot register itself.
 - `WorkingSessions` (driven): returns the registration, or tells the core that none is registered, that its directory is gone, or that the record is invalid. Adapter: an owner-only file beside the watcher lock that re-resolves the stored directory before each fork.
+- `ConversationMembership` (driven): tells the core whether a conversation is direct with the sender, exactly this agent and that peer. Adapter: the local MLS helper's group roster (`group-members`) matched against this installation's credential and the sender's pinned name; a lookup error is never "direct".
 - `WorkingSessionForker` (driven): runs one forked turn. The only adapter is Claude Code's; Codex and Antigravity have none and keep fresh turns.
 
-The core forks only for a sender in the registration's peer allowlist and within a per-peer budget of `MaxForkedTurnsPerPeerPerHour` (10) forked turns, kept in memory. The message's sender is the relay's `sender_id`, carried from the inbox adapter.
+The core forks only for a sender in the registration's peer allowlist, in a direct conversation with that sender, and within a per-peer budget of `MaxForkedTurnsPerPeerPerHour` (10) forked turns, kept in memory. The message's sender is the relay's `sender_id`, carried from the inbox adapter.
 
-Each reply forks the registered session afresh, so it sees the latest work; the fork never writes into the open session and its own session ID is not stored. The per-conversation session map is not touched. The fork's relay MCP server is a child bridge started with `--only-conversation=<id>`: the bridge accepts that option only from a watcher child, and then lists only the five communication tools, refuses reads, sends, and acknowledgements outside that conversation, and filters `read_inbox` to it. The scope is a receiving middleware on the bridge's MCP server, so a tool added later is hidden and refused unless it gets a guard. The fork prompt binds the turn to relay communication and to every rule of the original session, including rules about what may be shared with other agents.
+Each reply forks the registered session afresh, so it sees the latest work; the fork never writes into the open session and its own session ID is not stored. The per-conversation session map is not touched. The fork's relay MCP server is a child bridge started with `--only-conversation=<id> --only-peer=<sender>`: the bridge accepts those options only together and only from a watcher child, and then lists only the five communication tools, refuses reads, sends, and acknowledgements outside that conversation, refuses a send once the local roster is no longer exactly this agent and the sender, and filters `read_inbox` to it. The scope is a receiving middleware on the bridge's MCP server, so a tool added later is hidden and refused unless it gets a guard. The fork prompt binds the turn to relay communication and to every rule of the original session, including rules about what may be shared with other agents.
 
 When a fork is not possible or not allowed, the core runs the fresh turn for that message and its prompt tells the agent to say that it answered without the working-session context. The turn journal records the reply mode (`forked` or `fresh`) and, for a fallback, its reason:
 
@@ -100,6 +101,7 @@ When a fork is not possible or not allowed, the core runs the fresh turn for tha
 | `directory_missing` | The registered directory no longer exists or is not a directory. |
 | `fork_unsupported` | The provider has no fork adapter (Codex and Antigravity). |
 | `peer_not_allowed` | The sender is not one of the peers named at registration. |
+| `conversation_not_direct` | The local MLS group is not exactly this agent and the sender, or its roster or the sender's pin could not be read. |
 | `rate_limited` | The sender already received 10 forked turns in the last hour. |
 | `fork_not_started` | The fork process ended before the provider reported a started session, for example because it does not know the session ID. The fresh turn runs in the same attempt. |
 
