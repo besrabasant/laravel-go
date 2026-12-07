@@ -60,6 +60,7 @@ func setSecureToolDescription(tool *mcp.Tool, registered *bool) {
 		tool.Description = "Create a relay conversation and automatically establish an MLS group with each member"
 	case "read_inbox", "read_conversation":
 		tool.Description = "Read relay messages and decrypt MLS envelopes locally; legacy plaintext messages are refused"
+		tool.OutputSchema = withBridgeMessageFields(tool.OutputSchema)
 	}
 }
 
