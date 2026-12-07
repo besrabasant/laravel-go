@@ -37,11 +37,16 @@ type fakeLiveNotifier struct {
 	err         error
 	acknowledge bool
 	offers      []LiveMessage
+	// onOffer, when set, runs as the session receives the offer.
+	onOffer func()
 }
 
 // Offer records the message and simulates the session's effect.
 func (notifier *fakeLiveNotifier) Offer(_ context.Context, message LiveMessage) (LiveOffer, error) {
 	notifier.offers = append(notifier.offers, message)
+	if notifier.onOffer != nil {
+		notifier.onOffer()
+	}
 	if notifier.acknowledge {
 		notifier.inbox.acknowledge(message.Message.ID)
 	}

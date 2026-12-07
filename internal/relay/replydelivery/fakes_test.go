@@ -78,10 +78,12 @@ func (launcher *fakeLauncher) LaunchTurn(_ context.Context, turn FreshTurn) erro
 	return launcher.err
 }
 
-// fakeState keeps the schedule in memory and counts saves.
+// fakeState keeps the schedule in memory and counts saves; with failNextSave
+// set the next save fails once and stores nothing.
 type fakeState struct {
-	schedule DeliverySchedule
-	saves    int
+	schedule     DeliverySchedule
+	saves        int
+	failNextSave bool
 }
 
 // LoadSchedule returns the preset schedule.
@@ -90,6 +92,10 @@ func (state *fakeState) LoadSchedule() (DeliverySchedule, error) { return state.
 // SaveSchedule stores a copy so later core mutations do not leak into it.
 func (state *fakeState) SaveSchedule(schedule DeliverySchedule) error {
 	state.saves++
+	if state.failNextSave {
+		state.failNextSave = false
+		return errStateDiskFull
+	}
 	state.schedule = DeliverySchedule{}
 	for id, record := range schedule {
 		state.schedule[id] = record

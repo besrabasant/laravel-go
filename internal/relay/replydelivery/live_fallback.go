@@ -49,6 +49,13 @@ const (
 	// no open session can claim the message, so the background turn runs at
 	// once.
 	LiveFallbackNotifiedOnly LiveFallbackReason = "live_notified_only"
+	// LiveFallbackStateUnsaved means the offer could not be recorded before
+	// it was made, so it was not made: an unrecorded offer could be repeated
+	// after a restart.
+	LiveFallbackStateUnsaved LiveFallbackReason = "live_state_unsaved"
+	// LiveFallbackUnprotected means the registered session runs without
+	// tool approvals, so peer text pushed into it could act unreviewed.
+	LiveFallbackUnprotected LiveFallbackReason = "live_session_unprotected"
 )
 
 // Valid reports whether the reason is a known wire value.
@@ -57,7 +64,7 @@ func (reason LiveFallbackReason) Valid() bool {
 	case LiveFallbackNone, LiveFallbackNotRegistered, LiveFallbackRegistrationInvalid, LiveFallbackPeerNotAllowed,
 		LiveFallbackConversationNotDirect, LiveFallbackRateLimited, LiveFallbackDeclined, LiveFallbackFailed,
 		LiveFallbackUnclaimed, LiveFallbackSenderUnverified, LiveFallbackPreviouslyParked, LiveFallbackUnavailable,
-		LiveFallbackNotifiedOnly:
+		LiveFallbackNotifiedOnly, LiveFallbackStateUnsaved, LiveFallbackUnprotected:
 		return true
 	}
 	return false

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 )
 
 // liveDecision is what live-session delivery decided for one message.
@@ -51,19 +52,20 @@ func (delivery *ReplyDelivery) earlierLiveDecision(record DeliveryRecord) liveDe
 	return liveDecision{fallback: LiveFallbackUnclaimed}
 }
 
-// saveLiveDecision persists the decision before anything else happens, so a
-// restart never offers the same message twice. The record always gets a
-// retry deadline, so older versions that require one can still load it: the
-// claim deadline for an offer, otherwise now.
+// saveLiveDecision records the decision once the offer, if any, was made. An
+// offer keeps the claim deadline [ReplyDelivery.reserveLiveOffer] saved
+// before it; any other reason clears it. NextAttempt is set to now when still
+// empty, because every persisted record must carry one; the claim deadline,
+// not NextAttempt, is what holds an offered message.
 func (delivery *ReplyDelivery) saveLiveDecision(message Message, reason LiveFallbackReason) liveDecision {
-	now := delivery.ports.Clock.Now()
 	record := delivery.schedule[message.ID]
 	if reason == LiveFallbackNone {
-		record.LiveClaimDeadline = now.Add(delivery.ports.Live.claimTimeout())
 		delivery.journalLiveOffer(message)
+	} else {
+		record.LiveClaimDeadline = time.Time{}
 	}
 	record.LiveFallback = reason
-	record.ensureNextAttempt(now)
+	record.ensureNextAttempt(delivery.ports.Clock.Now())
 	delivery.schedule[message.ID] = record
 	if err := delivery.ports.State.SaveSchedule(delivery.schedule); err != nil {
 		slog.Warn("save live delivery decision", "message_id", message.ID, "error", err)
@@ -71,9 +73,9 @@ func (delivery *ReplyDelivery) saveLiveDecision(message Message, reason LiveFall
 	return liveDecision{hold: reason == LiveFallbackNone, fallback: reason}
 }
 
-// offer applies the gates, then hands the message to the notifier. It
-// returns [LiveFallbackNone] when the message was, or may have been,
-// offered.
+// offer applies the gates, records the claim window, then hands the message
+// to the notifier. It returns [LiveFallbackNone] when the message was, or may
+// have been, offered.
 func (delivery *ReplyDelivery) offer(ctx context.Context, message Message) LiveFallbackReason {
 	if reason := delivery.liveGate(ctx, message); reason != LiveFallbackNone {
 		return reason
@@ -82,6 +84,9 @@ func (delivery *ReplyDelivery) offer(ctx context.Context, message Message) LiveF
 	if err != nil {
 		slog.Warn("read relay message for live delivery", "message_id", message.ID, "error", err)
 		return LiveFallbackFailed
+	}
+	if !delivery.reserveLiveOffer(message) {
+		return LiveFallbackStateUnsaved
 	}
 	offer, err := delivery.ports.Live.Notifier.Offer(ctx, live)
 	return offerFallback(offer, err, message.ID)
