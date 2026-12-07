@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
+package replydelivery
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// fakeInbox lists a fixed pending set and drops a message once the fake
+// launcher acknowledges it, mirroring the relay's acknowledge_message tool.
+type fakeInbox struct {
+	pending []Message
+	// failVerification makes every listing after the first fail, as when
+	// the relay drops during a turn.
+	failVerification bool
+	listings         int
+}
+
+// PendingMessages returns a copy of the current pending set, or the scripted
+// verification failure.
+func (inbox *fakeInbox) PendingMessages(context.Context) ([]Message, error) {
+	inbox.listings++
+	if inbox.failVerification && inbox.listings > 1 {
+		return nil, errors.New("relay inbox unreachable")
+	}
+	return append([]Message(nil), inbox.pending...), nil
+}
+
+// acknowledge removes a message as the relay would after acknowledge_message.
+func (inbox *fakeInbox) acknowledge(id MessageID) {
+	kept := inbox.pending[:0]
+	for _, message := range inbox.pending {
+		if message.ID != id {
+			kept = append(kept, message)
+		}
+	}
+	inbox.pending = kept
+}
+
+// fakeReachability returns a scripted reachability error and counts checks.
+type fakeReachability struct {
+	err    error
+	checks int
+}
+
+// CheckReachable records the check and returns the scripted error.
+func (reachability *fakeReachability) CheckReachable(context.Context) error {
+	reachability.checks++
+	return reachability.err
+}
+
+// fakeLauncher runs no process; it optionally acknowledges the message and
+// independently returns a scripted error, as a provider may do both.
+type fakeLauncher struct {
+	inbox       *fakeInbox
+	acknowledge bool
+	err         error
+	launches    int
+}
+
+// LaunchTurn simulates a provider turn's effect on the inbox.
+func (launcher *fakeLauncher) LaunchTurn(_ context.Context, message Message) error {
+	launcher.launches++
+	if launcher.acknowledge {
+		launcher.inbox.acknowledge(message.ID)
+	}
+	return launcher.err
+}
+
+// fakeState keeps the schedule in memory and counts saves.
+type fakeState struct {
+	schedule DeliverySchedule
+	saves    int
+}
+
+// LoadSchedule returns the preset schedule.
+func (state *fakeState) LoadSchedule() (DeliverySchedule, error) { return state.schedule, nil }
+
+// SaveSchedule stores a copy so later core mutations do not leak into it.
+func (state *fakeState) SaveSchedule(schedule DeliverySchedule) error {
+	state.saves++
+	state.schedule = DeliverySchedule{}
+	for id, record := range schedule {
+		state.schedule[id] = record
+	}
+	return nil
+}
+
+// fakeJournal collects recorded turns.
+type fakeJournal struct{ records []TurnRecord }
+
+// RecordTurn appends the record.
+func (journal *fakeJournal) RecordTurn(record TurnRecord) error {
+	journal.records = append(journal.records, record)
+	return nil
+}
+
+// fakeClock returns a settable instant.
+type fakeClock struct{ now time.Time }
+
+// Now returns the fake instant.
+func (clock *fakeClock) Now() time.Time { return clock.now }
+
+// deliveryHarness wires the core to fakes behind every port.
+type deliveryHarness struct {
+	inbox        *fakeInbox
+	reachability *fakeReachability
+	launcher     *fakeLauncher
+	state        *fakeState
+	journal      *fakeJournal
+	clock        *fakeClock
+}
+
+// newDeliveryHarness returns fakes with one replyable pending message (ID 41).
+func newDeliveryHarness() *deliveryHarness {
+	inbox := &fakeInbox{pending: []Message{{ID: 41, ConversationID: 9, Replyable: true}}}
+	return &deliveryHarness{
+		inbox: inbox, reachability: &fakeReachability{}, launcher: &fakeLauncher{inbox: inbox},
+		state: &fakeState{}, journal: &fakeJournal{},
+		clock: &fakeClock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)},
+	}
+}
+
+// ports returns the harness fakes as core ports.
+func (harness *deliveryHarness) ports() ReplyDeliveryPorts {
+	return ReplyDeliveryPorts{
+		Inbox: harness.inbox, Reachability: harness.reachability, Launcher: harness.launcher,
+		State: harness.state, Journal: harness.journal, Clock: harness.clock,
+	}
+}
