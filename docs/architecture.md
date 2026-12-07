@@ -75,6 +75,8 @@ A relay conversation resumes one provider thread, so two writers on that thread 
 
 A marker that cannot be read is logged and treated as free, so a format change in a provider cannot stop delivery. Turns of one installation already run one at a time under the watcher lock, so the relay's own turns never overlap.
 
+On Unix, a bridge that runs the watcher catches the terminal stop signal (Ctrl+Z). Suspending the agent window that started it therefore does not freeze the bridge: it keeps the watcher lock and keeps answering messages with background turns, which run in their own process group and do not need the window. Without this, a suspended window would keep the lock while no turn could run, and every message to that agent would wait until the window was resumed or closed. `SIGSTOP` cannot be caught and still freezes the bridge.
+
 `agent-relay relay:agent:doctor` diagnoses what the lifecycle cannot prevent, such as a provider CLI left running after its terminal window closed. Its core takes process listings, lock holders, signals, and time through ports; the Linux adapter reads `/proc` and `/proc/locks` and signals through pidfds after re-checking each process's start time.
 
 ### Replies from the working session
