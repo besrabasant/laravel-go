@@ -61,7 +61,7 @@ func TestUnsafePinnedNamesNeverAppear(t *testing.T) {
 // keeps every ID out of the human part of the push.
 func TestNoticeNamesTheSenderWithoutIDs(t *testing.T) {
 	notice := HandlingNotice(sampleLiveMessage)
-	if !strings.HasPrefix(notice, "Message from alice via Agent Relay. ") || strings.ContainsAny(notice, "0123456789") {
+	if !strings.HasPrefix(notice, `Message from agent "alice" via Agent Relay. `) || strings.ContainsAny(notice, "0123456789") {
 		t.Fatalf("notice %q", notice)
 	}
 }
