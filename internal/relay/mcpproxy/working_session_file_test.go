@@ -53,6 +53,14 @@ func TestWorkingSessionRegistrationRejectsUnusableInput(t *testing.T) {
 	}
 }
 
+// registrationTampers each make a stored registration unusable: an option
+// in place of a session ID, another provider, or no named peer.
+var registrationTampers = []func(*workingSessionRecord){
+	func(record *workingSessionRecord) { record.SessionID = "--dangerously-skip-permissions" },
+	func(record *workingSessionRecord) { record.Provider = relay.ClientCodex },
+	func(record *workingSessionRecord) { record.Peers = nil },
+}
+
 // TestWorkingSessionLookupReportsTypedFailures maps a cleared registration,
 // a removed directory, a tampered session ID, another provider's file, and
 // a file without peers.
@@ -65,11 +73,7 @@ func TestWorkingSessionLookupReportsTypedFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertLookupError(t, store, replydelivery.ErrWorkingDirectoryMissing)
-	for _, tamper := range []func(*workingSessionRecord){
-		func(record *workingSessionRecord) { record.SessionID = "--dangerously-skip-permissions" },
-		func(record *workingSessionRecord) { record.Provider = relay.ClientCodex },
-		func(record *workingSessionRecord) { record.Peers = nil },
-	} {
+	for _, tamper := range registrationTampers {
 		record := validWorkingSessionRecord(resolvedTempDir(t))
 		tamper(&record)
 		writeWorkingSessionRecord(t, store, record)
