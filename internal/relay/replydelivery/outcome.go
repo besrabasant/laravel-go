@@ -25,13 +25,18 @@ const (
 	OutcomeProviderFailed Outcome = "provider_failed"
 	// OutcomeTimedOut means the turn hit its own time limit and was stopped.
 	OutcomeTimedOut Outcome = "timed_out"
+	// OutcomeSessionBusy means the provider thread for the message's relay
+	// conversation was open in another process, so neither the relay check
+	// nor a model turn ran.
+	OutcomeSessionBusy Outcome = "session_busy"
 )
 
 // Valid reports whether the outcome is one of the known wire values, so
 // adapters can reject unknown values read back from disk.
 func (outcome Outcome) Valid() bool {
 	switch outcome {
-	case OutcomeAcknowledged, OutcomeNotAcknowledged, OutcomeBridgeUnavailable, OutcomeProviderFailed, OutcomeTimedOut:
+	case OutcomeAcknowledged, OutcomeNotAcknowledged, OutcomeBridgeUnavailable, OutcomeProviderFailed, OutcomeTimedOut,
+		OutcomeSessionBusy:
 		return true
 	}
 	return false
@@ -62,13 +67,18 @@ const (
 	// FailureSessionNotRecorded means the provider exited cleanly without
 	// reporting a resumable session; the next turn starts a fresh one.
 	FailureSessionNotRecorded FailureClass = "session_not_recorded"
+	// FailureSessionOpenElsewhere means another process, such as the user's
+	// interactive provider CLI, had the relay conversation's provider thread
+	// open when the turn was due.
+	FailureSessionOpenElsewhere FailureClass = "provider_session_open"
 )
 
 // Valid reports whether the class is one of the known wire values.
 func (class FailureClass) Valid() bool {
 	switch class {
 	case FailureNone, FailureBridgeStart, FailureInboxUnreadable, FailureProviderNotFound,
-		FailureProviderExit, FailureProviderError, FailureTimeLimit, FailureSessionNotRecorded:
+		FailureProviderExit, FailureProviderError, FailureTimeLimit, FailureSessionNotRecorded,
+		FailureSessionOpenElsewhere:
 		return true
 	}
 	return false

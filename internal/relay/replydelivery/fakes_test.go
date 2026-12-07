@@ -112,6 +112,7 @@ type deliveryHarness struct {
 	state        *fakeState
 	journal      *fakeJournal
 	clock        *fakeClock
+	sessions     *fakeSessionGuard
 }
 
 // newDeliveryHarness returns fakes with one replyable pending message (ID 41).
@@ -120,7 +121,8 @@ func newDeliveryHarness() *deliveryHarness {
 	return &deliveryHarness{
 		inbox: inbox, reachability: &fakeReachability{}, launcher: &fakeLauncher{inbox: inbox},
 		state: &fakeState{}, journal: &fakeJournal{},
-		clock: &fakeClock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)},
+		clock:    &fakeClock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)},
+		sessions: &fakeSessionGuard{},
 	}
 }
 
@@ -129,5 +131,6 @@ func (harness *deliveryHarness) ports() ReplyDeliveryPorts {
 	return ReplyDeliveryPorts{
 		Inbox: harness.inbox, Reachability: harness.reachability, Launcher: harness.launcher,
 		State: harness.state, Journal: harness.journal, Clock: harness.clock,
+		Sessions: harness.sessions,
 	}
 }

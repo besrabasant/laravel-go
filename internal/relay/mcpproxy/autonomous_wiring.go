@@ -55,5 +55,6 @@ func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBri
 		State:        newJSONDeliveryState(files.statePath),
 		Journal:      newFileTurnJournal(files.journalPath, bridge.client),
 		Clock:        systemClock{},
+		Sessions:     newProviderSessionGuard(bridge),
 	})
 }
