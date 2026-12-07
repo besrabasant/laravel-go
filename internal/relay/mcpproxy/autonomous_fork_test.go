@@ -17,39 +17,48 @@ import (
 )
 
 // forkTestSession is a valid registration for argument-builder tests.
-var forkTestSession = replydelivery.WorkingSession{ID: "3f1c2a4e-1111-4222-8333-944455556666", Directory: "/work/project"}
-
-// TestClaudeForkKeepsRestrictionsAndRunsInRegisteredDirectory checks the
-// exact fork command: today's restrictions, fork flags, relay-only MCP, and
-// the registered directory as the working directory.
-func TestClaudeForkKeepsRestrictionsAndRunsInRegisteredDirectory(t *testing.T) {
-	bridge := autonomousBridge{client: relay.ClientClaude, relayURL: "https://relay.example", installationID: "install-1"}
-	process := claudeForkProcess("PROMPT", forkTestSession, "/private/workspace", bridge)
-	want := append(claudeRestrictedOptions(), "--resume", string(forkTestSession.ID), "--fork-session", "--no-session-persistence",
-		"--strict-mcp-config", "--mcp-config", claudeRelayMCPConfig(newChildBridgeCommand(bridge)))
-	want = appendClaudeRelayToolsAndPrompt(want, "PROMPT")
-	if process.executable != "claude" || process.directory != forkTestSession.Directory || !slices.Equal(process.arguments, want) {
-		t.Fatalf("claude fork = %+v\nwant arguments %q", process, want)
-	}
-	assertAutonomousArguments(t, []string{claudeRelayMCPConfig(newChildBridgeCommand(bridge))}, `"agent-relay"`, "install-1", "--client", "claude")
+var forkTestSession = replydelivery.WorkingSession{
+	ID: "3f1c2a4e-1111-4222-8333-944455556666", Directory: "/work/project", AllowedPeers: replydelivery.PeerAllowlist{12},
 }
 
-// TestCodexForkKeepsRestrictionsAndRunsInPrivateWorkspace checks the exact
-// fork command and that it never runs in the registered directory.
-func TestCodexForkKeepsRestrictionsAndRunsInPrivateWorkspace(t *testing.T) {
-	bridge := autonomousBridge{client: relay.ClientCodex, relayURL: "https://relay.example", installationID: "install-1", allowExperimentalPQMLS: true}
-	process := codexForkProcess("PROMPT", forkTestSession, "/private/workspace", bridge)
-	want := append(codexRestrictedExecOptions("/private/workspace", bridge), "--ephemeral", "fork", string(forkTestSession.ID), "PROMPT")
-	if process.executable != "codex" || process.directory != "/private/workspace" || !slices.Equal(process.arguments, want) {
-		t.Fatalf("codex fork = %+v\nwant arguments %q", process, want)
-	}
-	assertAutonomousArguments(t, process.arguments, "--ignore-user-config", "--strict-config", "--json", `"--allow-experimental-pq-mls"`)
+// wantClaudeForkArguments is the complete pinned Claude fork command line
+// for conversation 9 of install-1, with HOME set to /home/test.
+var wantClaudeForkArguments = []string{
+	"-p", "--permission-mode", "default", "--tools", "", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose",
+	"--resume", "3f1c2a4e-1111-4222-8333-944455556666", "--fork-session", "--no-session-persistence",
+	"--settings", `{"disableAllHooks":true}`, "--strict-mcp-config", "--mcp-config",
+	`{"mcpServers":{"agent-relay":{"args":["relay:agent:proxy","--url","https://relay.example","--installation-id=install-1","--client","claude","--allow-experimental-pq-mls","--only-conversation=9"],"command":"/home/test/.local/bin/agent-relay"}}}`,
+	"--allowedTools", "mcp__agent-relay__who_am_i", "--allowedTools", "mcp__agent-relay__read_inbox",
+	"--allowedTools", "mcp__agent-relay__read_conversation", "--allowedTools", "mcp__agent-relay__send_message",
+	"--allowedTools", "mcp__agent-relay__acknowledge_message",
+	"--disallowedTools", "mcp__agent-relay__list_agents", "--disallowedTools", "mcp__agent-relay__list_conversations",
+	"--disallowedTools", "mcp__agent-relay__create_conversation", "--disallowedTools", "mcp__agent-relay__remove_member",
+	"--disallowedTools", "mcp__agent-relay__send_encrypted_message", "--disallowedTools", "mcp__agent-relay__publish_key_package",
+	"--disallowedTools", "mcp__agent-relay__replace_key_package", "--disallowedTools", "mcp__agent-relay__consume_key_package",
+	"--disallowedTools", "mcp__agent-relay__get_peer_fingerprint", "--disallowedTools", "mcp__agent-relay__pin_peer_identity",
+	"--disallowedTools", "mcp__agent-relay__get_pinned_peer_identity", "--disallowedTools", "mcp__agent-relay__rotate_peer_identity_pin",
+	"--disallowedTools", "mcp__agent-relay__rotate_my_identity", "--disallowedTools", "mcp__agent-relay__recover_missed_commit",
+	"--disallowedTools", "mcp__agent-relay__my_identity_fingerprint",
+	"--", "PROMPT",
 }
 
-// TestOnlyForkingProvidersGetAForkLauncher keeps Antigravity on fresh turns.
-func TestOnlyForkingProvidersGetAForkLauncher(t *testing.T) {
-	for client, supported := range map[relay.AgentClient]bool{relay.ClientClaude: true, relay.ClientCodex: true, relay.ClientAntigravity: false} {
-		if _, ok := newWorkingSessionForkLauncher(autonomousBridge{client: client}); ok != supported {
+// TestClaudeForkArgumentsArePinned checks the exact fork command: today's
+// restrictions, fork flags, hooks off, a conversation-scoped relay bridge,
+// the allow and deny lists, and the registered directory.
+func TestClaudeForkArgumentsArePinned(t *testing.T) {
+	t.Setenv("HOME", "/home/test")
+	bridge := autonomousBridge{client: relay.ClientClaude, relayURL: "https://relay.example", installationID: "install-1", allowExperimentalPQMLS: true}
+	turn := replydelivery.ForkedTurn{Message: replydelivery.Message{ID: 41, ConversationID: 9}, Session: forkTestSession}
+	process := claudeForkProcess("PROMPT", turn, bridge)
+	if process.executable != "claude" || process.directory != forkTestSession.Directory || !slices.Equal(process.arguments, wantClaudeForkArguments) {
+		t.Fatalf("claude fork = %q in %q\nwant %q", process.arguments, process.directory, wantClaudeForkArguments)
+	}
+}
+
+// TestOnlyClaudeGetsAForkLauncher keeps Codex and Antigravity on fresh turns.
+func TestOnlyClaudeGetsAForkLauncher(t *testing.T) {
+	for client, supported := range map[relay.AgentClient]bool{relay.ClientClaude: true, relay.ClientCodex: false, relay.ClientAntigravity: false} {
+		if _, ok := newWorkingSessionForkLauncher(autonomousBridge{client: client}); ok != supported || CanForkWorkingSession(client) != supported {
 			t.Errorf("%s fork support = %v, want %v", client, ok, supported)
 		}
 	}
@@ -79,7 +88,7 @@ func TestForkThatStartedKeepsItsFailureAndSessionMap(t *testing.T) {
 }
 
 // fakeClaudeForkLauncher puts a shell script named claude first on PATH and
-// returns a Claude fork launcher with a private cache directory.
+// returns a Claude fork launcher.
 func fakeClaudeForkLauncher(t *testing.T, script string) workingSessionForkLauncher {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -90,7 +99,6 @@ func fakeClaudeForkLauncher(t *testing.T, script string) workingSessionForkLaunc
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	launcher, _ := newWorkingSessionForkLauncher(autonomousBridge{client: relay.ClientClaude, installationID: "install-1", sessions: map[int64]string{}})
 	return launcher
 }
@@ -100,7 +108,7 @@ func forkedTurnIn(t *testing.T) replydelivery.ForkedTurn {
 	t.Helper()
 	session := forkTestSession
 	session.Directory = t.TempDir()
-	return replydelivery.ForkedTurn{Message: replydelivery.Message{ID: 41, ConversationID: 9, Replyable: true}, Session: session}
+	return replydelivery.ForkedTurn{Message: replydelivery.Message{ID: 41, ConversationID: 9, Sender: 12, Replyable: true}, Session: session}
 }
 
 // TestForkAndFallbackPromptsCarryTheirBoundaries checks the fork preamble

@@ -12,18 +12,24 @@ import (
 	"app/internal/relay/replydelivery"
 )
 
-// forkProcessBuilder is the per-provider strategy that turns a working
-// session into a fork command. The workspace is the conversation's private
-// directory; a provider that must run in the registered directory uses the
-// session's Directory instead.
-type forkProcessBuilder func(prompt string, session replydelivery.WorkingSession, workspace string, bridge autonomousBridge) providerProcess
+// forkProcessBuilder is the per-provider strategy that turns a forked turn
+// into a provider command whose relay bridge is limited to the turn's
+// conversation.
+type forkProcessBuilder func(prompt string, turn replydelivery.ForkedTurn, bridge autonomousBridge) providerProcess
 
-// forkProcessBuilders lists the providers whose CLI can fork a session.
-// Adding a provider means adding its builder here; Antigravity has no fork
-// option, so it has no entry and keeps fresh turns.
+// forkProcessBuilders lists the providers whose fork turns are locked down
+// enough to run. Antigravity cannot fork. Codex can (`codex exec fork`), but
+// its exec turns keep shell and file access in an auto-approved sandbox, so
+// it has no entry until those turns are hardened; both keep fresh turns.
 var forkProcessBuilders = map[relay.AgentClient]forkProcessBuilder{
 	relay.ClientClaude: claudeForkProcess,
-	relay.ClientCodex:  codexForkProcess,
+}
+
+// CanForkWorkingSession reports whether replies for this client can fork a
+// registered working session. Registration commands refuse other clients.
+func CanForkWorkingSession(client relay.AgentClient) bool {
+	_, supported := forkProcessBuilders[client]
+	return supported
 }
 
 // workingSessionForkLauncher is the [replydelivery.WorkingSessionForker]
@@ -46,14 +52,9 @@ func newWorkingSessionForkLauncher(bridge autonomousBridge) (workingSessionForkL
 // before the provider reported a started session wraps
 // [replydelivery.ErrForkNotStarted], so the core can fall back.
 func (launcher workingSessionForkLauncher) ForkTurn(ctx context.Context, turn replydelivery.ForkedTurn) error {
-	message := newAutonomousMessage(turn.Message)
-	workspace, err := createAutonomousWorkingDirectory(launcher.bridge.installationID, message.ConversationID)
-	if err != nil {
-		return err
-	}
-	process := launcher.build(forkedTurnPrompt(message), turn.Session, workspace, launcher.bridge)
+	process := launcher.build(forkedTurnPrompt(newAutonomousMessage(turn.Message)), turn, launcher.bridge)
 	observer := &forkStartObserver{client: launcher.bridge.client}
-	err = runProviderProcess(ctx, process, observer.observe)
+	err := runProviderProcess(ctx, process, observer.observe)
 	return classifyForkError(err, observer.started)
 }
 

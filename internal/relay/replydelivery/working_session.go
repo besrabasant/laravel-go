@@ -11,7 +11,7 @@ import (
 )
 
 // ErrNoWorkingSession is returned by [WorkingSessions] adapters when the
-// agent has not registered a working session (or cleared it).
+// user has not registered a working session (or cleared it).
 var ErrNoWorkingSession = errors.New("no working session is registered")
 
 // ErrWorkingDirectoryMissing is returned by [WorkingSessions] adapters when
@@ -49,14 +49,17 @@ func ParseWorkingSessionID(raw string) (WorkingSessionID, error) {
 }
 
 // WorkingSession is the agent's own interactive provider session that reply
-// turns fork. Directory is the absolute path the session runs in; adapters
-// validate it, because the core does not touch the file system.
+// turns fork, as registered by the user. Directory is the absolute,
+// symlink-resolved path the session runs in; adapters validate it, because
+// the core does not touch the file system.
 type WorkingSession struct {
 	// ID is the provider session to fork.
 	ID WorkingSessionID
 	// Directory is the session's working directory; Claude Code finds a
 	// session by the project directory it runs in.
 	Directory string
-	// RegisteredAt is when the agent registered the session.
+	// AllowedPeers are the only senders a fork may answer.
+	AllowedPeers PeerAllowlist
+	// RegisteredAt is when the user registered the session.
 	RegisteredAt time.Time
 }

@@ -28,7 +28,7 @@ func TestRegisteredWorkingSessionIsForked(t *testing.T) {
 	deliverOnce(t, harness)
 	assertTurnMode(t, harness, ReplyModeForked, FallbackNone)
 	assertLastRecord(t, harness, OutcomeAcknowledged, FailureNone)
-	if len(forker.forks) != 1 || forker.forks[0].Session != registeredWorkingSession || harness.launcher.launches != 0 {
+	if len(forker.forks) != 1 || forker.forks[0].Session.ID != registeredWorkingSession.ID || harness.launcher.launches != 0 {
 		t.Fatalf("forks = %+v, fresh launches = %d", forker.forks, harness.launcher.launches)
 	}
 }

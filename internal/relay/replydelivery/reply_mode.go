@@ -40,23 +40,32 @@ const (
 	// FallbackNoRegistration means no working session is registered.
 	FallbackNoRegistration FallbackReason = "no_registration"
 	// FallbackRegistrationInvalid means the stored registration could not be
-	// read or failed validation, for example after tampering.
+	// read or failed validation, for example after tampering or because its
+	// directory now resolves through a different symlink target.
 	FallbackRegistrationInvalid FallbackReason = "registration_invalid"
 	// FallbackDirectoryMissing means the registered directory no longer
 	// exists or is no longer a directory.
 	FallbackDirectoryMissing FallbackReason = "directory_missing"
-	// FallbackForkUnsupported means the provider CLI cannot fork a session.
+	// FallbackForkUnsupported means the provider has no fork adapter: its CLI
+	// cannot fork (Antigravity) or its fork turns are not yet locked down
+	// enough to run (Codex).
 	FallbackForkUnsupported FallbackReason = "fork_unsupported"
 	// FallbackForkNotStarted means the fork process ended before its session
 	// started, for example because the provider does not know the session.
 	FallbackForkNotStarted FallbackReason = "fork_not_started"
+	// FallbackPeerNotAllowed means the sender is not one of the peers the
+	// user named when registering the working session.
+	FallbackPeerNotAllowed FallbackReason = "peer_not_allowed"
+	// FallbackRateLimited means the sender already received
+	// [MaxForkedTurnsPerPeerPerHour] forked turns in the last hour.
+	FallbackRateLimited FallbackReason = "rate_limited"
 )
 
 // Valid reports whether the reason is a known wire value.
 func (reason FallbackReason) Valid() bool {
 	switch reason {
-	case FallbackNone, FallbackNoRegistration, FallbackRegistrationInvalid,
-		FallbackDirectoryMissing, FallbackForkUnsupported, FallbackForkNotStarted:
+	case FallbackNone, FallbackNoRegistration, FallbackRegistrationInvalid, FallbackDirectoryMissing,
+		FallbackForkUnsupported, FallbackForkNotStarted, FallbackPeerNotAllowed, FallbackRateLimited:
 		return true
 	}
 	return false

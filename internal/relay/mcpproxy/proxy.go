@@ -53,6 +53,9 @@ func Run(ctx context.Context, relayURL, token string) error {
 // RunSecure runs an authenticated MLS bridge with the selected optional
 // behaviour, such as the inbox watcher.
 func RunSecure(ctx context.Context, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions) error {
+	if err := options.validate(); err != nil {
+		return err
+	}
 	remote, err := ConnectRemote(ctx, relayURL, token)
 	if err != nil {
 		return err
@@ -71,6 +74,7 @@ func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, t
 	if err != nil {
 		return err
 	}
+	restrictToConversation(server, newRelayInboxLookup(remote), options.OnlyConversation)
 	return runPreparedSecureBridge(ctx, remote, relayURL, token, client, crypto, options, server)
 }
 
@@ -81,16 +85,11 @@ func runPreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, rel
 	})
 }
 
-// servePreparedSecureBridge runs key maintenance, the optional
-// working-session tools, and inbox polling until MCP stdio closes. The
-// tools are added before the watcher connects to the server.
+// servePreparedSecureBridge runs key maintenance and inbox polling until MCP stdio closes.
 func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions, server *mcp.Server) error {
 	stopKeyPackageRefresh := startKeyPackageRefresh(ctx, remote, crypto)
 	defer stopKeyPackageRefresh()
 	bridge := autonomousBridge{client: client, relayURL: relayURL, token: token, installationID: crypto.InstallationID, allowExperimentalPQMLS: crypto.AllowExperimentalPQMLS, replyFromWorkingSession: options.ReplyFromWorkingSession}
-	if err := addOptionalWorkingSessionTools(server, bridge); err != nil {
-		return err
-	}
 	if err := startOptionalAutonomousInbox(ctx, server, bridge, options.Autonomous); err != nil {
 		return err
 	}

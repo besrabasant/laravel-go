@@ -13,6 +13,7 @@ import (
 	"app/internal/relay"
 	"app/internal/relay/enrollclient"
 	"app/internal/relay/mcpproxy"
+	"app/internal/relay/replydelivery"
 )
 
 // RelayAgentProxy configures and runs the local secure bridge command.
@@ -20,9 +21,12 @@ type RelayAgentProxy struct {
 	relayURL, installationID, client string
 	disableAutonomous                bool // Disables the host-side polling worker.
 	allowExperimentalPQMLS           bool
-	// replyFromWorkingSession opts in to reply turns that fork the agent's
-	// registered working session; off unless set in the client's MCP config.
+	// replyFromWorkingSession opts in to reply turns that fork the working
+	// session the user registered; off unless set in the client's MCP config.
 	replyFromWorkingSession bool
+	// onlyConversation limits a reply-turn child bridge to one relay
+	// conversation; the bridge refuses it outside such a child.
+	onlyConversation int64
 }
 
 // Name identifies this command in the Laravel for Go command registry.
@@ -40,7 +44,8 @@ func (command *RelayAgentProxy) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&command.client, "client", "", "Agent client: codex, claude, or antigravity")
 	flags.BoolVar(&command.disableAutonomous, "disable-autonomous", false, "Disable background inbox polling and automatic agent turns")
 	flags.BoolVar(&command.allowExperimentalPQMLS, "allow-experimental-pq-mls", false, "Enable the draft-only MLS post-quantum suite; not for production compliance")
-	flags.BoolVar(&command.replyFromWorkingSession, "reply-from-working-session", false, "Let automatic relay replies fork the agent's registered working session (read-only, relay tools only)")
+	flags.BoolVar(&command.replyFromWorkingSession, "reply-from-working-session", false, "Let automatic replies to the peers named at registration fork the registered Claude Code session; see docs/security.md before enabling")
+	flags.Int64Var(&command.onlyConversation, mcpproxy.OnlyConversationFlag, 0, "Internal: limit a reply-turn child bridge to one relay conversation")
 }
 
 // Run starts the secure local MCP bridge and its optional autonomous poller.
@@ -57,7 +62,11 @@ func (command *RelayAgentProxy) Run(ctx context.Context, _ *console.Console) err
 
 // bridgeOptions maps the command's flags to the bridge's optional behaviour.
 func (command *RelayAgentProxy) bridgeOptions() mcpproxy.SecureBridgeOptions {
-	return mcpproxy.SecureBridgeOptions{Autonomous: !command.disableAutonomous, ReplyFromWorkingSession: command.replyFromWorkingSession}
+	return mcpproxy.SecureBridgeOptions{
+		Autonomous:              !command.disableAutonomous,
+		ReplyFromWorkingSession: command.replyFromWorkingSession,
+		OnlyConversation:        replydelivery.ConversationID(command.onlyConversation),
+	}
 }
 
 // validate rejects missing settings before reading credentials or starting processes.

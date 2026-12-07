@@ -4,39 +4,37 @@
 package mcpproxy
 
 import (
-	"log/slog"
+	"errors"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"app/internal/relay/replydelivery"
 )
 
 // SecureBridgeOptions selects the optional host-side behaviour of a secure
-// bridge. The zero value serves the relay tools only.
+// bridge. The zero value serves every relay tool with no watcher.
 type SecureBridgeOptions struct {
 	// Autonomous starts the background inbox watcher that runs reply turns.
 	Autonomous bool
-	// ReplyFromWorkingSession makes reply turns fork the agent's registered
-	// working session and lists register_working_session and
-	// clear_working_session. Off by default; set only by the user through
-	// the bridge's --reply-from-working-session flag.
+	// ReplyFromWorkingSession lets reply turns fork the working session the
+	// user registered with the relay:agent:working-session commands. Off by
+	// default; set only by the user through --reply-from-working-session.
 	ReplyFromWorkingSession bool
+	// OnlyConversation, when positive, limits this bridge to one relay
+	// conversation: it lists only the five communication tools, refuses
+	// reads, sends, and acknowledgements for any other conversation, and
+	// filters read_inbox. Only a reply-turn child bridge may set it.
+	OnlyConversation replydelivery.ConversationID
 }
 
-// addOptionalWorkingSessionTools lists the registration tools when the user
-// enabled working-session replies, the provider can fork, and this bridge is
-// not itself the child of a reply turn, which must never re-register.
-// Without the opt-in the tools are not listed at all.
-func addOptionalWorkingSessionTools(server *mcp.Server, bridge autonomousBridge) error {
-	if !bridge.replyFromWorkingSession || autonomousWorkerDisabled() {
-		return nil
+// validate rejects a conversation scope outside a reply-turn child. The
+// scope narrows what a bridge can do, but accepting it only with the
+// autonomous-child marker keeps it a watcher-internal contract rather than a
+// user setting that could be mistaken for a security boundary on its own.
+func (options SecureBridgeOptions) validate() error {
+	if options.OnlyConversation < 0 {
+		return errors.New("--" + OnlyConversationFlag + " must be a positive conversation ID")
 	}
-	if _, supported := forkProcessBuilders[bridge.client]; !supported {
-		slog.Warn("provider cannot fork sessions; relay replies stay fresh turns", "client", bridge.client)
-		return nil
+	if options.OnlyConversation > 0 && !autonomousWorkerDisabled() {
+		return errors.New("--" + OnlyConversationFlag + " is accepted only for reply-turn child bridges started by the relay watcher")
 	}
-	files, err := prepareAutonomousWatcherFiles(bridge.installationID)
-	if err != nil {
-		return err
-	}
-	newWorkingSessionTools(newFileWorkingSessions(files.workingSessionPath, bridge.client)).addTo(server)
 	return nil
 }

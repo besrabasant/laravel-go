@@ -16,6 +16,8 @@ import (
 type ReplyDelivery struct {
 	ports    ReplyDeliveryPorts
 	schedule DeliverySchedule
+	// forkBudget enforces [MaxForkedTurnsPerPeerPerHour].
+	forkBudget *forkRateLimiter
 }
 
 // NewReplyDelivery restores the persisted retry schedule and returns a core
@@ -36,7 +38,7 @@ func NewReplyDelivery(ports ReplyDeliveryPorts) (*ReplyDelivery, error) {
 	if schedule == nil {
 		schedule = DeliverySchedule{}
 	}
-	return &ReplyDelivery{ports: ports, schedule: schedule}, nil
+	return &ReplyDelivery{ports: ports, schedule: schedule, forkBudget: newForkRateLimiter()}, nil
 }
 
 // DeliverPending reads the inbox once and runs a turn for each due, replyable

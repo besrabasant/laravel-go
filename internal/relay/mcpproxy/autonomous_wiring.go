@@ -22,8 +22,8 @@ type autonomousWatcherFiles struct {
 	sessionPath string // Provider session ID per relay conversation (JSON, owner-only).
 	journalPath string // Last reply turns (JSON, owner-only, no message text).
 	// workingSessionPath is the registered working session (JSON,
-	// owner-only). Any bridge of the installation may write it; the
-	// watcher only reads it.
+	// owner-only). Only the user's relay:agent:working-session commands
+	// write it; the watcher only reads it.
 	workingSessionPath string
 }
 
@@ -83,12 +83,13 @@ func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBri
 
 // withWorkingSessionPorts adds the working-session ports only when the user
 // enabled replies from the working session. The forker is added only for
-// providers that can fork, so others fall back to fresh turns.
+// providers with a locked-down fork adapter (Claude), so others fall back to
+// fresh turns.
 func withWorkingSessionPorts(ports replydelivery.ReplyDeliveryPorts, bridge autonomousBridge, files autonomousWatcherFiles) replydelivery.ReplyDeliveryPorts {
 	if !bridge.replyFromWorkingSession {
 		return ports
 	}
-	ports.WorkingSessions = newFileWorkingSessions(files.workingSessionPath, bridge.client)
+	ports.WorkingSessions = newWorkingSessionFile(files.workingSessionPath, bridge.client)
 	if forker, supported := newWorkingSessionForkLauncher(bridge); supported {
 		ports.Forker = forker
 	}

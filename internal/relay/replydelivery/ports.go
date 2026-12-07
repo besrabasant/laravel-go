@@ -37,26 +37,29 @@ type ReplyTurnLauncher interface {
 
 // WorkingSessionForker runs one reply turn as a fork of the agent's working
 // session, so the turn sees that session's context but never writes into
-// it. It follows the [ReplyTurnLauncher] error contract and additionally
-// wraps [ErrForkNotStarted] when the fork never started. Adapters exist only
-// for providers that can fork; a provider without one is never asked.
-// Adapters: the Claude and Codex CLI fork commands.
+// it. The fork may read and post only in the turn's relay conversation. It
+// follows the [ReplyTurnLauncher] error contract and additionally wraps
+// [ErrForkNotStarted] when the fork never started. Adapters exist only for
+// providers whose fork turns are locked down; a provider without one is
+// never asked. Adapter: the Claude CLI fork command.
 type WorkingSessionForker interface {
 	ForkTurn(ctx context.Context, turn ForkedTurn) error
 }
 
-// WorkingSessions tells the core which working session to fork. It returns
-// [ErrNoWorkingSession] when none is registered and
+// WorkingSessions tells the core which working session to fork and for
+// which peers. It returns [ErrNoWorkingSession] when none is registered and
 // [ErrWorkingDirectoryMissing] when the registered directory is gone; any
-// other error means the registration is unreadable or invalid. Adapter: an
+// other error means the registration is unreadable or invalid, including a
+// directory that no longer resolves to the stored path. Adapter: an
 // owner-only file beside the watcher lock.
 type WorkingSessions interface {
 	CurrentWorkingSession() (WorkingSession, error)
 }
 
-// WorkingSessionRegistration is the driving port through which the agent
-// records or removes the session reply turns fork. Adapter: the bridge's
-// register_working_session and clear_working_session MCP tools call it.
+// WorkingSessionRegistration is the driving port through which the user
+// records or removes the session reply turns fork. It is deliberately not
+// reachable by a model: the adapter is the relay:agent:working-session
+// console commands the user runs, never an MCP tool.
 type WorkingSessionRegistration interface {
 	RegisterWorkingSession(session WorkingSession) error
 	ClearWorkingSession() error

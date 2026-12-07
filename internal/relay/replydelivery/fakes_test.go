@@ -121,9 +121,14 @@ type deliveryHarness struct {
 	forker          WorkingSessionForker
 }
 
-// newDeliveryHarness returns fakes with one replyable pending message (ID 41).
+// allowedPeer is the sender of the harness message and the peer named in
+// [registeredWorkingSession].
+const allowedPeer PeerID = 12
+
+// newDeliveryHarness returns fakes with one replyable pending message (ID 41)
+// from [allowedPeer].
 func newDeliveryHarness() *deliveryHarness {
-	inbox := &fakeInbox{pending: []Message{{ID: 41, ConversationID: 9, Replyable: true}}}
+	inbox := &fakeInbox{pending: []Message{{ID: 41, ConversationID: 9, Sender: allowedPeer, Replyable: true}}}
 	return &deliveryHarness{
 		inbox: inbox, reachability: &fakeReachability{}, launcher: &fakeLauncher{inbox: inbox},
 		state: &fakeState{}, journal: &fakeJournal{},

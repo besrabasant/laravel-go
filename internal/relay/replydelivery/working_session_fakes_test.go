@@ -35,7 +35,9 @@ func (forker *fakeForker) ForkTurn(_ context.Context, turn ForkedTurn) error {
 }
 
 // registeredWorkingSession is the registration used by enabled-mode tests.
-var registeredWorkingSession = WorkingSession{ID: "3f1c2a4e-1111-4222-8333-944455556666", Directory: "/work/project"}
+var registeredWorkingSession = WorkingSession{
+	ID: "3f1c2a4e-1111-4222-8333-944455556666", Directory: "/work/project", AllowedPeers: PeerAllowlist{allowedPeer},
+}
 
 // enableWorkingSessions wires fakes for an enabled bridge with a forking
 // provider and returns the forker for scripting.

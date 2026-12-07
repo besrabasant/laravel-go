@@ -18,12 +18,13 @@ var workingSessionPortCases = []struct {
 }{
 	{autonomousBridge{client: relay.ClientClaude}, false, false},
 	{autonomousBridge{client: relay.ClientClaude, replyFromWorkingSession: true}, true, true},
-	{autonomousBridge{client: relay.ClientCodex, replyFromWorkingSession: true}, true, true},
+	{autonomousBridge{client: relay.ClientCodex, replyFromWorkingSession: true}, true, false},
 	{autonomousBridge{client: relay.ClientAntigravity, replyFromWorkingSession: true}, true, false},
 }
 
 // TestWorkingSessionPortsFollowOptInAndProvider keeps the default delivery
-// unchanged and gives only forking providers a forker.
+// unchanged and gives only Claude, the one locked-down forking provider, a
+// forker.
 func TestWorkingSessionPortsFollowOptInAndProvider(t *testing.T) {
 	files := newAutonomousWatcherFiles(t.TempDir(), "install-1")
 	for _, test := range workingSessionPortCases {

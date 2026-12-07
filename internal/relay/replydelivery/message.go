@@ -29,6 +29,9 @@ type Message struct {
 	ID MessageID
 	// ConversationID tells the reply turn where to read and answer.
 	ConversationID ConversationID
+	// Sender is the relay agent that sent the message, or zero when the
+	// inbox did not report one; it decides whether a fork may answer.
+	Sender PeerID
 	// Replyable is true only for application messages the bridge decrypted
 	// locally. MLS lifecycle items and legacy plaintext stay pending in the
 	// inbox but must never start a model turn.
