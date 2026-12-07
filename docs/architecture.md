@@ -105,6 +105,8 @@ When a fork is not possible or not allowed, the core runs the fresh turn for tha
 | `rate_limited` | The sender already received 10 forked turns in the last hour. |
 | `fork_not_started` | The fork process ended before the provider reported a started session, for example because it does not know the session ID. The fresh turn runs in the same attempt. |
 
+The session guard runs before the turn is chosen and checks only the conversation's stored provider thread, so the user's open working session never delays a fork, while a busy conversation thread delays forked and fresh replies alike: a fork that never starts falls back to a fresh turn on that thread. Forks run through the same process runner as fresh turns and get the same process group.
+
 A fork that started and then failed is not repeated as a fresh turn; it is retried under the normal outcome policy, and each retry counts against the peer's budget. The journal holds no session IDs, paths, peer IDs, or message text. See the [security notes](security.md#replies-from-the-working-session) for what is enforced and the residual risk.
 
 ## Design patterns
