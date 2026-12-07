@@ -69,7 +69,7 @@ func printLiveSession(c *console.Console, registration mcpproxy.LiveSessionRegis
 	}
 	c.Linef("Peers:      %s", formatPeers(registration.AllowedPeers))
 	c.Linef("Channels:   %s", formatChannels(registration.Channels))
-	c.Linef("Registered: %s", registration.RegisteredAt.Format(time.RFC3339))
+	c.Linef("Registered: %s (%s)", registration.RegisteredAt.Format(time.RFC3339), registration.Source)
 }
 
 // formatChannels lists channels separated by commas.

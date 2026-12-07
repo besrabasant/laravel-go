@@ -13,7 +13,7 @@ import (
 )
 
 // errPeerNotCurrentUser refuses a connection from another user's process.
-var errPeerNotCurrentUser = errors.New("live-session offer from another user")
+var errPeerNotCurrentUser = errors.New("socket peer runs as another user")
 
 // checkPeerCredentials uses SO_PEERCRED to accept only connections from
 // processes running as the current effective user.

@@ -18,6 +18,11 @@ import (
 // appServerHandshakeTimeout bounds the WebSocket upgrade on the socket.
 const appServerHandshakeTimeout = 10 * time.Second
 
+// appServerReadLimit caps one incoming message. The replies the relay reads
+// are a few KiB; a larger message ends the session instead of being
+// buffered.
+const appServerReadLimit = 1 << 20
+
 // appServerRequest is one outgoing message. Codex's JSON-RPC omits the
 // "jsonrpc" member; a notification has no id.
 type appServerRequest struct {
@@ -41,10 +46,11 @@ type appServerReply struct {
 // serves JSON-RPC over WebSocket on its Unix control socket.
 type WebSocketAppServerDialer struct{}
 
-// Dial upgrades a Unix-socket connection to a WebSocket.
+// Dial upgrades a Unix-socket connection to a WebSocket after confirming
+// the daemon runs as the current user.
 func (WebSocketAppServerDialer) Dial(ctx context.Context, socketPath string) (AppServerConnection, error) {
 	dialer := websocket.Dialer{HandshakeTimeout: appServerHandshakeTimeout, NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
+		return dialOwnUserSocket(ctx, socketPath)
 	}}
 	conn, response, err := dialer.DialContext(ctx, "ws://localhost/", nil)
 	if response != nil && response.Body != nil {
@@ -53,7 +59,22 @@ func (WebSocketAppServerDialer) Dial(ctx context.Context, socketPath string) (Ap
 	if err != nil {
 		return nil, err
 	}
+	conn.SetReadLimit(appServerReadLimit)
 	return &webSocketAppServerConnection{conn: conn}, nil
+}
+
+// dialOwnUserSocket connects to socketPath and, on Linux, refuses a peer
+// whose SO_PEERCRED user is not the current effective user.
+func dialOwnUserSocket(ctx context.Context, socketPath string) (net.Conn, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkPeerCredentials(conn); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("Codex app-server peer: %w", err)
+	}
+	return conn, nil
 }
 
 // webSocketAppServerConnection is one app-server session. It is used by one

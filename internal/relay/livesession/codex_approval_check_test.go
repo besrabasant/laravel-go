@@ -12,12 +12,22 @@ import (
 	"app/internal/relay/replydelivery"
 )
 
+// confined is a sandbox the relay accepts, so each case below fails only on
+// the setting it names.
+var confined = map[string]any{"type": "workspaceWrite"}
+
 // unattendedThreads are thread/resume replies that must refuse the push.
 var unattendedThreads = map[string]any{
-	"policy never":        map[string]any{"approvalPolicy": "never", "approvalsReviewer": "user"},
-	"automatic reviewer":  map[string]any{"approvalPolicy": "on-request", "approvalsReviewer": "auto_review"},
-	"guardian reviewer":   map[string]any{"approvalPolicy": "untrusted", "approvalsReviewer": "guardian_subagent"},
-	"policy not reported": map[string]any{"approvalsReviewer": "user"},
+	"policy never":        map[string]any{"approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": confined},
+	"automatic reviewer":  map[string]any{"approvalPolicy": "on-request", "approvalsReviewer": "auto_review", "sandbox": confined},
+	"guardian reviewer":   map[string]any{"approvalPolicy": "untrusted", "approvalsReviewer": "guardian_subagent", "sandbox": confined},
+	"policy not reported": map[string]any{"approvalsReviewer": "user", "sandbox": map[string]any{"type": "readOnly"}},
+	"granular policy": map[string]any{"approvalPolicy": map[string]any{"granular": map[string]any{"rules": true, "sandbox_approval": true, "mcp_elicitations": true}},
+		"approvalsReviewer": "user", "sandbox": map[string]any{"type": "readOnly"}},
+	"full access":          map[string]any{"approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": map[string]any{"type": "dangerFullAccess"}},
+	"config spelling":      map[string]any{"approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": map[string]any{"type": "danger-full-access"}},
+	"external sandbox":     map[string]any{"approvalPolicy": "untrusted", "approvalsReviewer": "user", "sandbox": map[string]any{"type": "externalSandbox"}},
+	"sandbox not reported": map[string]any{"approvalPolicy": "on-request", "approvalsReviewer": "user"},
 }
 
 // TestCodexRefusesAThreadWithoutUserApprovals never starts a turn on a
@@ -44,11 +54,22 @@ func TestCodexSkipsAThreadThatIsNotOpen(t *testing.T) {
 	}
 }
 
+// TestCodexSkipsAThreadWithoutDirectInput never resumes a loaded thread
+// the daemon says takes no direct turn input.
+func TestCodexSkipsAThreadWithoutDirectInput(t *testing.T) {
+	server := startFakeAppServer(t)
+	server.results["thread/read"] = threadReadResult(server.frames, "/home/user/project", false)
+	err := offerToFakeThread(t, server)
+	if !errors.Is(err, replydelivery.ErrLiveSessionUnavailable) || server.sawMethod("thread/resume") || server.sawMethod("turn/start") {
+		t.Fatalf("no direct input: %v", err)
+	}
+}
+
 // offerToFakeThread offers the sample message to thread-1 on server.
 func offerToFakeThread(t *testing.T, server *fakeAppServer) error {
 	t.Helper()
 	target := CodexTarget{Thread: "thread-1", SocketPath: server.socketPath}
-	_, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, OwnerOnlySocket{}).Offer(t.Context(), sampleLiveMessage)
+	_, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, LinkedOwnerOnlySocket{}).Offer(t.Context(), sampleLiveMessage)
 	return err
 }
 

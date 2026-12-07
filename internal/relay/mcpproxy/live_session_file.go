@@ -19,7 +19,7 @@ import (
 // LiveSessionRegistration is the user's choice of the open session that
 // receives live pushes: the provider target, the peers allowed to push, and
 // the channels to use. Only the relay:agent:live-session commands create
-// one; no MCP tool can.
+// one, or a bridge from its own command-line peers; no MCP tool can.
 type LiveSessionRegistration struct {
 	// ClaudeSessionID is the registered Claude Code session (Claude only).
 	ClaudeSessionID replydelivery.WorkingSessionID
@@ -29,8 +29,12 @@ type LiveSessionRegistration struct {
 	AllowedPeers replydelivery.PeerAllowlist
 	// Channels are the delivery channels, provider push first.
 	Channels []LiveChannel
-	// RegisteredAt is when the user registered the session.
+	// RegisteredAt is when the session was registered.
 	RegisteredAt time.Time
+	// Source is who registered it; a record without one is manual.
+	Source LiveRegistrationSource
+	// ID names a self-registration's bridge start (self-registrations only).
+	ID LiveRegistrationID
 }
 
 // liveSessionRecord is the on-disk registration.
@@ -38,7 +42,8 @@ type LiveSessionRegistration struct {
 // Example:
 //
 //	{"provider":"codex","codex_thread_id":"019a...","codex_socket":"/home/me/.codex/app-server-control/app-server-control.sock",
-//	 "peers":[12],"channels":["codex-app-server","desktop"],"registered_at":"2026-12-07T10:00:00Z"}
+//	 "peers":[12],"channels":["codex-app-server","desktop"],"registered_at":"2026-12-07T10:00:00Z",
+//	 "source":"self","registration_id":"9c1f..."}
 type liveSessionRecord struct {
 	Provider        relay.AgentClient           `json:"provider"`
 	ClaudeSessionID string                      `json:"claude_session_id,omitempty"`
@@ -47,6 +52,8 @@ type liveSessionRecord struct {
 	Peers           replydelivery.PeerAllowlist `json:"peers"`
 	Channels        []LiveChannel               `json:"channels"`
 	RegisteredAt    time.Time                   `json:"registered_at"`
+	Source          LiveRegistrationSource      `json:"source,omitempty"`
+	RegistrationID  LiveRegistrationID          `json:"registration_id,omitempty"`
 }
 
 // LiveSessionFile stores one installation's live-session registration in an
@@ -64,11 +71,18 @@ func OpenLiveSessionFile(installationID string, provider relay.AgentClient) (Liv
 	return LiveSessionFile{path: files.liveSessionPath, provider: provider}, err
 }
 
-// RegisterLiveSession validates the registration for this provider and
-// atomically replaces any earlier one. No channels selects the provider's
-// own push (desktop for Antigravity). A Codex socket must already be an
-// owner-only socket of the current user, so register while Codex runs.
+// RegisterLiveSession stores a manual registration from the register
+// command, replacing any earlier one under the registration lock.
 func (store LiveSessionFile) RegisterLiveSession(registration LiveSessionRegistration) error {
+	registration.Source, registration.ID = LiveRegistrationManual, ""
+	return store.withRegistrationLock(func() error { return store.write(registration) })
+}
+
+// write validates the registration for this provider and atomically
+// replaces the file. No channels selects the provider's own push (desktop
+// for Antigravity). A Codex socket must already be an owner-only socket of
+// the current user, so register while Codex runs.
+func (store LiveSessionFile) write(registration LiveSessionRegistration) error {
 	if len(registration.Channels) == 0 {
 		registration.Channels = defaultLiveChannels(store.provider)
 	}
@@ -85,9 +99,14 @@ func (store LiveSessionFile) RegisterLiveSession(registration LiveSessionRegistr
 	return writeOwnerOnlyFile(store.path, encoded)
 }
 
-// ClearLiveSession removes the registration; clearing an absent one is not
-// an error.
+// ClearLiveSession removes any registration under the registration lock;
+// clearing an absent one is not an error.
 func (store LiveSessionFile) ClearLiveSession() error {
+	return store.withRegistrationLock(store.removeRegistration)
+}
+
+// removeRegistration deletes the file; the caller holds the lock.
+func (store LiveSessionFile) removeRegistration() error {
 	if err := os.Remove(store.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("clear live session: %w", err)
 	}
@@ -127,12 +146,23 @@ func (store LiveSessionFile) decode(data []byte) (LiveSessionRegistration, error
 	if record.Provider != store.provider {
 		return LiveSessionRegistration{}, errors.New("live session registration is for another provider")
 	}
+	registration := record.registration()
+	return registration, store.validate(registration)
+}
+
+// registration converts the stored form; a record without a source is a
+// manual one, as every registration was before self-registration.
+func (record liveSessionRecord) registration() LiveSessionRegistration {
 	registration := LiveSessionRegistration{
 		ClaudeSessionID: replydelivery.WorkingSessionID(record.ClaudeSessionID),
 		Codex:           livesession.CodexTarget{Thread: livesession.CodexThreadID(record.CodexThreadID), SocketPath: record.CodexSocket},
 		AllowedPeers:    record.Peers, Channels: record.Channels, RegisteredAt: record.RegisteredAt,
+		Source: record.Source, ID: record.RegistrationID,
 	}
-	return registration, store.validate(registration)
+	if registration.Source == "" {
+		registration.Source = LiveRegistrationManual
+	}
+	return registration
 }
 
 // record converts a validated registration to its stored form.
@@ -141,6 +171,7 @@ func (store LiveSessionFile) record(registration LiveSessionRegistration) liveSe
 		Provider: store.provider, ClaudeSessionID: string(registration.ClaudeSessionID),
 		CodexThreadID: string(registration.Codex.Thread), CodexSocket: registration.Codex.SocketPath,
 		Peers: registration.AllowedPeers, Channels: registration.Channels, RegisteredAt: registration.RegisteredAt.UTC(),
+		Source: registration.Source, RegistrationID: registration.ID,
 	}
 }
 
@@ -152,18 +183,31 @@ func (store LiveSessionFile) validate(registration LiveSessionRegistration) erro
 	if !supportedLiveChannels(store.provider, registration.Channels) {
 		return fmt.Errorf("channels %v are not available for %s", registration.Channels, store.provider)
 	}
+	if !validLiveSource(registration) {
+		return errors.New("live session registration has an unknown source or a malformed registration ID")
+	}
 	return validateLiveTarget(registration)
 }
 
-// checkCodexSocket confirms the registered daemon socket is owner-only.
+// checkCodexSocket confirms the registered daemon socket is owner-only,
+// directly or through one symlink the user owns.
 func checkCodexSocket(registration LiveSessionRegistration) error {
 	if !slices.Contains(registration.Channels, LiveChannelCodex) {
 		return nil
 	}
-	if err := (livesession.OwnerOnlySocket{}).OwnerOnly(registration.Codex.SocketPath); err != nil {
+	if _, err := (livesession.LinkedOwnerOnlySocket{}).Resolve(registration.Codex.SocketPath); err != nil {
 		return fmt.Errorf("Codex app-server socket: %w", err)
 	}
 	return nil
+}
+
+// validLiveSource accepts a manual registration without an ID and a
+// self-registration with a well-formed one.
+func validLiveSource(registration LiveSessionRegistration) bool {
+	if registration.Source == LiveRegistrationSelf {
+		return registration.ID.valid()
+	}
+	return registration.Source.valid() && registration.ID == ""
 }
 
 // validateLiveTarget re-parses the provider target, so only values the

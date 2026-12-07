@@ -25,6 +25,11 @@ type SecureBridgeOptions struct {
 	// background turn. Off by default; set only through
 	// --live-session-delivery, and refused in reply-turn child bridges.
 	LiveSessionDelivery bool
+	// LivePeers, set only through repeated --live-session-peer arguments,
+	// makes the bridge register its own open session for live delivery when
+	// it starts, with exactly these peers, and clear that registration when
+	// it stops. Empty leaves registration to the console command.
+	LivePeers replydelivery.PeerAllowlist
 	// LiveClaimTimeout is how long an offered message may stay
 	// unacknowledged before the background turn; zero means the default.
 	LiveClaimTimeout time.Duration
@@ -62,6 +67,8 @@ func (options SecureBridgeOptions) validate() error {
 // pushes travel over cannot be verified.
 func (options SecureBridgeOptions) validateLiveDelivery() error {
 	switch {
+	case !options.LiveSessionDelivery && len(options.LivePeers) > 0:
+		return errors.New("--live-session-peer needs --live-session-delivery")
 	case !options.LiveSessionDelivery:
 		return nil
 	case autonomousWorkerDisabled():
