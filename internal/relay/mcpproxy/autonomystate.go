@@ -5,100 +5,94 @@ package mcpproxy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"time"
+
+	"app/internal/relay/replydelivery"
 )
 
-// loadAutonomousState restores retry deadlines for messages left in the inbox.
-func loadAutonomousState(path string) (map[int64]time.Time, error) {
-	data, err := os.ReadFile(path)
+// errInvalidDeliveryState rejects a state file with unusable entries rather
+// than guessing, which could retry a parked message immediately.
+var errInvalidDeliveryState = errors.New("autonomous relay state contains an invalid deadline")
+
+// persistedDeliveryRecord is the on-disk form of one retry entry.
+//
+// Example file: {"41":{"next_attempt":"2026-12-06T19:01:00Z","unacknowledged_turns":2}}
+//
+// Files written before typed outcomes hold a bare deadline per message,
+// {"41":"2026-12-06T19:01:00Z"}; those load with zero unacknowledged turns.
+type persistedDeliveryRecord struct {
+	NextAttempt         time.Time `json:"next_attempt"`
+	UnacknowledgedTurns int       `json:"unacknowledged_turns"`
+}
+
+// jsonDeliveryState is the [replydelivery.DeliveryState] adapter over the
+// watcher's owner-only JSON state file.
+type jsonDeliveryState struct {
+	path string
+}
+
+// newJSONDeliveryState stores the schedule at path.
+func newJSONDeliveryState(path string) jsonDeliveryState {
+	return jsonDeliveryState{path: path}
+}
+
+// LoadSchedule restores retry state; a missing file is an empty schedule.
+func (state jsonDeliveryState) LoadSchedule() (replydelivery.DeliverySchedule, error) {
+	data, err := os.ReadFile(state.path)
 	if os.IsNotExist(err) {
-		return map[int64]time.Time{}, nil
+		return replydelivery.DeliverySchedule{}, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read autonomous relay state: %w", err)
 	}
-	return decodeAutonomousState(data)
+	return decodeDeliverySchedule(data)
 }
 
-// decodeAutonomousState validates the local JSON retry map before use.
-func decodeAutonomousState(data []byte) (map[int64]time.Time, error) {
-	var encoded map[string]time.Time
+// SaveSchedule atomically persists retry state with owner-only access.
+func (state jsonDeliveryState) SaveSchedule(schedule replydelivery.DeliverySchedule) error {
+	encoded := make(map[string]persistedDeliveryRecord, len(schedule))
+	for id, record := range schedule {
+		encoded[strconv.FormatInt(int64(id), 10)] = persistedDeliveryRecord(record)
+	}
+	data, err := json.Marshal(encoded)
+	if err != nil {
+		return fmt.Errorf("encode autonomous relay state: %w", err)
+	}
+	return writeOwnerOnlyFile(state.path, data)
+}
+
+// decodeDeliverySchedule validates every entry before use.
+func decodeDeliverySchedule(data []byte) (replydelivery.DeliverySchedule, error) {
+	var encoded map[string]json.RawMessage
 	if err := json.Unmarshal(data, &encoded); err != nil {
 		return nil, fmt.Errorf("decode autonomous relay state: %w", err)
 	}
-	return parseAutonomousDeadlines(encoded)
-}
-
-// parseAutonomousDeadlines rejects invalid relay message IDs in persisted state.
-func parseAutonomousDeadlines(encoded map[string]time.Time) (map[int64]time.Time, error) {
-	deadlines := make(map[int64]time.Time, len(encoded))
-	for rawID, deadline := range encoded {
+	schedule := make(replydelivery.DeliverySchedule, len(encoded))
+	for rawID, rawRecord := range encoded {
 		messageID, err := strconv.ParseInt(rawID, 10, 64)
-		if err != nil || messageID <= 0 || deadline.IsZero() {
-			return nil, fmt.Errorf("autonomous relay state contains an invalid deadline")
+		record, recordErr := decodeDeliveryRecord(rawRecord)
+		if err != nil || recordErr != nil || messageID <= 0 {
+			return nil, errInvalidDeliveryState
 		}
-		deadlines[messageID] = deadline
+		schedule[replydelivery.MessageID(messageID)] = record
 	}
-	return deadlines, nil
+	return schedule, nil
 }
 
-// saveAutonomousState atomically persists retry deadlines with owner-only access.
-func saveAutonomousState(path string, deadlines map[int64]time.Time) error {
-	encoded, err := encodeAutonomousDeadlines(deadlines)
-	if err != nil {
-		return err
+// decodeDeliveryRecord accepts the current object form and the earlier bare deadline.
+func decodeDeliveryRecord(raw json.RawMessage) (replydelivery.DeliveryRecord, error) {
+	var record persistedDeliveryRecord
+	if err := json.Unmarshal(raw, &record.NextAttempt); err != nil {
+		if err := json.Unmarshal(raw, &record); err != nil {
+			return replydelivery.DeliveryRecord{}, err
+		}
 	}
-	return writeAutonomousState(path, encoded)
-}
-
-// encodeAutonomousDeadlines serializes local message retry metadata.
-func encodeAutonomousDeadlines(deadlines map[int64]time.Time) ([]byte, error) {
-	encoded := make(map[string]time.Time, len(deadlines))
-	for messageID, deadline := range deadlines {
-		encoded[strconv.FormatInt(messageID, 10)] = deadline
+	if record.NextAttempt.IsZero() || record.UnacknowledgedTurns < 0 {
+		return replydelivery.DeliveryRecord{}, errInvalidDeliveryState
 	}
-	return json.Marshal(encoded)
-}
-
-// writeAutonomousState replaces the state file only after its contents are synced.
-func writeAutonomousState(path string, data []byte) error {
-	temporary, err := os.CreateTemp(filepath.Dir(path), ".relay-state-*")
-	if err != nil {
-		return fmt.Errorf("create autonomous relay state: %w", err)
-	}
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
-	return writeAutonomousTemporary(temporary, temporaryPath, path, data)
-}
-
-// writeAutonomousTemporary protects, syncs, and installs one state snapshot.
-func writeAutonomousTemporary(temporary *os.File, temporaryPath, path string, data []byte) error {
-	if err := temporary.Chmod(0600); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("protect autonomous relay state: %w", err)
-	}
-	if _, err := temporary.Write(data); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("write autonomous relay state: %w", err)
-	}
-	if err := temporary.Sync(); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("sync autonomous relay state: %w", err)
-	}
-	return installAutonomousTemporary(temporary, temporaryPath, path)
-}
-
-// installAutonomousTemporary closes a synced snapshot before atomically renaming it.
-func installAutonomousTemporary(temporary *os.File, temporaryPath, path string) error {
-	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("close autonomous relay state: %w", err)
-	}
-	if err := os.Rename(temporaryPath, path); err != nil {
-		return fmt.Errorf("install autonomous relay state: %w", err)
-	}
-	return nil
+	return replydelivery.DeliveryRecord(record), nil
 }

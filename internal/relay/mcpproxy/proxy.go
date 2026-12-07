@@ -84,7 +84,7 @@ func runPreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, rel
 func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, autonomous bool, server *mcp.Server) error {
 	stopKeyPackageRefresh := startKeyPackageRefresh(ctx, remote, crypto)
 	defer stopKeyPackageRefresh()
-	bridge := autonomousBridge{client: client, relayURL: relayURL, token: token, installationID: crypto.InstallationID}
+	bridge := autonomousBridge{client: client, relayURL: relayURL, token: token, installationID: crypto.InstallationID, allowExperimentalPQMLS: crypto.AllowExperimentalPQMLS}
 	if err := startOptionalAutonomousInbox(ctx, server, bridge, autonomous); err != nil {
 		return err
 	}

@@ -9,11 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"strings"
 
 	"app/internal/relay"
+	"app/internal/relay/replydelivery"
 )
 
 // runAutonomousTurn resumes the persistent provider thread for one relay conversation.
@@ -40,14 +40,25 @@ func autonomousCommand(bridge autonomousBridge, message autonomousMessage, works
 	}
 }
 
-// executeAutonomousCommand captures only provider session IDs and discards transcript output.
+// executeAutonomousCommand captures only provider session IDs and discards
+// transcript output and stderr. Hitting the turn's own time limit wraps
+// [replydelivery.ErrTurnTimedOut]; cancellation by the bridge does not.
 func executeAutonomousCommand(ctx context.Context, executable string, arguments []string, workspace string, bridge autonomousBridge, message autonomousMessage) error {
 	runtimeContext, cancel := context.WithTimeout(ctx, autonomousRuntimeTimeout)
 	defer cancel()
 	command := exec.CommandContext(runtimeContext, executable, arguments...)
-	command.Dir, command.Env = workspace, append(os.Environ(), "AGENT_RELAY_AUTONOMOUS_CHILD=1")
+	command.Dir, command.Env = workspace, autonomousChildProcessEnvironment()
 	command.Stderr = io.Discard
-	return runAutonomousProviderCommand(command, bridge, message)
+	return autonomousTurnLimitError(ctx, runtimeContext, runAutonomousProviderCommand(command, bridge, message))
+}
+
+// autonomousTurnLimitError marks a failure caused by the turn's own time
+// limit rather than by the parent bridge shutting down.
+func autonomousTurnLimitError(parent, runtimeContext context.Context, err error) error {
+	if err == nil || parent.Err() != nil || !errors.Is(runtimeContext.Err(), context.DeadlineExceeded) {
+		return err
+	}
+	return fmt.Errorf("%w after %s: %w", replydelivery.ErrTurnTimedOut, autonomousRuntimeTimeout, err)
 }
 
 // runAutonomousProviderCommand streams output through the session ID parser without logging it.
@@ -63,12 +74,14 @@ func runAutonomousProviderCommand(command *exec.Cmd, bridge autonomousBridge, me
 	return requireSavedAutonomousSession(bridge, message, errors.Join(readErr, waitErr))
 }
 
-// requireSavedAutonomousSession rejects a successful turn that did not expose its thread ID.
+// requireSavedAutonomousSession reports a successful turn that did not expose
+// its thread ID with [replydelivery.ErrSessionNotRecorded], so delivery is
+// judged by acknowledgement and the next turn starts a new thread.
 func requireSavedAutonomousSession(bridge autonomousBridge, message autonomousMessage, runErr error) error {
 	if runErr != nil || bridge.sessions[message.ConversationID] != "" {
 		return runErr
 	}
-	return errors.New("provider turn did not return a persistent session ID")
+	return replydelivery.ErrSessionNotRecorded
 }
 
 // captureAndWaitAutonomousCommand drains output before waiting for process completion.

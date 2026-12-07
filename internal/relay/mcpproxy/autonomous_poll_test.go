@@ -48,17 +48,6 @@ func assertAutonomousLockReopens(t *testing.T, first interface{ Unlock() error }
 	_ = second.Unlock()
 }
 
-// TestAutonomousAckCheckRejectsUnprocessedMessages keeps denied turns pending.
-func TestAutonomousAckCheckRejectsUnprocessedMessages(t *testing.T) {
-	message := autonomousMessage{ID: 41, ConversationID: 9}
-	if err := requireAutonomousAcknowledgement([]autonomousMessage{message}, message.ID); err == nil {
-		t.Fatal("pending message was treated as acknowledged")
-	}
-	if err := requireAutonomousAcknowledgement(nil, message.ID); err != nil {
-		t.Fatalf("acknowledged message was rejected: %v", err)
-	}
-}
-
 // TestAutonomousInboxRestartsAfterRepeatedReadFailures bounds stale MCP sessions.
 func TestAutonomousInboxRestartsAfterRepeatedReadFailures(t *testing.T) {
 	readFailure := errors.New("relay inbox transport failed")
