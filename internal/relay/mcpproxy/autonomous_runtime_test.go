@@ -109,7 +109,18 @@ func TestAntigravityRuntimeResumesConversation(t *testing.T) {
 // assertCodexMCPArguments checks the isolated bridge uses local enrollment.
 func assertCodexMCPArguments(t *testing.T, bridge autonomousBridge) {
 	t.Helper()
-	assertAutonomousArguments(t, []string{codexMCPArguments(bridge)}, "https://relay.example", "install-1", "codex")
+	assertAutonomousArguments(t, []string{codexMCPArguments(newChildBridgeCommand(bridge))}, "https://relay.example", "install-1", "codex")
+}
+
+// TestCodexChildBridgeCarriesPQOptInOnlyWhenParentHasIt keeps Codex reply
+// turns startable under the draft-MLS gate without granting a new opt-in.
+func TestCodexChildBridgeCarriesPQOptInOnlyWhenParentHasIt(t *testing.T) {
+	bridge := autonomousBridge{client: relay.ClientCodex, relayURL: "https://relay.example", installationID: "install-1"}
+	if strings.Contains(strings.Join(codexAutonomousArguments("prompt", t.TempDir(), bridge, ""), " "), "allow-experimental-pq-mls") {
+		t.Fatal("child bridge gained a PQ opt-in the parent does not have")
+	}
+	bridge.allowExperimentalPQMLS = true
+	assertAutonomousArguments(t, codexAutonomousArguments("prompt", t.TempDir(), bridge, ""), `"--allow-experimental-pq-mls"`)
 }
 
 // assertSessionID compares a parsed provider thread identifier.

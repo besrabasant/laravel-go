@@ -50,7 +50,7 @@ func saveAutonomousSessions(path string, sessions map[int64]string) error {
 	if err != nil {
 		return err
 	}
-	return writeAutonomousState(path, encoded)
+	return writeOwnerOnlyFile(path, encoded)
 }
 
 // encodeAutonomousSessions serializes provider session IDs without relay plaintext.

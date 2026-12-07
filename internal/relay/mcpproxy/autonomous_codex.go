@@ -5,9 +5,6 @@ package mcpproxy
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 )
@@ -28,10 +25,13 @@ func appendCodexResumeCommand(arguments []string, sessionID string) []string {
 	return arguments
 }
 
-// appendCodexRelayConfig installs only the enrolled relay MCP server for the child turn.
+// appendCodexRelayConfig installs only the enrolled relay MCP server for the
+// child turn. Codex ignores the user's config here, so the bridge command,
+// including the parent's draft-PQ opt-in, must be supplied explicitly.
 func appendCodexRelayConfig(arguments []string, bridge autonomousBridge) []string {
-	arguments = append(arguments, "-c", "mcp_servers.agent-relay.command="+strconv.Quote(codexBridgeExecutablePath()))
-	arguments = append(arguments, "-c", codexMCPArguments(bridge))
+	command := newChildBridgeCommand(bridge)
+	arguments = append(arguments, "-c", "mcp_servers.agent-relay.command="+strconv.Quote(command.executable))
+	arguments = append(arguments, "-c", codexMCPArguments(command))
 	return append(arguments, "-c", "mcp_servers.agent-relay.enabled=true")
 }
 
@@ -43,23 +43,11 @@ func codexPromptArguments(prompt, sessionID string) []string {
 	return []string{sessionID, prompt}
 }
 
-// codexBridgeExecutablePath matches the path installed by relay enrollment.
-func codexBridgeExecutablePath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "agent-relay"
-	}
-	if runtime.GOOS == "windows" {
-		return filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "AgentRelay", "agent-relay.exe")
-	}
-	return filepath.Join(home, ".local", "bin", "agent-relay")
-}
-
 // codexMCPArguments serializes the enrolled relay bridge without importing user MCP servers.
-func codexMCPArguments(bridge autonomousBridge) string {
-	values := []string{"relay:agent:proxy", "--url", bridge.relayURL, "--installation-id=" + bridge.installationID, "--client", string(bridge.client)}
-	for index := range values {
-		values[index] = strconv.Quote(values[index])
+func codexMCPArguments(command childBridgeCommand) string {
+	values := make([]string, len(command.arguments))
+	for index, argument := range command.arguments {
+		values[index] = strconv.Quote(argument)
 	}
 	return "mcp_servers.agent-relay.args=[" + strings.Join(values, ",") + "]"
 }
