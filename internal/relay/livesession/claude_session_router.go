@@ -28,25 +28,30 @@ type ClaudeSocketPath func(claudePID int) string
 // never pushed into some other session.
 type ClaudeSessionRouter struct {
 	locator   ClaudeSessionLocator
+	launch    ClaudeLaunchCheck
 	sessionID string
 	path      ClaudeSocketPath
 	socket    SocketCheck
 }
 
 // NewClaudeSessionRouter routes offers to the bridge of sessionID.
-func NewClaudeSessionRouter(locator ClaudeSessionLocator, sessionID string, path ClaudeSocketPath, socket SocketCheck) ClaudeSessionRouter {
-	return ClaudeSessionRouter{locator: locator, sessionID: sessionID, path: path, socket: socket}
+func NewClaudeSessionRouter(locator ClaudeSessionLocator, launch ClaudeLaunchCheck, sessionID string, path ClaudeSocketPath, socket SocketCheck) ClaudeSessionRouter {
+	return ClaudeSessionRouter{locator: locator, launch: launch, sessionID: sessionID, path: path, socket: socket}
 }
 
-// Offer forwards to the registered session's bridge, or declines when that
-// session is not open on this host.
+// Offer forwards to the registered session's bridge, declines when that
+// session is not open on this host, and reports the channel unavailable
+// when the session was started without development channels.
 func (router ClaudeSessionRouter) Offer(ctx context.Context, message replydelivery.LiveMessage) (replydelivery.LiveOffer, error) {
 	pid, err := router.locator.OwnerPID(router.sessionID)
 	if err != nil {
-		return replydelivery.LiveDeclined, fmt.Errorf("find the registered Claude session: %w", err)
+		return replydelivery.LiveDeclined, fmt.Errorf("%w: find the registered Claude session: %w", replydelivery.ErrLiveOfferNotSent, err)
 	}
 	if pid <= 0 {
 		return replydelivery.LiveDeclined, nil
+	}
+	if enabled, err := router.launch.DevelopmentChannelsEnabled(pid); err != nil || !enabled {
+		return replydelivery.LiveDeclined, fmt.Errorf("%w: Claude session not started with %s", replydelivery.ErrLiveSessionUnavailable, developmentChannelsFlag)
 	}
 	return NewForwardingNotifier(router.path(pid), router.socket).Offer(ctx, message)
 }

@@ -6,6 +6,7 @@ package mcpproxy
 import (
 	"context"
 	"log/slog"
+	"net"
 	"os"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -50,15 +51,49 @@ func (bridge bridgeTransport) startLiveListener(ctx context.Context, installatio
 	if bridge.channel == nil {
 		return
 	}
-	files, err := prepareAutonomousWatcherFiles(installationID)
-	if err != nil {
-		slog.Warn("prepare live-session listener", "error", err)
-		return
-	}
-	listener, err := livesession.ListenOwnerOnly(files.liveSocketPath(os.Getppid()))
+	listener, token, err := listenForLiveOffers(ctx, installationID)
 	if err != nil {
 		slog.Warn("start live-session listener", "error", err)
 		return
 	}
-	go livesession.NewLiveSessionListener(livesession.NewClaudeChannelNotifier(bridge.channel)).Serve(ctx, listener)
+	go livesession.NewLiveSessionListener(livesession.NewClaudeChannelNotifier(bridge.channel), token).Serve(ctx, listener)
+}
+
+// listenForLiveOffers opens the owner-only socket named after this bridge's
+// parent process and then writes its token.
+func listenForLiveOffers(ctx context.Context, installationID string) (net.Listener, livesession.ForwardToken, error) {
+	files, err := prepareAutonomousWatcherFiles(installationID)
+	if err != nil {
+		return nil, "", err
+	}
+	socketPath := files.liveSocketPath(os.Getppid())
+	listener, err := livesession.ListenOwnerOnly(socketPath)
+	if err != nil {
+		return nil, "", err
+	}
+	token, err := startTokenFile(ctx, socketPath)
+	if err != nil {
+		_ = listener.Close()
+	}
+	return listener, token, err
+}
+
+// startTokenFile writes this start's token beside the socket it already
+// listens on (so it never overwrites a running bridge's token) and removes
+// it when ctx ends. Only processes that can read the user's owner-only
+// watcher directory can then send offers.
+func startTokenFile(ctx context.Context, socketPath string) (livesession.ForwardToken, error) {
+	token, err := livesession.NewForwardToken()
+	if err != nil {
+		return "", err
+	}
+	path := livesession.ForwardTokenPath(socketPath)
+	if err := livesession.WriteForwardToken(path, token); err != nil {
+		return "", err
+	}
+	go func() {
+		<-ctx.Done()
+		_ = os.Remove(path)
+	}()
+	return token, nil
 }

@@ -5,6 +5,7 @@ package mcpproxy
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 
 	"app/internal/relay/livesession"
@@ -16,7 +17,9 @@ import (
 // It reads the registration at every offer, so a register or clear takes
 // effect without restarting the bridge, and sends the message through the
 // registered channels: the provider push decides the result and a desktop
-// notification, when also registered, is an extra signal.
+// notification, when also registered, is an extra signal. A desktop-only
+// registration notifies the user and answers [replydelivery.LiveNotifiedOnly],
+// because nothing can claim the message, so the background turn runs now.
 type registeredLiveNotifier struct {
 	store LiveSessionFile
 	files autonomousWatcherFiles
@@ -29,6 +32,9 @@ func (notifier registeredLiveNotifier) Offer(ctx context.Context, message replyd
 		return replydelivery.LiveDeclined, err
 	}
 	channels := desktopLast(registration.Channels)
+	if channels[0] == LiveChannelDesktop {
+		return notifyOnly(ctx, notifier.channel(LiveChannelDesktop, registration), message)
+	}
 	extras := make([]replydelivery.LiveSessionNotifier, 0, len(channels)-1)
 	for _, channel := range channels[1:] {
 		extras = append(extras, notifier.channel(channel, registration))
@@ -36,11 +42,20 @@ func (notifier registeredLiveNotifier) Offer(ctx context.Context, message replyd
 	return livesession.NewFanOutNotifier(notifier.channel(channels[0], registration), extras...).Offer(ctx, message)
 }
 
+// notifyOnly shows the desktop notification and reports that nothing will
+// claim the message; a failed notification is logged by message ID only.
+func notifyOnly(ctx context.Context, desktop replydelivery.LiveSessionNotifier, message replydelivery.LiveMessage) (replydelivery.LiveOffer, error) {
+	if _, err := desktop.Offer(ctx, message); err != nil {
+		slog.Warn("desktop live-session notification", "message_id", message.Message.ID, "error", err)
+	}
+	return replydelivery.LiveNotifiedOnly, nil
+}
+
 // channel builds the adapter for one registered channel (a small factory).
 func (notifier registeredLiveNotifier) channel(channel LiveChannel, registration LiveSessionRegistration) replydelivery.LiveSessionNotifier {
 	switch channel {
 	case LiveChannelClaude:
-		return livesession.NewClaudeSessionRouter(claudeRegistryLocator{}, string(registration.ClaudeSessionID), notifier.files.liveSocketPath, livesession.OwnerOnlySocket{})
+		return livesession.NewClaudeSessionRouter(claudeRegistryLocator{}, livesession.ProcClaudeLaunchCheck{}, string(registration.ClaudeSessionID), notifier.files.liveSocketPath, livesession.OwnerOnlySocket{})
 	case LiveChannelCodex:
 		return livesession.NewCodexAppServerNotifier(livesession.WebSocketAppServerDialer{}, registration.Codex, livesession.OwnerOnlySocket{})
 	}

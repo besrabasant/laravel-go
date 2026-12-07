@@ -6,13 +6,17 @@
 package livesession
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 
@@ -25,6 +29,7 @@ import (
 type fakeAppServer struct {
 	socketPath string
 	failTurn   bool
+	silentTurn bool // Never answer turn/start, like a daemon that stalls.
 	mu         sync.Mutex
 	received   []map[string]any
 }
@@ -80,6 +85,9 @@ func (server *fakeAppServer) reply(message map[string]any) map[string]any {
 	if message["id"] == nil {
 		return nil
 	}
+	if message["method"] == "turn/start" && server.silentTurn {
+		return nil
+	}
 	if message["method"] == "turn/start" && server.failTurn {
 		return map[string]any{"id": message["id"], "error": map[string]any{"code": -32600, "message": "thread not loaded"}}
 	}
@@ -112,7 +120,7 @@ func assertTurnStart(t *testing.T, raw any) {
 		t.Fatal(err)
 	}
 	context := params.AdditionalContext[codexContextKey]
-	if params.ThreadID != "019a5c1e-7a6b-7c2d-9e0f-112233445566" || context != (codexContextEntry{Kind: "untrusted", Name: "agent-relay", Value: "What is your status?"}) {
+	if params.ThreadID != "019a5c1e-7a6b-7c2d-9e0f-112233445566" || context != (codexContextEntry{Kind: "untrusted", Name: "agent-relay", Value: "Sender: alice (agent 12)\n\nWhat is your status?"}) {
 		t.Fatalf("turn/start = %s", encoded)
 	}
 	if len(params.Input) != 1 || params.Input[0].Text != HandlingNotice(sampleLiveMessage) {
@@ -120,13 +128,29 @@ func assertTurnStart(t *testing.T, raw any) {
 	}
 }
 
-// TestCodexNotifierReportsRefusedTurn turns a JSON-RPC error into an error.
-func TestCodexNotifierReportsRefusedTurn(t *testing.T) {
+// TestCodexNotifierReportsRefusedTurnAsNotSent turns a JSON-RPC error into
+// a not-sent error that never quotes the daemon's message text.
+func TestCodexNotifierReportsRefusedTurnAsNotSent(t *testing.T) {
 	server := startFakeAppServer(t)
 	server.failTurn = true
 	target := CodexTarget{Thread: "thread-1", SocketPath: server.socketPath}
-	if _, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, OwnerOnlySocket{}).Offer(t.Context(), sampleLiveMessage); err == nil {
-		t.Fatal("refused turn/start reported as offered")
+	_, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, OwnerOnlySocket{}).Offer(t.Context(), sampleLiveMessage)
+	if !errors.Is(err, replydelivery.ErrLiveOfferNotSent) || strings.Contains(err.Error(), "thread not loaded") {
+		t.Fatalf("refused turn/start = %v", err)
+	}
+}
+
+// TestCodexTurnWithoutReplyMayHaveStarted keeps an unanswered turn/start
+// out of the not-sent class, so the core holds the claim window.
+func TestCodexTurnWithoutReplyMayHaveStarted(t *testing.T) {
+	server := startFakeAppServer(t)
+	server.silentTurn = true
+	target := CodexTarget{Thread: "thread-1", SocketPath: server.socketPath}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	_, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, OwnerOnlySocket{}).Offer(ctx, sampleLiveMessage)
+	if err == nil || errors.Is(err, replydelivery.ErrLiveOfferNotSent) || errors.Is(err, replydelivery.ErrLiveSessionUnavailable) {
+		t.Fatalf("unanswered turn/start = %v", err)
 	}
 }
 

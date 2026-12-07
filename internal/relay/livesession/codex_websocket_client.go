@@ -33,8 +33,7 @@ type appServerReply struct {
 	Method string          `json:"method"`
 	Result json.RawMessage `json:"result"`
 	Error  *struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
+		Code int `json:"code"`
 	} `json:"error"`
 }
 
@@ -78,11 +77,24 @@ func (connection *webSocketAppServerConnection) Call(ctx context.Context, method
 	return reply.decode(method, result)
 }
 
-// decode turns a JSON-RPC error into an error and otherwise decodes the
-// result into result, when the caller wants it.
+// AppServerError is a JSON-RPC error reply: the daemon rejected the request.
+// It keeps the method and code only; the daemon's message text can quote
+// thread content, so it is never logged.
+type AppServerError struct {
+	Method string
+	Code   int
+}
+
+// Error names the method and code.
+func (err AppServerError) Error() string {
+	return fmt.Sprintf("%s rejected by the Codex app-server (code %d)", err.Method, err.Code)
+}
+
+// decode turns a JSON-RPC error into an [AppServerError] and otherwise
+// decodes the result into result, when the caller wants it.
 func (reply appServerReply) decode(method string, result any) error {
 	if reply.Error != nil {
-		return fmt.Errorf("%s failed: %s (code %d)", method, reply.Error.Message, reply.Error.Code)
+		return AppServerError{Method: method, Code: reply.Error.Code}
 	}
 	if result == nil || len(reply.Result) == 0 {
 		return nil

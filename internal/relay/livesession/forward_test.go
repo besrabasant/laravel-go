@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -56,11 +57,23 @@ func serveListener(t *testing.T) (ClaudeSocketPath, *recordingNotifier) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	token, err := NewForwardToken()
+	if err != nil || WriteForwardToken(ForwardTokenPath(path(4242)), token) != nil {
+		t.Fatalf("token: %v", err)
+	}
 	notifier := &recordingNotifier{answer: replydelivery.LiveOffered}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go NewLiveSessionListener(notifier).Serve(ctx, listener)
+	go NewLiveSessionListener(notifier, token).Serve(ctx, listener)
 	return path, notifier
+}
+
+// channelsLaunch is a [ClaudeLaunchCheck] with a scripted answer.
+type channelsLaunch bool
+
+// DevelopmentChannelsEnabled returns the scripted answer.
+func (launch channelsLaunch) DevelopmentChannelsEnabled(int) (bool, error) {
+	return bool(launch), nil
 }
 
 // shortTempDir returns a fresh owner-only directory with a short path,
@@ -79,7 +92,7 @@ func shortTempDir(t *testing.T) string {
 // intact through the owner-only socket of the session's own bridge.
 func TestRouterForwardsToTheRegisteredSessionsBridge(t *testing.T) {
 	path, session := serveListener(t)
-	router := NewClaudeSessionRouter(fixedLocator{sessionID: "registered", pid: 4242}, "registered", path, OwnerOnlySocket{})
+	router := NewClaudeSessionRouter(fixedLocator{sessionID: "registered", pid: 4242}, channelsLaunch(true), "registered", path, OwnerOnlySocket{})
 	offer, err := router.Offer(t.Context(), sampleLiveMessage)
 	if err != nil || offer != replydelivery.LiveOffered {
 		t.Fatalf("offer = %v, %v", offer, err)
@@ -98,16 +111,54 @@ func TestRouterForwardsToTheRegisteredSessionsBridge(t *testing.T) {
 // session: an unknown or closed session declines without an error.
 func TestRouterDeclinesWhenTheSessionIsNotOpen(t *testing.T) {
 	path, session := serveListener(t)
-	router := NewClaudeSessionRouter(fixedLocator{sessionID: "other", pid: 4242}, "registered", path, OwnerOnlySocket{})
+	router := NewClaudeSessionRouter(fixedLocator{sessionID: "other", pid: 4242}, channelsLaunch(true), "registered", path, OwnerOnlySocket{})
 	if offer, err := router.Offer(t.Context(), sampleLiveMessage); err != nil || offer != replydelivery.LiveDeclined {
 		t.Fatalf("offer = %v, %v", offer, err)
 	}
-	missing := NewClaudeSessionRouter(fixedLocator{sessionID: "registered", pid: 7}, "registered", path, OwnerOnlySocket{})
-	if offer, err := missing.Offer(t.Context(), sampleLiveMessage); err == nil || offer != replydelivery.LiveDeclined {
-		t.Fatalf("offer to a bridge without a listener = %v, %v", offer, err)
+	for _, unavailable := range []ClaudeSessionRouter{
+		NewClaudeSessionRouter(fixedLocator{sessionID: "registered", pid: 7}, channelsLaunch(true), "registered", path, OwnerOnlySocket{}),
+		NewClaudeSessionRouter(fixedLocator{sessionID: "registered", pid: 4242}, channelsLaunch(false), "registered", path, OwnerOnlySocket{}),
+	} {
+		if _, err := unavailable.Offer(t.Context(), sampleLiveMessage); !errors.Is(err, replydelivery.ErrLiveSessionUnavailable) {
+			t.Fatalf("offer without a usable bridge = %v", err)
+		}
 	}
 	if len(session.offers) != 0 {
 		t.Fatal("an unregistered session received the message")
+	}
+}
+
+// TestForwardedOfferWithoutTheTokenIsRefused writes offers straight to the
+// socket, as another local process could, and checks none reaches the
+// session.
+func TestForwardedOfferWithoutTheTokenIsRefused(t *testing.T) {
+	path, session := serveListener(t)
+	for _, token := range []string{"", strings.Repeat("0", 64)} {
+		offer := newForwardedOffer(sampleLiveMessage, ForwardToken(token))
+		answer, err := ForwardingNotifier{socketPath: path(4242), socket: OwnerOnlySocket{}}.exchange(t.Context(), offer)
+		if err != nil || answer.Status != forwardRefused {
+			t.Fatalf("token %q: answer %+v, %v", token, answer, err)
+		}
+	}
+	if len(session.offers) != 0 {
+		t.Fatal("an offer without the token reached the session")
+	}
+}
+
+// TestForwardTokenFileMustBeOwnerOnly refuses a token file others can read.
+func TestForwardTokenFileMustBeOwnerOnly(t *testing.T) {
+	path := filepath.Join(shortTempDir(t), "t.token")
+	if err := WriteForwardToken(path, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readForwardToken(path); err != nil {
+		t.Fatalf("owner-only token refused: %v", err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readForwardToken(path); err == nil {
+		t.Fatal("world-readable token accepted")
 	}
 }
 
@@ -134,5 +185,26 @@ func TestFanOutKeepsPrimaryAnswerWhenExtraFails(t *testing.T) {
 	offer, err := NewFanOutNotifier(primary, failingNotifier{}).Offer(t.Context(), sampleLiveMessage)
 	if err != nil || offer != replydelivery.LiveOffered {
 		t.Fatalf("offer = %v, %v", offer, err)
+	}
+}
+
+// TestForwardStatusesKeepTheSentClass round-trips each notifier result
+// through the wire status: only proven non-deliveries become not-sent.
+func TestForwardStatusesKeepTheSentClass(t *testing.T) {
+	cases := []struct {
+		err       error
+		notSent   bool
+		uncertain bool
+	}{
+		{err: replydelivery.ErrLiveSessionUnavailable, notSent: true},
+		{err: replydelivery.ErrLiveOfferNotSent, notSent: true},
+		{err: errors.New("stdio write failed"), uncertain: true},
+	}
+	for _, test := range cases {
+		_, err := forwardedAnswer{Status: statusFor(replydelivery.LiveDeclined, test.err)}.result()
+		notSent := errors.Is(err, replydelivery.ErrLiveOfferNotSent) || errors.Is(err, replydelivery.ErrLiveSessionUnavailable)
+		if notSent != test.notSent || (err != nil && !notSent) != test.uncertain {
+			t.Errorf("%v: mapped to %v", test.err, err)
+		}
 	}
 }

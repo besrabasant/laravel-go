@@ -35,3 +35,16 @@ func ownedByCurrentUser(info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	return ok && int(stat.Uid) == os.Geteuid()
 }
+
+// ownerOnlyFile accepts only a regular file (not a symlink) owned by the
+// current user with no group or other permissions.
+func ownerOnlyFile(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("inspect owner-only file: %w", err)
+	}
+	if !info.Mode().IsRegular() || !ownedByCurrentUser(info) || info.Mode().Perm()&0077 != 0 {
+		return errFileNotOwnerOnly
+	}
+	return nil
+}

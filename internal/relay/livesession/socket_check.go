@@ -9,6 +9,10 @@ import "errors"
 // created or could also reach.
 var errSocketNotOwnerOnly = errors.New("live-session socket is not an owner-only socket of the current user")
 
+// errFileNotOwnerOnly refuses a file another local user could have written
+// or could read.
+var errFileNotOwnerOnly = errors.New("file is not an owner-only file of the current user")
+
 // SocketCheck confirms a Unix socket path is safe to send message text to:
 // a socket owned by the current user, in a directory no other user can
 // write. Adapter: [OwnerOnlySocket].

@@ -10,3 +10,8 @@ package livesession
 func (OwnerOnlySocket) OwnerOnly(string) error {
 	return errSocketNotOwnerOnly
 }
+
+// ownerOnlyFile always refuses for the same reason.
+func ownerOnlyFile(string) error {
+	return errFileNotOwnerOnly
+}
