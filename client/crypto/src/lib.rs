@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 //! End-to-end message protection for local agent clients.
 //!
 //! MLS operations are intended to run on the agent host. The relay transports
@@ -19,6 +22,7 @@ mod application_outbox;
 mod groups;
 mod outbox;
 mod receipts;
+mod roster;
 mod secrets;
 
 pub use application_outbox::ApplicationOutboxEntry;
@@ -32,6 +36,7 @@ pub use groups::{
     rotate_peer_identity_pin,
 };
 pub use outbox::LifecycleOutboxEntry;
+pub use roster::group_member_identities;
 pub use secrets::{
     SecretStore, StorageKeyError, SystemSecretStore, load_storage_key, provision_storage_key,
 };
