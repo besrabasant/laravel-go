@@ -36,16 +36,21 @@ type AppServerDialer interface {
 // without a "jsonrpc" member, as WebSocket text frames on the daemon's Unix
 // control socket).
 //
-// Each offer runs initialize and initialized, refuses a thread that
-// thread/loaded/list does not list, then thread/resume (with only the thread
-// ID, so it overrides nothing) to subscribe this connection and read the
-// thread's settings: a policy other than "untrusted" or "on-request", a
-// reviewer other than the user, a sandbox other than readOnly or
-// workspaceWrite, or unreadable settings refuse the push. The dialer checks
-// the socket peer is the current user (Linux) and caps message size. Only then does turn/start send the
-// handling notice and the framed peer text as one text input; Codex steers
-// an active turn instead of failing. The thread's own approval policy
-// governs any action the turn takes.
+// Each offer runs initialize and initialized and refuses, as unavailable,
+// a thread that thread/loaded/list does not list, that thread/read says
+// takes no direct input, that shares its directory with another top-level
+// thread, or that does not have exactly one Codex window in its directory
+// connected to this daemon ([CodexAttendance]): the daemon keeps a closed
+// window's thread loaded and would run the turn headless. thread/resume (thread ID only, so it
+// overrides nothing) then subscribes this connection and reads the settings:
+// a policy other than "untrusted" or "on-request", a reviewer other than the
+// user, a sandbox other than readOnly or workspaceWrite, or unreadable
+// settings refuse the push as unprotected; a new thread with no rollout yet
+// is unavailable instead. The dialer checks the socket peer is the current
+// user (Linux) and caps message size. Only then does turn/start send the
+// notice and the framed peer text as one text input; Codex steers an active
+// turn instead of failing. The thread's own approval policy governs any
+// action the turn takes.
 //
 // The relay never answers a server request. Codex scopes approval requests
 // to the thread and announces their resolution to every subscriber
@@ -54,15 +59,17 @@ type AppServerDialer interface {
 // Codex ever routed approvals to the starting connection only, a closed
 // connection would make the action fail rather than run unapproved.
 type CodexAppServerNotifier struct {
-	dialer AppServerDialer
-	target CodexTarget
-	socket SocketResolver
+	dialer     AppServerDialer
+	target     CodexTarget
+	socket     SocketResolver
+	attendance CodexAttendance
 }
 
 // NewCodexAppServerNotifier pushes to target through dialer after socket
-// resolves the configured path to an owner-only socket.
-func NewCodexAppServerNotifier(dialer AppServerDialer, target CodexTarget, socket SocketResolver) CodexAppServerNotifier {
-	return CodexAppServerNotifier{dialer: dialer, target: target, socket: socket}
+// resolves the configured path to an owner-only socket, and only while
+// attendance finds a Codex window in the thread's directory.
+func NewCodexAppServerNotifier(dialer AppServerDialer, target CodexTarget, socket SocketResolver, attendance CodexAttendance) CodexAppServerNotifier {
+	return CodexAppServerNotifier{dialer: dialer, target: target, socket: socket, attendance: attendance}
 }
 
 // Offer connects, initializes, and starts (or steers) a turn on the thread.
@@ -110,7 +117,7 @@ func (notifier CodexAppServerNotifier) openAttendedThread(ctx context.Context, s
 	}
 	err = initializeAppServer(ctx, conn)
 	if err == nil {
-		err = requireAttendedThread(ctx, conn, notifier.target.Thread)
+		err = requireAttendedThread(ctx, conn, codexThreadGate{thread: notifier.target.Thread, daemon: socket, attendance: notifier.attendance})
 	}
 	if err != nil {
 		_ = conn.Close()

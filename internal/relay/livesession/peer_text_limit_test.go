@@ -26,11 +26,12 @@ func TestLongBodyIsCutOnARuneBoundaryWithANote(t *testing.T) {
 }
 
 // TestNoticeRechecksAndUsesTheSharedReplyKey checks that the session is told
-// to re-read the inbox first and to reply under the background turn's key.
+// to re-read the inbox first and to reply under the background turn's key,
+// which the agent line carries.
 func TestNoticeRechecksAndUsesTheSharedReplyKey(t *testing.T) {
 	notice := HandlingNotice(sampleLiveMessage)
 	read, reply := strings.Index(notice, "read_inbox"), strings.Index(notice, "send_message")
-	if read < 0 || reply < read || !strings.Contains(notice, "idempotency key relay-auto-reply-41") {
+	if read < 0 || reply < read || !strings.Contains(AgentReferenceLine(sampleLiveMessage), "reply key relay-auto-reply-41") {
 		t.Fatalf("notice %q", notice)
 	}
 }

@@ -114,18 +114,22 @@ func TestInboxListingKeepsOnlyTheLatestDecryptedListing(t *testing.T) {
 	(*inboxListing)(nil).remember([]autonomousMessage{{ID: 4}})
 }
 
+// tamperedRecords are registration files a Codex bridge must refuse.
+var tamperedRecords = []string{
+	`{"provider":"claude","claude_session_id":"3f1c2a4e-1111-4222-8333-944455556666","peers":[12],"channels":["claude-channel"]}`,
+	`{"provider":"codex","codex_thread_id":"t1","codex_socket":"relative.sock","peers":[12],"channels":["codex-app-server"]}`,
+	`{"provider":"codex","codex_thread_id":"t1","codex_socket":"/run/c.sock","peers":[12],"channels":["codex-app-server"],"source":"self"}`,
+	`{"provider":"codex","codex_thread_id":"t1","codex_socket":"/run/c.sock","peers":[12],"channels":["codex-app-server"],"source":"tool"}`,
+	`{"provider":"codex","codex_thread_id":"t1","codex_socket":"/run/c.sock","peers":[12],"channels":["codex-app-server"],"active":false}`,
+}
+
 // TestLiveSessionFileRejectsTamperedRecords refuses a record for another
 // provider, a Codex target with a relative socket path, a self-registration
-// without its ID, and an unknown source.
+// without its ID, an unknown source, and a withdrawn manual record.
 func TestLiveSessionFileRejectsTamperedRecords(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "live.json")
 	store := LiveSessionFile{path: path, provider: relay.ClientCodex}
-	for _, content := range []string{
-		`{"provider":"claude","claude_session_id":"3f1c2a4e-1111-4222-8333-944455556666","peers":[12],"channels":["claude-channel"]}`,
-		`{"provider":"codex","codex_thread_id":"t1","codex_socket":"relative.sock","peers":[12],"channels":["codex-app-server"]}`,
-		`{"provider":"codex","codex_thread_id":"t1","codex_socket":"/run/c.sock","peers":[12],"channels":["codex-app-server"],"source":"self"}`,
-		`{"provider":"codex","codex_thread_id":"t1","codex_socket":"/run/c.sock","peers":[12],"channels":["codex-app-server"],"source":"tool"}`,
-	} {
+	for _, content := range tamperedRecords {
 		if os.WriteFile(path, []byte(content), 0600) != nil {
 			t.Fatal("write registration")
 		}

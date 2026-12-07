@@ -6,7 +6,6 @@ package livesession
 import (
 	"context"
 	"fmt"
-	"slices"
 )
 
 // codexThreadSummary is the part of a thread/read reply the relay uses:
@@ -57,10 +56,4 @@ func listLoadedCodexThreads(ctx context.Context, conn AppServerConnection) ([]Co
 		return nil, fmt.Errorf("list open Codex threads: %w", err)
 	}
 	return loaded.Data, nil
-}
-
-// codexThreadLoaded reports whether thread is among the loaded threads.
-func codexThreadLoaded(ctx context.Context, conn AppServerConnection, thread CodexThreadID) (bool, error) {
-	loaded, err := listLoadedCodexThreads(ctx, conn)
-	return slices.Contains(loaded, thread), err
 }

@@ -53,7 +53,8 @@ func newLiveSelfRegistration(client relay.AgentClient, installationID string, op
 	}
 	store, err := OpenLiveSessionFile(installationID, client)
 	return liveSelfRegistration{id: id, locate: locate, store: store, peers: options.LivePeers, now: time.Now,
-		attempts: selfRegistrationAttempts, retryDelay: selfRegistrationRetryDelay}, err
+		attempts: selfRegistrationAttempts, retryDelay: selfRegistrationRetryDelay,
+		presence: ownSessionPresence(client), interval: selfRegistrationPresenceInterval}, err
 }
 
 // ownSessionLocator selects the locator for the provider that started this
@@ -66,6 +67,16 @@ func ownSessionLocator(client relay.AgentClient) (liveTargetLocator, error) {
 		return newCodexServedThread()
 	}
 	return nil, errors.New("live self-registration supports Claude and Codex only")
+}
+
+// ownSessionPresence returns the presence check for Codex, whose bridge
+// outlives the window; Claude's bridge exits with the session.
+func ownSessionPresence(client relay.AgentClient) liveSessionPresence {
+	if client != relay.ClientCodex {
+		return nil
+	}
+	directory, _ := os.Getwd()
+	return codexWindowPresence{attendance: livesession.NewProcCodexAttendance(), socket: livesession.LinkedOwnerOnlySocket{}, directory: directory}
 }
 
 // newClaudeParentSession reads the parent Claude Code process. It needs

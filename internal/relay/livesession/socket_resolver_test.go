@@ -31,7 +31,7 @@ func TestLinkedSocketFollowsOneOwnedLink(t *testing.T) {
 		t.Fatalf("resolve = %q, %v", got, err)
 	}
 	target := CodexTarget{Thread: "thread-1", SocketPath: link}
-	if _, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, LinkedOwnerOnlySocket{}).Offer(t.Context(), sampleLiveMessage); err != nil {
+	if _, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, LinkedOwnerOnlySocket{}, windows(1)).Offer(t.Context(), sampleLiveMessage); err != nil {
 		t.Fatalf("offer through link: %v", err)
 	}
 }

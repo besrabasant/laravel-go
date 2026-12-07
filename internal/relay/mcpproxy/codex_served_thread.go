@@ -41,6 +41,27 @@ func (locator *codexServedThread) LocateOwnSession(ctx context.Context) (LiveSes
 	return LiveSessionRegistration{Codex: target}, err
 }
 
+// codexWindowPresence is the Codex [liveSessionPresence]: the thread counts
+// as open while exactly one Codex window in the bridge's directory, which
+// is the thread's directory, is connected to the registered daemon. The
+// daemon keeps the thread loaded after its window closes, so the bridge
+// outlives the window.
+type codexWindowPresence struct {
+	attendance livesession.CodexAttendance
+	socket     livesession.SocketResolver
+	directory  string
+}
+
+// Present resolves the registered daemon socket and counts the windows.
+func (presence codexWindowPresence) Present(own LiveSessionRegistration) (bool, error) {
+	daemon, err := presence.socket.Resolve(own.Codex.SocketPath)
+	if err != nil {
+		return false, nil
+	}
+	windows, err := presence.attendance.Clients(daemon, presence.directory)
+	return windows == 1, err
+}
+
 // codexControlSocketPath is the daemon's stable control-socket path:
 // $CODEX_HOME/app-server-control/app-server-control.sock, with CODEX_HOME
 // defaulting to ~/.codex.

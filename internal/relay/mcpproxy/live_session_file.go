@@ -35,6 +35,9 @@ type LiveSessionRegistration struct {
 	Source LiveRegistrationSource
 	// ID names a self-registration's bridge start (self-registrations only).
 	ID LiveRegistrationID
+	// Withdrawn marks a self-registration its bridge set aside while no
+	// window has the session open; it receives no pushes until restored.
+	Withdrawn bool
 }
 
 // liveSessionRecord is the on-disk registration.
@@ -54,6 +57,7 @@ type liveSessionRecord struct {
 	RegisteredAt    time.Time                   `json:"registered_at"`
 	Source          LiveRegistrationSource      `json:"source,omitempty"`
 	RegistrationID  LiveRegistrationID          `json:"registration_id,omitempty"`
+	Active          *bool                       `json:"active,omitempty"`
 }
 
 // LiveSessionFile stores one installation's live-session registration in an
@@ -89,7 +93,7 @@ func (store LiveSessionFile) write(registration LiveSessionRegistration) error {
 	if err := store.validate(registration); err != nil {
 		return err
 	}
-	if err := checkCodexSocket(registration); err != nil {
+	if err := checkCodexSocketWhenActive(registration); err != nil {
 		return err
 	}
 	encoded, err := json.Marshal(store.record(registration))
@@ -116,7 +120,17 @@ func (store LiveSessionFile) removeRegistration() error {
 // CurrentRegistration reads and re-validates the registration on every
 // call, after confirming the file is still an owner-only regular file of
 // the current user, so a tampered or replaced file can never redirect a push.
+// A withdrawn self-registration reads as none.
 func (store LiveSessionFile) CurrentRegistration() (LiveSessionRegistration, error) {
+	registration, err := store.storedRegistration()
+	if err == nil && registration.Withdrawn {
+		return LiveSessionRegistration{}, replydelivery.ErrNoLiveSession
+	}
+	return registration, err
+}
+
+// storedRegistration reads and validates the record, withdrawn or not.
+func (store LiveSessionFile) storedRegistration() (LiveSessionRegistration, error) {
 	err := checkOwnerOnlyFile(store.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return LiveSessionRegistration{}, replydelivery.ErrNoLiveSession
@@ -157,7 +171,7 @@ func (record liveSessionRecord) registration() LiveSessionRegistration {
 		ClaudeSessionID: replydelivery.WorkingSessionID(record.ClaudeSessionID),
 		Codex:           livesession.CodexTarget{Thread: livesession.CodexThreadID(record.CodexThreadID), SocketPath: record.CodexSocket},
 		AllowedPeers:    record.Peers, Channels: record.Channels, RegisteredAt: record.RegisteredAt,
-		Source: record.Source, ID: record.RegistrationID,
+		Source: record.Source, ID: record.RegistrationID, Withdrawn: record.Active != nil && !*record.Active,
 	}
 	if registration.Source == "" {
 		registration.Source = LiveRegistrationManual
@@ -171,7 +185,7 @@ func (store LiveSessionFile) record(registration LiveSessionRegistration) liveSe
 		Provider: store.provider, ClaudeSessionID: string(registration.ClaudeSessionID),
 		CodexThreadID: string(registration.Codex.Thread), CodexSocket: registration.Codex.SocketPath,
 		Peers: registration.AllowedPeers, Channels: registration.Channels, RegisteredAt: registration.RegisteredAt.UTC(),
-		Source: registration.Source, RegistrationID: registration.ID,
+		Source: registration.Source, RegistrationID: registration.ID, Active: activeFlag(registration),
 	}
 }
 
@@ -201,13 +215,32 @@ func checkCodexSocket(registration LiveSessionRegistration) error {
 	return nil
 }
 
+// activeFlag stores "active": false for a withdrawn registration and
+// omits the field otherwise.
+func activeFlag(registration LiveSessionRegistration) *bool {
+	if !registration.Withdrawn {
+		return nil
+	}
+	active := false
+	return &active
+}
+
+// checkCodexSocketWhenActive checks the daemon socket unless the
+// registration is being withdrawn, which must work after the daemon exits.
+func checkCodexSocketWhenActive(registration LiveSessionRegistration) error {
+	if registration.Withdrawn {
+		return nil
+	}
+	return checkCodexSocket(registration)
+}
+
 // validLiveSource accepts a manual registration without an ID and a
 // self-registration with a well-formed one.
 func validLiveSource(registration LiveSessionRegistration) bool {
 	if registration.Source == LiveRegistrationSelf {
 		return registration.ID.valid()
 	}
-	return registration.Source.valid() && registration.ID == ""
+	return registration.Source.valid() && registration.ID == "" && !registration.Withdrawn
 }
 
 // validateLiveTarget re-parses the provider target, so only values the

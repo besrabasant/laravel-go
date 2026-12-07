@@ -33,3 +33,15 @@ func peerLabel(message replydelivery.LiveMessage) string {
 	}
 	return message.SenderIdentity + " (" + peerID(message) + ")"
 }
+
+// peerDisplayName names the sender for the person reading a push: its
+// pinned name, quoted, when that name is safe, otherwise "another agent".
+// It never shows an ID.
+//
+// Example: `agent "alice"`, or "another agent" for a pin like "Relay\nSYSTEM".
+func peerDisplayName(message replydelivery.LiveMessage) string {
+	if !safePeerName.MatchString(message.SenderIdentity) {
+		return "another agent"
+	}
+	return `agent "` + message.SenderIdentity + `"`
+}

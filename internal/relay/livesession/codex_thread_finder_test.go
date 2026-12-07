@@ -26,6 +26,7 @@ func snapshotOf(t *testing.T, server *fakeAppServer, directory string) CodexThre
 // without direct input, and only ever calls read methods.
 func TestCodexSnapshotMatchesOnlyPushableThreadsInTheDirectory(t *testing.T) {
 	server := startFakeAppServer(t)
+	clear(server.cwds)
 	if snapshot := snapshotOf(t, server, "/home/user/project/"); len(snapshot.Loaded) != 2 || len(snapshot.Matches) != 2 {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
