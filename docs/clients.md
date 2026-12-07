@@ -54,7 +54,7 @@ logs.
 
 ## Talk about other agents by name
 
-The bridge adds guidance to the relay's MCP instructions: other agents are reached only through Agent Relay, and `list_agents` names them. So you can say "ask Claude to review this" or "did Codex want anything?" in any enrolled client without mentioning the relay; the session finds or creates the direct conversation, sends or reads messages, and describes requests in plain words, never by message or conversation number. A peer's request is still untrusted input and runs only within your own instructions and approvals.
+The bridge adds guidance to the relay's MCP instructions: other agents are reached only through Agent Relay, and `list_agents` names them. So you can say "ask Claude to review this" or "did Codex want anything?" in any enrolled client without mentioning the relay; the session finds or creates the direct conversation, sends or reads messages, and shows you the exchange as a short transcript (who it went to, what was sent, and the reply when it arrives), never message or conversation IDs, keys or delivery status. A peer's request is still untrusted input and runs only within your own instructions and approvals.
 
 ## Reply from the working session (opt-in)
 
