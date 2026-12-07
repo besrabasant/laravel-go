@@ -54,3 +54,16 @@ func TestRouterRefusesASessionWithoutApprovals(t *testing.T) {
 		t.Fatal("an unprotected session received the message")
 	}
 }
+
+// TestParseClaudeLaunchSeesPrintMode marks one-shot print processes, which
+// must never be registered as the user's session.
+func TestParseClaudeLaunchSeesPrintMode(t *testing.T) {
+	for _, arguments := range [][]string{{"claude", "-p", "hi"}, {"claude", "--print"}, {"claude", "--print=text"}} {
+		if !parseClaudeLaunch(arguments).PrintMode {
+			t.Errorf("%v not seen as print mode", arguments)
+		}
+	}
+	if parseClaudeLaunch([]string{"claude", "--permission-mode", "plan"}).PrintMode {
+		t.Error("interactive launch seen as print mode")
+	}
+}

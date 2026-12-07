@@ -1,0 +1,14 @@
+{
+  "_comment": "Codex app-server 0.174.0 frames, WebSocket text messages on the daemon's Unix control socket. initialize, the unsolicited notifications, thread/loaded/list and thread/read are redacted copies of frames observed from a running daemon; thread/resume, turn/start and the server request were not called against the daemon and follow the 0.174.0 JSON schema. All IDs, paths and text are placeholders.",
+  "initialize": {"id": 1, "result": {"codexHome": "/home/user/.codex", "platformFamily": "unix", "platformOs": "linux", "userAgent": "codex-tui/0.174.0 (Linux; x86_64) (agent-relay; 1.0.0)"}},
+  "unsolicited": [
+    {"emittedAtMs": 1765100000000, "method": "configWarning", "params": {"details": null, "summary": "redacted configuration warning"}},
+    {"emittedAtMs": 1765100000001, "method": "remoteControl/status/changed", "params": {"environmentId": "env-00000000000000000000000000000000", "installationId": "00000000-0000-0000-0000-000000000000", "serverName": "localhost", "status": "connected"}},
+    {"emittedAtMs": 1765100000002, "method": "account/updated", "params": {"authMode": "chatgpt", "planType": "plus", "reason": "redacted"}}
+  ],
+  "threadLoadedList": {"data": ["019a5c1e-7a6b-7c2d-9e0f-112233445566", "thread-1"], "nextCursor": null},
+  "threadRead": {"thread": {"cliVersion": "0.174.0", "createdAt": 1765000000, "cwd": "/home/user/project", "ephemeral": false, "id": "thread-1", "modelProvider": "openai", "preview": "", "projectId": null, "sessionId": "00000000-0000-0000-0000-000000000001", "source": "cli", "status": {"type": "idle"}, "turns": [], "updatedAt": 1765100000}},
+  "threadResume": {"approvalPolicy": "on-request", "approvalsReviewer": "user", "cwd": "/home/user/project", "model": "gpt-5", "modelProvider": "openai", "sandbox": {"type": "workspaceWrite"}, "thread": {"cliVersion": "0.174.0", "createdAt": 1765000000, "cwd": "/home/user/project", "ephemeral": false, "id": "thread-1", "modelProvider": "openai", "preview": "", "projectId": null, "sessionId": "00000000-0000-0000-0000-000000000001", "source": "cli", "status": {"type": "idle"}, "turns": [], "updatedAt": 1765100000}},
+  "turnStart": {"turn": {"id": "turn-1", "items": [], "status": "inProgress"}},
+  "serverRequest": {"id": 900, "method": "item/commandExecution/requestApproval", "params": {"itemId": "item-1", "startedAtMs": 1765100000003, "threadId": "thread-1", "turnId": "turn-1"}}
+}

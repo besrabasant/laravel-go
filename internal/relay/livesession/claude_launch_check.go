@@ -19,6 +19,9 @@ type ClaudeLaunch struct {
 	// SkipsApprovals is true when the process was started so that it runs
 	// tools without the user's approval, or may switch to that mode.
 	SkipsApprovals bool
+	// PrintMode is true for a one-shot -p/--print process, which is never
+	// the user's open session.
+	PrintMode bool
 }
 
 // ClaudeLaunchCheck reads how the Claude process with the given PID was
@@ -43,6 +46,7 @@ func parseClaudeLaunch(arguments []string) ClaudeLaunch {
 	for index, argument := range arguments {
 		launch.DevelopmentChannels = launch.DevelopmentChannels || isFlag(argument, developmentChannelsFlag)
 		launch.SkipsApprovals = launch.SkipsApprovals || skipsApprovals(arguments, index)
+		launch.PrintMode = launch.PrintMode || argument == "-p" || isFlag(argument, "--print")
 	}
 	return launch
 }

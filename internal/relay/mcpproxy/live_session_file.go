@@ -155,12 +155,13 @@ func (store LiveSessionFile) validate(registration LiveSessionRegistration) erro
 	return validateLiveTarget(registration)
 }
 
-// checkCodexSocket confirms the registered daemon socket is owner-only.
+// checkCodexSocket confirms the registered daemon socket is owner-only,
+// directly or through one symlink the user owns.
 func checkCodexSocket(registration LiveSessionRegistration) error {
 	if !slices.Contains(registration.Channels, LiveChannelCodex) {
 		return nil
 	}
-	if err := (livesession.OwnerOnlySocket{}).OwnerOnly(registration.Codex.SocketPath); err != nil {
+	if _, err := (livesession.LinkedOwnerOnlySocket{}).Resolve(registration.Codex.SocketPath); err != nil {
 		return fmt.Errorf("Codex app-server socket: %w", err)
 	}
 	return nil

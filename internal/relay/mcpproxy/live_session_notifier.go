@@ -57,7 +57,7 @@ func (notifier registeredLiveNotifier) channel(channel LiveChannel, registration
 	case LiveChannelClaude:
 		return livesession.NewClaudeSessionRouter(claudeRegistryLocator{}, livesession.ProcClaudeLaunchCheck{}, string(registration.ClaudeSessionID), notifier.files.liveSocketPath, livesession.OwnerOnlySocket{})
 	case LiveChannelCodex:
-		return livesession.NewCodexAppServerNotifier(livesession.WebSocketAppServerDialer{}, registration.Codex, livesession.OwnerOnlySocket{})
+		return livesession.NewCodexAppServerNotifier(livesession.WebSocketAppServerDialer{}, registration.Codex, livesession.LinkedOwnerOnlySocket{})
 	}
 	return livesession.NewDesktopNotifier(livesession.ExecCommandRunner{})
 }

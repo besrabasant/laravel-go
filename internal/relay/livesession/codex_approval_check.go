@@ -18,25 +18,42 @@ type codexApprovalsReviewer string
 // codexUserReviewer is the only reviewer that is the user.
 const codexUserReviewer codexApprovalsReviewer = "user"
 
+// codexAskingPolicies are the approval policies that ask the user before
+// an action leaves the sandbox. "never" and the granular object form are
+// not accepted: the relay does not parse which granular prompts are off.
+var codexAskingPolicies = []string{"untrusted", "on-request"}
+
+// codexConfinedSandboxes are the sandbox types that keep a turn confined.
+// "dangerFullAccess" (written "danger-full-access" in config files) and
+// "externalSandbox" (Codex runs unsandboxed, trusting an outer sandbox) are
+// refused.
+var codexConfinedSandboxes = []string{"readOnly", "workspaceWrite"}
+
+// codexSandbox is the type of a thread's sandbox policy.
+type codexSandbox struct {
+	Type string `json:"type"`
+}
+
 // codexApprovalSettings is the part of a thread/resume reply that says who
-// approves the thread's actions. The policy is a string ("untrusted",
-// "on-request", "never") or a granular object, so it stays raw and only the
-// unsafe string is recognised.
+// approves the thread's actions and how far they reach. The policy is a
+// string or a granular object, so it stays raw; only a known asking string
+// is accepted.
 //
-// Example: {"approvalPolicy":"on-request","approvalsReviewer":"user"}
+// Example: {"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":"workspaceWrite"}}
 type codexApprovalSettings struct {
 	ApprovalPolicy    json.RawMessage        `json:"approvalPolicy"`
 	ApprovalsReviewer codexApprovalsReviewer `json:"approvalsReviewer"`
+	Sandbox           codexSandbox           `json:"sandbox"`
 }
 
-// attended reports whether the user approves the thread's actions: the
-// policy is present and not "never", and the reviewer is the user (an
-// absent reviewer defaults to the user, per the schema).
+// attended reports whether the user approves the thread's actions: an
+// asking policy, the user as reviewer (absent defaults to the user, per the
+// schema), and a confined sandbox.
 func (settings codexApprovalSettings) attended() bool {
 	var policy string
-	never := json.Unmarshal(settings.ApprovalPolicy, &policy) == nil && policy == "never"
+	asks := json.Unmarshal(settings.ApprovalPolicy, &policy) == nil && slices.Contains(codexAskingPolicies, policy)
 	reviewer := settings.ApprovalsReviewer == "" || settings.ApprovalsReviewer == codexUserReviewer
-	return len(settings.ApprovalPolicy) > 0 && !never && reviewer
+	return asks && reviewer && slices.Contains(codexConfinedSandboxes, settings.Sandbox.Type)
 }
 
 // codexResumeParams rejoins a running thread to read its settings, without
@@ -46,16 +63,12 @@ type codexResumeParams struct {
 	ExcludeTurns bool   `json:"excludeTurns"`
 }
 
-// codexLoadedThreads is the thread/loaded/list reply.
-type codexLoadedThreads struct {
-	Data []string `json:"data"`
-}
-
 // requireAttendedThread checks, before anything is written to the thread,
-// that it is open in the daemon and still asks the user for approvals. An
-// approval setting it cannot read counts as unattended.
+// that it is loaded, takes direct turn input, and still asks the user for
+// approvals. thread/resume also subscribes this connection, which turn/start
+// needs. An approval setting it cannot read counts as unattended.
 func requireAttendedThread(ctx context.Context, conn AppServerConnection, thread CodexThreadID) error {
-	if err := requireLoadedThread(ctx, conn, thread); err != nil {
+	if err := requireOpenThread(ctx, conn, thread); err != nil {
 		return err
 	}
 	var settings codexApprovalSettings
@@ -68,15 +81,20 @@ func requireAttendedThread(ctx context.Context, conn AppServerConnection, thread
 	return nil
 }
 
-// requireLoadedThread refuses a thread the daemon has not loaded, so the
-// settings read never loads a closed thread from disk.
-func requireLoadedThread(ctx context.Context, conn AppServerConnection, thread CodexThreadID) error {
-	var loaded codexLoadedThreads
-	if err := conn.Call(ctx, "thread/loaded/list", struct{}{}, &loaded); err != nil {
-		return fmt.Errorf("%w: list open Codex threads: %w", replydelivery.ErrLiveOfferNotSent, err)
+// requireOpenThread refuses a thread the daemon has not loaded, so resuming
+// it never loads a closed thread from disk, and one the daemon says does not
+// take direct turn input. Both reads are read-only.
+func requireOpenThread(ctx context.Context, conn AppServerConnection, thread CodexThreadID) error {
+	loaded, err := codexThreadLoaded(ctx, conn, thread)
+	if err != nil {
+		return fmt.Errorf("%w: %w", replydelivery.ErrLiveOfferNotSent, err)
 	}
-	if !slices.Contains(loaded.Data, string(thread)) {
+	if !loaded {
 		return fmt.Errorf("%w: Codex thread is not open", replydelivery.ErrLiveSessionUnavailable)
+	}
+	summary, err := readCodexThread(ctx, conn, thread)
+	if err != nil || !summary.acceptsDirectInput() {
+		return fmt.Errorf("%w: Codex thread does not take direct input", replydelivery.ErrLiveSessionUnavailable)
 	}
 	return nil
 }
