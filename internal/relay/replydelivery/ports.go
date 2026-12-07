@@ -53,6 +53,17 @@ type Clock interface {
 	Now() time.Time
 }
 
+// ProviderSessionGuard reports whether the provider thread a reply turn
+// would resume is already open in another process, for example the user's
+// interactive CLI or a turn that outlived its bridge. Two writers on one
+// provider thread corrupt or fork its transcript, so a busy thread delays
+// the turn instead. Adapters answer false when the conversation has no
+// provider thread yet or the provider exposes no reliable open-session
+// marker. Adapter: per-provider probes in internal/relay/providersession.
+type ProviderSessionGuard interface {
+	SessionOpenElsewhere(ctx context.Context, message Message) (bool, error)
+}
+
 // ReplyDeliveryPorts groups the driven adapters the core needs. Every field
 // is required.
 type ReplyDeliveryPorts struct {
@@ -62,4 +73,5 @@ type ReplyDeliveryPorts struct {
 	State        DeliveryState
 	Journal      TurnJournal
 	Clock        Clock
+	Sessions     ProviderSessionGuard
 }
