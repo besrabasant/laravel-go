@@ -10,9 +10,14 @@ import (
 )
 
 // codexAutonomousArguments runs or resumes an isolated Codex relay thread.
+// Fresh and resumed turns get the same lockdown: a read-only sandbox, no
+// built-in shell, web, browser, app, plugin or memory tools, and only the
+// five relay tools of the agent-relay server, approved without a prompt.
 func codexAutonomousArguments(prompt, workspace string, bridge autonomousBridge, sessionID string) []string {
-	arguments := []string{"exec", "--cd", workspace, "--skip-git-repo-check", "--approve-for-me", "--ignore-user-config", "--json"}
+	arguments := []string{"exec", "--cd", workspace, "--skip-git-repo-check", "--ignore-user-config", "--json"}
+	arguments = appendCodexLockdown(arguments)
 	arguments = appendCodexRelayConfig(arguments, bridge)
+	arguments = appendCodexRelayToolPolicy(arguments)
 	arguments = appendCodexResumeCommand(arguments, sessionID)
 	return append(arguments, codexPromptArguments(prompt, sessionID)...)
 }

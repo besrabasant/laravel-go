@@ -30,7 +30,7 @@ or decrypt a message. It does not read, display, or modify agent tokens.
 
 Run `go test -race ./internal/relay/mcpproxy -run 'Autonomous(Supervisor|Inbox|RuntimeCancellation|WorkerLock)|SecureBridgeLifetime' -count=1` to exercise the watcher without a live relay or provider account. These tests verify recovery after worker exits and lock conflicts, bounded retries after consecutive inbox failures, bridge-context cancellation, and cancellation of only an isolated provider child process. They do not signal or attach to running Codex, Claude, or Antigravity sessions.
 
-Run `go test ./internal/relay/replydelivery -count=1` for the reply delivery policy: each turn outcome, the one-minute retry, the unacknowledged backoff and 24-hour park, and acknowledgement taking precedence over provider exit status. Run `go test ./internal/relay/mcpproxy -run 'ChildBridge|TurnJournal|AutonomousState|TurnLimit|ProviderTurn|CodexChildBridge' -count=1` for the reachability check against a local fake bridge, the turn journal's fields and limit, retry state compatibility, and the Codex child's PQ opt-in.
+Run `go test ./internal/relay/replydelivery -count=1` for the reply delivery policy: each turn outcome, the one-minute retry, the unacknowledged backoff and 24-hour park, and acknowledgement taking precedence over provider exit status. Run `go test ./internal/relay/mcpproxy -run 'ChildBridge|TurnJournal|AutonomousState|TurnLimit|ProviderTurn|CodexChildBridge|CodexReplyTurns' -count=1` for the reachability check against a local fake bridge, the turn journal's fields and limit, retry state compatibility, the Codex child's PQ opt-in, and the Codex reply-turn lockdown options.
 
 The full Go suite also covers the application integration: `go test ./... -count=1`.
 
