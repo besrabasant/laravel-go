@@ -44,3 +44,16 @@ func (store LiveSessionFile) ClearOwnLiveSession(own LiveSessionRegistration) er
 		return store.removeRegistration()
 	})
 }
+
+// RestoreOwnLiveSession puts a withdrawn self-registration back, under the
+// registration lock, only while no registration at all is stored, so it
+// never displaces one written since.
+func (store LiveSessionFile) RestoreOwnLiveSession(own LiveSessionRegistration) error {
+	own.Source = LiveRegistrationSelf
+	return store.withRegistrationLock(func() error {
+		if _, err := store.CurrentRegistration(); !errors.Is(err, replydelivery.ErrNoLiveSession) {
+			return nil
+		}
+		return store.write(own)
+	})
+}

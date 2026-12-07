@@ -19,6 +19,10 @@ const (
 	selfRegistrationRetryDelay = 5 * time.Second
 )
 
+// selfRegistrationPresenceInterval is how often a bridge with a presence
+// check re-checks that its session is open.
+const selfRegistrationPresenceInterval = 15 * time.Second
+
 // liveTargetLocator finds the open session this bridge serves and returns a
 // registration holding only its provider target. Adapters:
 // [claudeParentSession] and [codexServedThread].
@@ -30,7 +34,15 @@ type liveTargetLocator interface {
 // self-registration uses.
 type liveRegistrationStore interface {
 	RegisterOwnLiveSession(own LiveSessionRegistration) error
+	RestoreOwnLiveSession(own LiveSessionRegistration) error
 	ClearOwnLiveSession(own LiveSessionRegistration) error
+}
+
+// liveSessionPresence reports whether a person still has the registered
+// session open. Adapter: [codexWindowPresence]. Claude needs none: its
+// bridge exits with the Claude process.
+type liveSessionPresence interface {
+	Present(own LiveSessionRegistration) (bool, error)
 }
 
 // liveSelfRegistration registers the bridge's own session for live delivery
@@ -38,7 +50,9 @@ type liveRegistrationStore interface {
 // (never from a model or a tool), and clears it when the bridge stops if it
 // is still the one it wrote (matched by id). It never replaces a manual
 // registration, and a later registration by another bridge or by the user is
-// left alone.
+// left alone. With a presence check it also withdraws the registration while
+// no one has the session open, and restores it when the session is open
+// again and nothing else is registered.
 type liveSelfRegistration struct {
 	id         LiveRegistrationID
 	locate     liveTargetLocator
@@ -47,16 +61,19 @@ type liveSelfRegistration struct {
 	now        func() time.Time
 	attempts   int
 	retryDelay time.Duration
+	presence   liveSessionPresence
+	interval   time.Duration
 }
 
-// run registers, waits for ctx to end, then clears its own registration.
+// run registers, follows the session's presence until ctx ends, then clears
+// its own registration.
 func (registration liveSelfRegistration) run(ctx context.Context) {
 	own, err := registration.register(ctx)
 	if err != nil {
 		slog.Warn("register this session for live delivery", "error", err)
 		return
 	}
-	<-ctx.Done()
+	registration.follow(ctx, own)
 	if err := registration.store.ClearOwnLiveSession(own); err != nil {
 		slog.Warn("clear this session's live registration", "error", err)
 	}
@@ -74,6 +91,38 @@ func (registration liveSelfRegistration) register(ctx context.Context) (LiveSess
 		if attempt >= registration.attempts || !waitFor(ctx, registration.retryDelay) {
 			return LiveSessionRegistration{}, err
 		}
+	}
+}
+
+// follow checks presence every interval until ctx ends; without a presence
+// check it only waits.
+func (registration liveSelfRegistration) follow(ctx context.Context, own LiveSessionRegistration) {
+	if registration.presence == nil {
+		<-ctx.Done()
+		return
+	}
+	for {
+		registration.applyPresence(own)
+		if !waitFor(ctx, registration.interval) {
+			return
+		}
+	}
+}
+
+// applyPresence withdraws the registration while the session is not open
+// and restores it once it is; a failed check changes nothing.
+func (registration liveSelfRegistration) applyPresence(own LiveSessionRegistration) {
+	present, err := registration.presence.Present(own)
+	switch {
+	case err != nil:
+		slog.Warn("check whether this session is open", "error", err)
+	case present:
+		err = registration.store.RestoreOwnLiveSession(own)
+	default:
+		err = registration.store.ClearOwnLiveSession(own)
+	}
+	if err != nil {
+		slog.Warn("update this session's live registration", "error", err)
 	}
 }
 
