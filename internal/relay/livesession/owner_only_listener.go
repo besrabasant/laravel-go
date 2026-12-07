@@ -15,10 +15,14 @@ import (
 // ListenOwnerOnly listens on a Unix socket at path readable and writable by
 // the current user only. The socket is created inside a fresh 0700
 // directory, made 0600, and only then renamed to path, so it is never
-// reachable with looser permissions. A leftover socket from a crashed bridge
-// is replaced, but a socket another process still answers on is refused.
-// Closing the listener removes path.
+// reachable with looser permissions. A path too long to bind, see
+// [CheckSocketPath], is refused first. A leftover socket from a crashed
+// bridge is replaced, but a socket another process still answers on is
+// refused. Closing the listener removes path.
 func ListenOwnerOnly(path string) (net.Listener, error) {
+	if err := CheckSocketPath(path); err != nil {
+		return nil, err
+	}
 	if err := removeStaleSocket(path); err != nil {
 		return nil, err
 	}

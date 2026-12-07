@@ -62,11 +62,10 @@ func (bridge bridgeTransport) startLiveListener(ctx context.Context, installatio
 // listenForLiveOffers opens the owner-only socket named after this bridge's
 // parent process and then writes its token.
 func listenForLiveOffers(ctx context.Context, installationID string) (net.Listener, livesession.ForwardToken, error) {
-	files, err := prepareAutonomousWatcherFiles(installationID)
+	socketPath, err := prepareLiveSocketPath(installationID)
 	if err != nil {
 		return nil, "", err
 	}
-	socketPath := files.liveSocketPath(os.Getppid())
 	listener, err := livesession.ListenOwnerOnly(socketPath)
 	if err != nil {
 		return nil, "", err
@@ -76,6 +75,19 @@ func listenForLiveOffers(ctx context.Context, installationID string) (net.Listen
 		_ = listener.Close()
 	}
 	return listener, token, err
+}
+
+// prepareLiveSocketPath creates this bridge's socket directory and returns
+// the socket path named after its parent process.
+func prepareLiveSocketPath(installationID string) (string, error) {
+	files, err := prepareAutonomousWatcherFiles(installationID)
+	if err != nil {
+		return "", err
+	}
+	if err := prepareLiveSocketDirectory(files.socketDirectory); err != nil {
+		return "", err
+	}
+	return files.liveSocketPath(os.Getppid()), nil
 }
 
 // startTokenFile writes this start's token beside the socket it already

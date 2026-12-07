@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -30,15 +28,19 @@ type autonomousWatcherFiles struct {
 	// liveSessionPath is the registered live session (JSON, owner-only),
 	// written only by the user's relay:agent:live-session commands.
 	liveSessionPath string
+	// socketDirectory holds the live-session sockets, see
+	// [liveSocketDirectory]; installationID names them.
+	socketDirectory string
+	installationID  string
 }
 
 // liveSocketPath is the owner-only Unix socket on which the bridge whose
 // stdio parent is the Claude process claudePID accepts forwarded live
-// offers. It lives in the 0700 watcher directory.
+// offers. Its name is short so the path stays within the socket limit.
 //
-// Example: <cache>/agent-relay/watcher/<id>.live-4242.sock
+// Example: /run/user/1000/agent-relay/3f9a0c1b2d4e-4242.sock
 func (files autonomousWatcherFiles) liveSocketPath(claudePID int) string {
-	return strings.TrimSuffix(files.lockPath, ".lock") + ".live-" + strconv.Itoa(claudePID) + ".sock"
+	return filepath.Join(files.socketDirectory, liveSocketName(files.installationID, claudePID))
 }
 
 // newAutonomousWatcherFiles derives the watcher files for one installation.
@@ -57,6 +59,8 @@ func newAutonomousWatcherFiles(directory, installationID string) autonomousWatch
 		journalPath:        filepath.Join(directory, installationID+".turns.json"),
 		workingSessionPath: filepath.Join(directory, installationID+".working-session.json"),
 		liveSessionPath:    filepath.Join(directory, installationID+".live-session.json"),
+		socketDirectory:    liveSocketDirectory(os.Getenv(runtimeDirectoryVariable), directory),
+		installationID:     installationID,
 	}
 }
 

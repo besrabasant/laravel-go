@@ -58,6 +58,13 @@ func checkOwnerOnlyFile(path string) error {
 	return nil
 }
 
+// isOwnerOnlyDirectory reports, without changing anything, whether path is a
+// real directory of the current user with mode 0700.
+func isOwnerOnlyDirectory(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir() && ownedByCurrentUser(info) && info.Mode().Perm() == 0700
+}
+
 // ownedByCurrentUser compares the owner with the effective user ID.
 func ownedByCurrentUser(info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)

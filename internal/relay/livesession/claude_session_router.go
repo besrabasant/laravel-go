@@ -6,6 +6,7 @@ package livesession
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"app/internal/relay/replydelivery"
 )
@@ -54,7 +55,17 @@ func (router ClaudeSessionRouter) Offer(ctx context.Context, message replydelive
 	if err := router.checkLaunch(pid); err != nil {
 		return replydelivery.LiveDeclined, err
 	}
-	return NewForwardingNotifier(router.path(pid), router.socket).Offer(ctx, message)
+	return router.forward(ctx, router.path(pid), message)
+}
+
+// forward hands the offer to the bridge's socket, or reports the channel
+// unavailable, with one log line, when that path is too long to dial.
+func (router ClaudeSessionRouter) forward(ctx context.Context, path string, message replydelivery.LiveMessage) (replydelivery.LiveOffer, error) {
+	if err := CheckSocketPath(path); err != nil {
+		slog.Warn("live-session socket path too long; set XDG_RUNTIME_DIR or a shorter cache directory", "error", err)
+		return replydelivery.LiveDeclined, fmt.Errorf("%w: %w", replydelivery.ErrLiveSessionUnavailable, err)
+	}
+	return NewForwardingNotifier(path, router.socket).Offer(ctx, message)
 }
 
 // checkLaunch accepts only a session that reads channel notifications and

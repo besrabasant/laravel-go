@@ -21,3 +21,9 @@ func checkOwnerOnlyFile(path string) error {
 	_, err := os.Lstat(path)
 	return err
 }
+
+// isOwnerOnlyDirectory reports false outside Unix, so live-session sockets
+// stay in the watcher directory there.
+func isOwnerOnlyDirectory(string) bool {
+	return false
+}
