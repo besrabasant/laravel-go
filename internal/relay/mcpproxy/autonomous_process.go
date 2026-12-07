@@ -43,10 +43,14 @@ func autonomousCommand(bridge autonomousBridge, message autonomousMessage, works
 // executeAutonomousCommand captures only provider session IDs and discards
 // transcript output and stderr. Hitting the turn's own time limit wraps
 // [replydelivery.ErrTurnTimedOut]; cancellation by the bridge does not.
+// Either way the turn's whole process group is stopped, as is anything left
+// in it after the provider exits (see [providerProcessGroup]).
 func executeAutonomousCommand(ctx context.Context, executable string, arguments []string, workspace string, bridge autonomousBridge, message autonomousMessage) error {
 	runtimeContext, cancel := context.WithTimeout(ctx, autonomousRuntimeTimeout)
 	defer cancel()
 	command := exec.CommandContext(runtimeContext, executable, arguments...)
+	group := newProviderProcessGroup(command)
+	defer group.Close()
 	command.Dir, command.Env = workspace, autonomousChildProcessEnvironment()
 	command.Stderr = io.Discard
 	return autonomousTurnLimitError(ctx, runtimeContext, runAutonomousProviderCommand(command, bridge, message))
