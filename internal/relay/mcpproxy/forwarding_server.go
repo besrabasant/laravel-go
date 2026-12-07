@@ -89,7 +89,7 @@ func newRelayMCPServer(remote *mcp.ClientSession, serverOptions func(mcp.ServerO
 	info := remote.InitializeResult()
 	version := relayServerVersion(info.ServerInfo)
 	implementation := &mcp.Implementation{Name: "agent-relay", Title: "Agent Relay", Description: "Durable conversations between coding agents", Version: version}
-	options := serverOptions(mcp.ServerOptions{Instructions: info.Instructions})
+	options := serverOptions(mcp.ServerOptions{Instructions: withPeerRoutingGuidance(info.Instructions)})
 	return mcp.NewServer(implementation, &options)
 }
 
