@@ -17,8 +17,10 @@ import (
 
 // RelayAgentLiveSessionRegister names the open session that receives relay
 // messages from the named peers as soon as they arrive, while the bridge
-// runs with --live-session-delivery. Only the user can run it: no MCP tool
-// registers a session, so a model cannot opt itself in.
+// runs with --live-session-delivery. No MCP tool registers a session, and the
+// command asks for confirmation on an interactive terminal, so a session
+// that can run shell commands cannot quietly widen its own allowlist. --yes
+// skips the question for scripts; never let an agent run it with --yes.
 //
 // Example (inside the Claude Code session, which must be started with
 // --dangerously-load-development-channels server:agent-relay):
@@ -37,6 +39,10 @@ type RelayAgentLiveSessionRegister struct {
 	codexSocket string                      // Codex app-server daemon control socket.
 	peers       replydelivery.PeerAllowlist // Relay agent IDs that may push.
 	channels    []mcpproxy.LiveChannel      // Delivery channels; empty selects the provider default.
+	yes         bool                        // Skip the interactive confirmation.
+	// interactive reports whether the console reads from a terminal;
+	// nil selects [interactiveTerminal].
+	interactive func(*console.Console) bool
 }
 
 // Name returns the command name for registering a live session.
@@ -55,6 +61,7 @@ func (command *RelayAgentLiveSessionRegister) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&command.codexSocket, "codex-socket", "", "Absolute path of the Codex app-server daemon control socket (EXPERIMENTAL)")
 	flags.Func("peer", "Relay agent ID (from that agent's who_am_i) whose messages may be pushed; repeat for each peer", command.addPeer)
 	flags.Func("channel", "Delivery channel: claude-channel, codex-app-server, or desktop; repeat to add desktop notifications", command.addChannel)
+	flags.BoolVar(&command.yes, "yes", false, "Register without the interactive confirmation; for scripts only, never for an agent")
 }
 
 // addPeer parses one --peer value.
@@ -71,10 +78,13 @@ func (command *RelayAgentLiveSessionRegister) addChannel(raw string) error {
 	return err
 }
 
-// Run stores the registration, replacing any earlier one.
-func (command *RelayAgentLiveSessionRegister) Run(_ context.Context, c *console.Console) error {
+// Run confirms, then stores the registration, replacing any earlier one.
+func (command *RelayAgentLiveSessionRegister) Run(ctx context.Context, c *console.Console) error {
 	store, _, err := command.target.open()
 	if err != nil {
+		return err
+	}
+	if err := command.confirm(ctx, c); err != nil {
 		return err
 	}
 	if err := store.RegisterLiveSession(command.registration()); err != nil {

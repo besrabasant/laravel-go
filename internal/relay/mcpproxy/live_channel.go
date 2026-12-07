@@ -57,11 +57,19 @@ func defaultLiveChannels(provider relay.AgentClient) []LiveChannel {
 	return liveChannelsFor(provider)[:1]
 }
 
-// supportedLiveChannels reports whether every channel is available for the
-// provider and the list is not empty.
+// supportedLiveChannels reports whether the list is not empty, names each
+// channel at most once (a repeated desktop channel would notify twice), and
+// holds only channels available for the provider.
 func supportedLiveChannels(provider relay.AgentClient, channels []LiveChannel) bool {
 	supported := liveChannelsFor(provider)
-	return len(channels) > 0 && !slices.ContainsFunc(channels, func(channel LiveChannel) bool {
+	return len(channels) > 0 && !hasDuplicateChannel(channels) && !slices.ContainsFunc(channels, func(channel LiveChannel) bool {
 		return !slices.Contains(supported, channel)
 	})
+}
+
+// hasDuplicateChannel reports whether any channel appears twice.
+func hasDuplicateChannel(channels []LiveChannel) bool {
+	unique := slices.Clone(channels)
+	slices.Sort(unique)
+	return len(slices.Compact(unique)) != len(channels)
 }

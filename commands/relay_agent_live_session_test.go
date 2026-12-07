@@ -6,15 +6,18 @@
 package commands
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"go.laravel.com/console"
 )
 
 // claudeLiveRegistration registers the test Claude session for peers 12 and 15.
-var claudeLiveRegistration = []string{"--installation-id=install-claude", "--session-id=3f1c2a4e-1111-4222-8333-944455556666", "--peer=12", "--peer=15"}
+var claudeLiveRegistration = []string{"--installation-id=install-claude", "--session-id=3f1c2a4e-1111-4222-8333-944455556666", "--peer=12", "--peer=15", "--yes"}
 
 // TestLiveSessionCommandsRegisterShowAndClear runs the user's commands for
 // an enrolled Claude installation and checks the stored file is owner-only.
@@ -47,10 +50,30 @@ func TestLiveSessionRegistrationRefusesUnsafeTargets(t *testing.T) {
 		{"--installation-id=install-claude", "--session-id=3f1c2a4e-1111-4222-8333-944455556666"},
 		{"--installation-id=install-claude", "--session-id=3f1c2a4e-1111-4222-8333-944455556666", "--peer=12", "--channel=codex-app-server"},
 		{"--installation-id=install-codex", "--thread-id=thread-1", "--peer=12"},
+		{"--installation-id=install-claude", "--session-id=3f1c2a4e-1111-4222-8333-944455556666", "--peer=12", "--channel=desktop", "--channel=desktop"},
 	} {
+		arguments = append(arguments, "--yes")
 		if _, err := runWorkingSessionCommand(t, &RelayAgentLiveSessionRegister{}, arguments...); err == nil {
 			t.Errorf("registration %v accepted", arguments)
 		}
+	}
+}
+
+// TestLiveSessionRegistrationNeedsConfirmation refuses a registration with
+// no terminal and no --yes (such as a session running the command through a
+// shell tool), and one the user declines.
+func TestLiveSessionRegistrationNeedsConfirmation(t *testing.T) {
+	enrollTestInstallations(t)
+	withoutYes := claudeLiveRegistration[:len(claudeLiveRegistration)-1]
+	if _, err := runWorkingSessionCommand(t, &RelayAgentLiveSessionRegister{}, withoutYes...); !errors.Is(err, errLiveRegistrationNeedsTerminal) {
+		t.Fatalf("registration without a terminal = %v", err)
+	}
+	declining := &RelayAgentLiveSessionRegister{interactive: func(*console.Console) bool { return true }}
+	if _, err := runWorkingSessionCommand(t, declining, withoutYes...); !errors.Is(err, errLiveRegistrationDeclined) {
+		t.Fatalf("unanswered confirmation = %v", err)
+	}
+	if shown, _ := runWorkingSessionCommand(t, &RelayAgentLiveSessionShow{}, "--installation-id=install-claude"); !strings.Contains(shown, "No live session") {
+		t.Fatalf("show after refusals = %q", shown)
 	}
 }
 
@@ -59,7 +82,7 @@ func TestLiveSessionRegistrationRefusesUnsafeTargets(t *testing.T) {
 func TestCodexLiveSessionRegistrationNeedsAnOwnerOnlySocket(t *testing.T) {
 	enrollTestInstallations(t)
 	socket := ownerOnlyTestSocket(t)
-	arguments := []string{"--installation-id=install-codex", "--thread-id=thread-1", "--codex-socket=" + socket, "--peer=12", "--channel=codex-app-server", "--channel=desktop"}
+	arguments := []string{"--installation-id=install-codex", "--thread-id=thread-1", "--codex-socket=" + socket, "--peer=12", "--channel=codex-app-server", "--channel=desktop", "--yes"}
 	if _, err := runWorkingSessionCommand(t, &RelayAgentLiveSessionRegister{}, arguments...); err != nil {
 		t.Fatal(err)
 	}

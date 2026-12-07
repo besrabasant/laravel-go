@@ -94,13 +94,18 @@ func (store LiveSessionFile) ClearLiveSession() error {
 	return nil
 }
 
-// CurrentRegistration reads and re-validates the registration, so a tampered
-// file can never redirect a push.
+// CurrentRegistration reads and re-validates the registration on every
+// call, after confirming the file is still an owner-only regular file of
+// the current user, so a tampered or replaced file can never redirect a push.
 func (store LiveSessionFile) CurrentRegistration() (LiveSessionRegistration, error) {
-	data, err := os.ReadFile(store.path)
+	err := checkOwnerOnlyFile(store.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return LiveSessionRegistration{}, replydelivery.ErrNoLiveSession
 	}
+	if err != nil {
+		return LiveSessionRegistration{}, fmt.Errorf("live session file: %w", err)
+	}
+	data, err := os.ReadFile(store.path)
 	if err != nil {
 		return LiveSessionRegistration{}, fmt.Errorf("read live session: %w", err)
 	}
