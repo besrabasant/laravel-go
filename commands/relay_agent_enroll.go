@@ -19,6 +19,7 @@ type RelayAgentEnroll struct {
 	client                 string // Client kind whose local MCP configuration receives the bridge.
 	relayURL               string // Relay base URL used for the owner-approved enrollment flow.
 	allowExperimentalPQMLS bool   // Explicit acknowledgement for the draft-only MLS PQ suite.
+	source                 string // Agent Relay checkout to build the helper and bridge from; see sourceFlagUsage.
 }
 
 // Name returns the command name used for self-registration.
@@ -35,7 +36,11 @@ func (command *RelayAgentEnroll) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&command.client, "client", "", "Client: codex, claude, or antigravity")
 	flags.StringVar(&command.relayURL, "url", "http://127.0.0.1:8000", "Relay base URL")
 	flags.BoolVar(&command.allowExperimentalPQMLS, "allow-experimental-pq-mls", false, "Opt in to the draft-only MLS PQ suite; not production compliant")
+	flags.StringVar(&command.source, "source", "", sourceFlagUsage)
 }
+
+// sourceFlagUsage describes --source for enrollment and crypto refresh.
+const sourceFlagUsage = "Agent Relay checkout to build the MLS helper and bridge from (default: the checkout this binary was built from, when run inside it)"
 
 // Run performs self-registration and installs the secure client bridge.
 func (command *RelayAgentEnroll) Run(ctx context.Context, c *console.Console) error {

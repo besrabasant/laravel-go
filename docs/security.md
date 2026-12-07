@@ -220,6 +220,19 @@ Provider turns run in their own process group and are stopped as a group on canc
 
 `relay:agent:doctor` reads only process metadata from `/proc`: ownership, scheduler state and times, command lines (reduced to the program name and a bridge's client and SHA-256-hashed installation ID before they leave the adapter), and the targets of descriptors 0-2. It never reads environment variables, process memory, or message content. It is report-only by default; `--stop-orphans` signals only the current user's provider processes whose terminal is gone and that were idle, never the doctor or its ancestors, and pins each target with a pidfd and re-checks its start time before every signal.
 
+### MLS helper provenance
+
+The `agent-relay-crypto` helper holds the MLS storage key from the OS credential store, so where it comes from is part of the security boundary. It is installed at `~/.local/lib/agent-relay/crypto-pq-draft-v1/agent-relay-crypto` (Windows: `%LOCALAPPDATA%\Programs\AgentRelay\crypto-pq-draft-v1\agent-relay-crypto.exe`).
+
+- **Bridge start (`relay:agent:proxy`) never builds.** It installs the helper packaged beside the running executable when there is one, else uses the installed helper. It ignores the working directory, so an MCP client that starts the bridge inside any repository, with or without `go.mod` or `client/crypto`, cannot make it run that repository's Cargo build script or install its code as the helper.
+- **Source builds happen only in commands the user runs:** `relay:agent:enroll` and `relay:agent:crypto:refresh`. They build with `cargo` (helper) and `go build` (bridge) only from a verified Agent Relay checkout:
+  - without `--source`, the nearest `go.mod` above the working directory is used only if it resolves (symbolic links included) to the checkout this binary was compiled from. Go records that path when it compiles with `go run .` or a plain `go build`; a `-trimpath` build, such as the installed bridge, records none and never builds from the working directory;
+  - `--source=<checkout>` names the checkout explicitly;
+  - either way, the checkout's `go.mod` module path must equal the running binary's main module path, `client/crypto/Cargo.toml` must declare package `agent-relay-crypto`, and the checkout's marker files must exist.
+- **An unverified working-directory module is not built from.** The command uses the packaged or installed helper and prints why the module was skipped and how to build from source. An unverified `--source` is an error. With no packaged or installed helper either, the command fails with both reasons.
+
+The content checks only tell a wrong directory from a checkout; anyone can copy them. The origin check (compiled-from path or an explicit `--source`) is what keeps an unrelated repository from supplying the helper. Out of scope: an attacker running as the same user, who can already replace the installed helper, and a checkout path the user chooses to point `--source` at or ran `go run .` from, which the user is trusting to build code anyway.
+
 ## Current production gate
 
 - [x] MLS removal Commit is generated and applied on the initiating client, and its delivery is durable.

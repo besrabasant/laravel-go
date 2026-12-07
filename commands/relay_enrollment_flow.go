@@ -22,15 +22,17 @@ type enrollmentRuntime struct {
 	baseURL       string            // Validated relay origin without the MCP endpoint.
 	helperPath    string            // Installed local MLS helper executable.
 	bridgePath    string            // Installed local secure bridge executable.
+	sourceNotice  string            // Why a found checkout was not built from; empty otherwise.
 	allowDraftMLS bool              // Explicit owner acknowledgement for experimental suite use.
 }
 
 // runAgentEnrollment prepares the host, requests approval, and finishes installation.
 func runAgentEnrollment(ctx context.Context, c *console.Console, command *RelayAgentEnroll) error {
-	runtime, err := prepareEnrollmentRuntime(command)
+	runtime, err := prepareEnrollmentRuntime(ctx, command)
 	if err != nil {
 		return err
 	}
+	showSourceNotice(c, runtime.sourceNotice)
 	challenge, err := requestEnrollment(ctx, runtime.baseURL, runtime.name, runtime.client)
 	if err != nil {
 		return err
@@ -44,7 +46,7 @@ func runAgentEnrollment(ctx context.Context, c *console.Console, command *RelayA
 }
 
 // prepareEnrollmentRuntime validates CLI values and installs the local client executables.
-func prepareEnrollmentRuntime(command *RelayAgentEnroll) (enrollmentRuntime, error) {
+func prepareEnrollmentRuntime(ctx context.Context, command *RelayAgentEnroll) (enrollmentRuntime, error) {
 	client, err := relay.ParseAgentClient(command.client)
 	if err != nil {
 		return enrollmentRuntime{}, err
@@ -53,11 +55,11 @@ func prepareEnrollmentRuntime(command *RelayAgentEnroll) (enrollmentRuntime, err
 	if err != nil {
 		return enrollmentRuntime{}, err
 	}
-	helperPath, bridgePath, err := installEnrollmentExecutables()
+	executables, err := installAgentExecutables(ctx, command.source)
 	if err != nil {
 		return enrollmentRuntime{}, err
 	}
-	return enrollmentRuntime{name: command.name, client: client, baseURL: baseURL, helperPath: helperPath, bridgePath: bridgePath, allowDraftMLS: command.allowExperimentalPQMLS}, nil
+	return enrollmentRuntime{name: command.name, client: client, baseURL: baseURL, helperPath: executables.helperPath, bridgePath: executables.bridgePath, sourceNotice: executables.notice, allowDraftMLS: command.allowExperimentalPQMLS}, nil
 }
 
 // showEnrollmentChallenge gives the owner a one-time code and explains how long it remains valid.
@@ -105,12 +107,9 @@ func completeEnrollment(ctx context.Context, c *console.Console, runtime enrollm
 	}
 }
 
-// installEnrollmentExecutables installs the crypto helper before the bridge that invokes it.
-func installEnrollmentExecutables() (string, string, error) {
-	helperPath, err := installAgentCryptoHelper()
-	if err != nil {
-		return "", "", err
+// showSourceNotice warns when a checkout was found but not built from.
+func showSourceNotice(c *console.Console, notice string) {
+	if notice != "" {
+		c.Warn(notice)
 	}
-	bridgePath, err := installAgentBridge(helperPath)
-	return helperPath, bridgePath, err
 }

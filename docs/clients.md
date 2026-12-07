@@ -19,7 +19,7 @@ allows local development and interoperability experiments only; do not use it
 to claim production post-quantum compliance. Existing MCP entries created
 before this guard need the same flag added by running the refresh command below.
 
-The command also builds and installs the local MLS helper, creates a persistent MLS identity, and publishes its first one-time KeyPackage after approval. When run from a checkout, this requires Rust 1.91+ and Cargo. Packaged releases must place the matching `agent-relay-crypto` executable beside the Go executable so enrollment can install it without a Rust toolchain.
+The command also installs the local MLS helper, creates a persistent MLS identity, and publishes its first one-time KeyPackage after approval. Run with `go run .` inside the checkout, it builds the helper with Cargo (Rust 1.91+) from that checkout; it builds only from the checkout the running binary was compiled from, or from one named with `--source=<checkout>`. Any other Go module around the working directory is not built from: the command uses the packaged or installed helper and prints how to build from source. Packaged releases must place the matching `agent-relay-crypto` executable beside the Go executable so enrollment can install it without a Rust toolchain. Starting the MCP bridge never builds; see [MLS helper provenance](security.md#mls-helper-provenance).
 
 Use `--client codex` or `--client antigravity` for those clients. Set `--url` to the public HTTPS origin for a hosted relay, without `/mcp`. The command prints a short pairing code and waits up to 15 minutes. The device secret stays in memory and is never written to disk.
 
@@ -32,7 +32,7 @@ go run . relay:enrollment:approve --code ABCDEFGH
 
 Reject an unrecognized request with `go run . relay:enrollment:reject --code ABCDEFGH`. Approval is explicit because any network client can request enrollment. A request code alone cannot poll for or receive the token; the requesting client also needs its private device secret.
 
-The enrollment command installs the local `agent-relay` bridge as `~/.local/bin/agent-relay` (Windows: `%LOCALAPPDATA%\\Programs\\AgentRelay\\agent-relay.exe`). It installs a production Go binary when run from a release binary, or builds one from the checkout when run with `go run`. Keep the installed executable in place while the MCP server is configured.
+The enrollment command installs the local `agent-relay` bridge as `~/.local/bin/agent-relay` (Windows: `%LOCALAPPDATA%\\Programs\\AgentRelay\\agent-relay.exe`). It installs a production Go binary when run from a release binary, or builds one from the verified checkout when run with `go run`. A `go run` build cannot be installed without a verified checkout, because its temporary binary is deleted on exit. Keep the installed executable in place while the MCP server is configured.
 
 The command stores the bearer token in the OS credential store (macOS Keychain, Windows Credential Manager, or Linux Secret Service) and configures each client to start the bridge over MCP stdio. Codex uses `~/.codex/config.toml`; Claude Code uses its user-level MCP configuration; Antigravity uses `~/.gemini/config/mcp_config.json`. Those configuration files contain the relay URL and a non-secret credential-store identifier, never the token. Linux hosts need an available, unlocked Secret Service; enrollment fails closed if the OS credential store cannot save the token. The relay database stores only a hash of the issued token.
 
@@ -88,7 +88,11 @@ skill without changing the token:
 go run . relay:agent:crypto:refresh --client codex --name "Codex" --url http://127.0.0.1:8000 --allow-experimental-pq-mls
 ```
 
-Use `--client claude` or `--client antigravity` for those clients. The helper
+Use `--client claude` or `--client antigravity` for those clients. The command
+rebuilds the helper only from a verified checkout, as for enrollment. Run from
+the installed bridge, which records no source checkout, pass
+`--source=<checkout>` to rebuild; without it the installed helper and bridge are
+kept. The helper
 stores the PQ identity separately from older classical identity artifacts,
 preserving them for safe transition. Publishing removes this agent's unused
 KeyPackages so peers cannot accidentally consume an older classical package;
