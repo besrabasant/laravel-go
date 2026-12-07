@@ -57,15 +57,22 @@ func serveListener(t *testing.T) (ClaudeSocketPath, *recordingNotifier) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := NewForwardToken()
-	if err != nil || WriteForwardToken(ForwardTokenPath(path(4242)), token) != nil {
-		t.Fatalf("token: %v", err)
-	}
+	token := writeTestToken(t, path(4242))
 	notifier := &recordingNotifier{answer: replydelivery.LiveOffered}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go NewLiveSessionListener(notifier, token).Serve(ctx, listener)
 	return path, notifier
+}
+
+// writeTestToken writes a fresh forwarding token beside socketPath.
+func writeTestToken(t *testing.T, socketPath string) ForwardToken {
+	t.Helper()
+	token, err := NewForwardToken()
+	if err != nil || WriteForwardToken(ForwardTokenPath(socketPath), token) != nil {
+		t.Fatalf("token: %v", err)
+	}
+	return token
 }
 
 // channelsLaunch is a [ClaudeLaunchCheck] that reports whether channels are
@@ -108,6 +115,15 @@ func TestRouterForwardsToTheRegisteredSessionsBridge(t *testing.T) {
 	}
 }
 
+// unusableBridges are routers for an open session whose bridge does not
+// listen, or whose process was started without channels.
+func unusableBridges(path ClaudeSocketPath) []ClaudeSessionRouter {
+	return []ClaudeSessionRouter{
+		NewClaudeSessionRouter(fixedLocator{sessionID: "registered", pid: 7}, channelsLaunch(true), "registered", path, OwnerOnlySocket{}),
+		NewClaudeSessionRouter(fixedLocator{sessionID: "registered", pid: 4242}, channelsLaunch(false), "registered", path, OwnerOnlySocket{}),
+	}
+}
+
 // TestRouterDeclinesWhenTheSessionIsNotOpen never pushes into another
 // session: an unknown or closed session declines without an error.
 func TestRouterDeclinesWhenTheSessionIsNotOpen(t *testing.T) {
@@ -116,10 +132,7 @@ func TestRouterDeclinesWhenTheSessionIsNotOpen(t *testing.T) {
 	if offer, err := router.Offer(t.Context(), sampleLiveMessage); err != nil || offer != replydelivery.LiveDeclined {
 		t.Fatalf("offer = %v, %v", offer, err)
 	}
-	for _, unavailable := range []ClaudeSessionRouter{
-		NewClaudeSessionRouter(fixedLocator{sessionID: "registered", pid: 7}, channelsLaunch(true), "registered", path, OwnerOnlySocket{}),
-		NewClaudeSessionRouter(fixedLocator{sessionID: "registered", pid: 4242}, channelsLaunch(false), "registered", path, OwnerOnlySocket{}),
-	} {
+	for _, unavailable := range unusableBridges(path) {
 		if _, err := unavailable.Offer(t.Context(), sampleLiveMessage); !errors.Is(err, replydelivery.ErrLiveSessionUnavailable) {
 			t.Fatalf("offer without a usable bridge = %v", err)
 		}

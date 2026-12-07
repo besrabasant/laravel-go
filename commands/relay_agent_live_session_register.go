@@ -18,9 +18,10 @@ import (
 // RelayAgentLiveSessionRegister names the open session that receives relay
 // messages from the named peers as soon as they arrive, while the bridge
 // runs with --live-session-delivery. No MCP tool registers a session, and the
-// command asks for confirmation on an interactive terminal, so a session
-// that can run shell commands cannot quietly widen its own allowlist. --yes
-// skips the question for scripts; never let an agent run it with --yes.
+// command asks for confirmation on an interactive terminal. That question is
+// a speed bump, not a security boundary: a session that can run shell
+// commands can pass --yes or answer it, so it could widen its own allowlist.
+// --yes skips the question for scripts; never let an agent run it.
 //
 // Example (inside the Claude Code session, which must be started with
 // --dangerously-load-development-channels server:agent-relay):

@@ -20,10 +20,7 @@ import (
 // bridge is replaced, but a socket another process still answers on is
 // refused. Closing the listener removes path.
 func ListenOwnerOnly(path string) (net.Listener, error) {
-	if err := CheckSocketPath(path); err != nil {
-		return nil, err
-	}
-	if err := removeStaleSocket(path); err != nil {
+	if err := clearSocketPath(path); err != nil {
 		return nil, err
 	}
 	private, err := os.MkdirTemp(filepath.Dir(path), ".live-")
@@ -75,6 +72,15 @@ func (listener unlinkingListener) Close() error {
 		removeErr = nil
 	}
 	return errors.Join(removeErr, listener.UnixListener.Close())
+}
+
+// clearSocketPath refuses a path too long to bind and removes a stale socket
+// at it.
+func clearSocketPath(path string) error {
+	if err := CheckSocketPath(path); err != nil {
+		return err
+	}
+	return removeStaleSocket(path)
 }
 
 // removeStaleSocket deletes a socket nobody answers on and refuses one that

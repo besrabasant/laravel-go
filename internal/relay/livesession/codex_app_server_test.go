@@ -119,16 +119,22 @@ func TestCodexNotifierStartsTurnWithUntrustedContext(t *testing.T) {
 		t.Fatalf("offer = %v, %v", offer, err)
 	}
 	received := server.messages()
-	methods := []string{"initialize", "initialized", "thread/loaded/list", "thread/resume", "turn/start"}
-	if len(received) != len(methods) || received[0]["jsonrpc"] != nil {
+	assertMethods(t, received, "initialize", "initialized", "thread/loaded/list", "thread/resume", "turn/start")
+	assertTurnStart(t, received[4]["params"])
+}
+
+// assertMethods checks the exact sequence of methods the daemon received,
+// none of them with a jsonrpc member.
+func assertMethods(t *testing.T, received []map[string]any, methods ...string) {
+	t.Helper()
+	if len(received) != len(methods) {
 		t.Fatalf("messages = %v", received)
 	}
 	for index, method := range methods {
-		if received[index]["method"] != method {
-			t.Fatalf("message %d = %v, want %s", index, received[index]["method"], method)
+		if received[index]["method"] != method || received[index]["jsonrpc"] != nil {
+			t.Fatalf("message %d = %v, want %s", index, received[index], method)
 		}
 	}
-	assertTurnStart(t, received[4]["params"])
 }
 
 // assertTurnStart checks the thread, the notice-only input, and that the
