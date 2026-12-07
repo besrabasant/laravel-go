@@ -157,6 +157,7 @@ func startOptionalAutonomousInbox(ctx context.Context, server *mcp.Server, bridg
 	if !enabled || autonomousWorkerDisabled() {
 		return nil
 	}
+	keepAwakeOnTerminalStop(ctx)
 	go superviseAutonomousInbox(ctx, server, bridge)
 	return nil
 }
