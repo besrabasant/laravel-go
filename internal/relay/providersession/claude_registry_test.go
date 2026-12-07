@@ -70,3 +70,17 @@ func writeRegistryEntry(t *testing.T, directory, name, content string) {
 		t.Fatal(err)
 	}
 }
+
+// TestClaudeRegistryOwnerPIDNamesTheLiveProcess returns the process that
+// has the session open, which live delivery uses to find its bridge.
+func TestClaudeRegistryOwnerPIDNamesTheLiveProcess(t *testing.T) {
+	directory := t.TempDir()
+	writeRegistryEntry(t, directory, "100.json", `{"pid":100,"sessionId":"open-session","procStart":"42"}`)
+	probe := ClaudeSessionRegistryProbe{directory: directory, liveness: fakeLiveness{pid: 100, start: "42"}}
+	if pid, err := probe.OwnerPID("open-session"); err != nil || pid != 100 {
+		t.Fatalf("owner = %d, %v", pid, err)
+	}
+	if pid, err := probe.OwnerPID("other"); err != nil || pid != 0 {
+		t.Fatalf("owner of unknown session = %d, %v", pid, err)
+	}
+}

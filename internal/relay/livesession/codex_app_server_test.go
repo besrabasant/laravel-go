@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
+//go:build unix
+
+package livesession
+
+import (
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/gorilla/websocket"
+
+	"app/internal/relay/replydelivery"
+)
+
+// fakeAppServer is a JSON-RPC-over-WebSocket server on a temporary Unix
+// socket that records every message and answers requests, optionally with
+// an error for turn/start.
+type fakeAppServer struct {
+	socketPath string
+	failTurn   bool
+	mu         sync.Mutex
+	received   []map[string]any
+}
+
+// startFakeAppServer listens in a fresh owner-only directory.
+func startFakeAppServer(t *testing.T) *fakeAppServer {
+	t.Helper()
+	server := &fakeAppServer{socketPath: filepath.Join(shortTempDir(t), "app-server-control.sock")}
+	listener, err := net.Listen("unix", server.socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() { _ = http.Serve(listener, http.HandlerFunc(server.serve)) }()
+	return server
+}
+
+// serve upgrades the connection and answers each request in order.
+func (server *fakeAppServer) serve(writer http.ResponseWriter, request *http.Request) {
+	conn, err := (&websocket.Upgrader{}).Upgrade(writer, request, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	for {
+		var message map[string]any
+		if conn.ReadJSON(&message) != nil {
+			return
+		}
+		server.record(message)
+		if reply := server.reply(message); reply != nil && conn.WriteJSON(reply) != nil {
+			return
+		}
+	}
+}
+
+// record keeps one received message.
+func (server *fakeAppServer) record(message map[string]any) {
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	server.received = append(server.received, message)
+}
+
+// messages returns a copy of what the server received so far.
+func (server *fakeAppServer) messages() []map[string]any {
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	return append([]map[string]any(nil), server.received...)
+}
+
+// reply answers requests; notifications get no reply.
+func (server *fakeAppServer) reply(message map[string]any) map[string]any {
+	if message["id"] == nil {
+		return nil
+	}
+	if message["method"] == "turn/start" && server.failTurn {
+		return map[string]any{"id": message["id"], "error": map[string]any{"code": -32600, "message": "thread not loaded"}}
+	}
+	return map[string]any{"id": message["id"], "result": map[string]any{}}
+}
+
+// TestCodexNotifierStartsTurnWithUntrustedContext checks the exact
+// sequence and the turn/start body the daemon receives.
+func TestCodexNotifierStartsTurnWithUntrustedContext(t *testing.T) {
+	server := startFakeAppServer(t)
+	target := CodexTarget{Thread: "019a5c1e-7a6b-7c2d-9e0f-112233445566", SocketPath: server.socketPath}
+	offer, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, OwnerOnlySocket{}).Offer(t.Context(), sampleLiveMessage)
+	if err != nil || offer != replydelivery.LiveOffered {
+		t.Fatalf("offer = %v, %v", offer, err)
+	}
+	received := server.messages()
+	if len(received) != 3 || received[0]["method"] != "initialize" || received[1]["method"] != "initialized" || received[2]["method"] != "turn/start" || received[0]["jsonrpc"] != nil {
+		t.Fatalf("messages = %v", received)
+	}
+	assertTurnStart(t, received[2]["params"])
+}
+
+// assertTurnStart checks the thread, the notice-only input, and that the
+// body travels only as untrusted additionalContext.
+func assertTurnStart(t *testing.T, raw any) {
+	t.Helper()
+	encoded, _ := json.Marshal(raw)
+	var params codexTurnStart
+	if err := json.Unmarshal(encoded, &params); err != nil {
+		t.Fatal(err)
+	}
+	context := params.AdditionalContext[codexContextKey]
+	if params.ThreadID != "019a5c1e-7a6b-7c2d-9e0f-112233445566" || context != (codexContextEntry{Kind: "untrusted", Name: "agent-relay", Value: "What is your status?"}) {
+		t.Fatalf("turn/start = %s", encoded)
+	}
+	if len(params.Input) != 1 || params.Input[0].Text != HandlingNotice(sampleLiveMessage) {
+		t.Fatalf("input = %+v", params.Input)
+	}
+}
+
+// TestCodexNotifierReportsRefusedTurn turns a JSON-RPC error into an error.
+func TestCodexNotifierReportsRefusedTurn(t *testing.T) {
+	server := startFakeAppServer(t)
+	server.failTurn = true
+	target := CodexTarget{Thread: "thread-1", SocketPath: server.socketPath}
+	if _, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, OwnerOnlySocket{}).Offer(t.Context(), sampleLiveMessage); err == nil {
+		t.Fatal("refused turn/start reported as offered")
+	}
+}
+
+// TestOwnerOnlySocketRefusesUnsafePaths refuses a regular file and a socket
+// in a directory others can write.
+func TestOwnerOnlySocketRefusesUnsafePaths(t *testing.T) {
+	server := startFakeAppServer(t)
+	file := filepath.Join(filepath.Dir(server.socketPath), "plain")
+	if os.WriteFile(file, nil, 0600) != nil || (OwnerOnlySocket{}).OwnerOnly(file) == nil {
+		t.Fatal("regular file accepted as a socket")
+	}
+	if err := os.Chmod(filepath.Dir(server.socketPath), 0777); err != nil {
+		t.Fatal(err)
+	}
+	if (OwnerOnlySocket{}).OwnerOnly(server.socketPath) == nil {
+		t.Fatal("socket in a world-writable directory accepted")
+	}
+}

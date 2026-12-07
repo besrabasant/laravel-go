@@ -47,29 +47,44 @@ type claudeRegistryEntry struct {
 
 // SessionOpen reports whether a live Claude Code process has id open.
 func (probe ClaudeSessionRegistryProbe) SessionOpen(id SessionID) (bool, error) {
-	names, err := os.ReadDir(probe.directory)
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	for _, name := range names {
-		if claudeRegistryName.MatchString(name.Name()) && probe.entryOpens(name.Name(), id) {
-			return true, nil
-		}
-	}
-	return false, nil
+	pid, err := probe.OwnerPID(id)
+	return pid > 0, err
 }
 
-// entryOpens reports whether one registry file names id for a live owner.
-// Unreadable or malformed entries are skipped.
-func (probe ClaudeSessionRegistryProbe) entryOpens(name string, id SessionID) bool {
+// OwnerPID returns the process ID of the live Claude Code process that has
+// id open, or 0 when none does. Live-session delivery uses it to find the
+// bridge whose stdio parent is the registered session.
+func (probe ClaudeSessionRegistryProbe) OwnerPID(id SessionID) (int, error) {
+	names, err := os.ReadDir(probe.directory)
+	if os.IsNotExist(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	for _, name := range names {
+		if pid := probe.openingPID(name.Name(), id); pid > 0 {
+			return pid, nil
+		}
+	}
+	return 0, nil
+}
+
+// openingPID returns the owner of one registry file when the file is a
+// registry entry naming id for a live owner, and 0 otherwise. Unreadable or
+// malformed entries are skipped.
+func (probe ClaudeSessionRegistryProbe) openingPID(name string, id SessionID) int {
+	if !claudeRegistryName.MatchString(name) {
+		return 0
+	}
 	entry, err := readClaudeRegistryEntry(filepath.Join(probe.directory, name))
 	if err != nil || entry.SessionID != string(id) || entry.PID <= 0 || entry.ProcStart == "" {
-		return false
+		return 0
 	}
-	return probe.liveness.Running(entry.PID, entry.ProcStart)
+	if !probe.liveness.Running(entry.PID, entry.ProcStart) {
+		return 0
+	}
+	return entry.PID
 }
 
 // readClaudeRegistryEntry decodes a bounded prefix of one registry file.
