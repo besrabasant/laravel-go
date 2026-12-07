@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"time"
 
 	"go.laravel.com/console"
 
@@ -24,6 +25,11 @@ type RelayAgentProxy struct {
 	// replyFromWorkingSession opts in to reply turns that fork the working
 	// session the user registered; off unless set in the client's MCP config.
 	replyFromWorkingSession bool
+	// liveSessionDelivery opts in to offering each message to the open
+	// session registered with relay:agent:live-session:register first.
+	liveSessionDelivery bool
+	// liveClaimTimeout is how long an offered message may stay unacknowledged.
+	liveClaimTimeout time.Duration
 	// onlyConversation limits a reply-turn child bridge to one relay
 	// conversation; the bridge refuses it outside such a child.
 	onlyConversation int64
@@ -47,6 +53,8 @@ func (command *RelayAgentProxy) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&command.disableAutonomous, "disable-autonomous", false, "Disable background inbox polling and automatic agent turns")
 	flags.BoolVar(&command.allowExperimentalPQMLS, "allow-experimental-pq-mls", false, "Enable the draft-only MLS post-quantum suite; not for production compliance")
 	flags.BoolVar(&command.replyFromWorkingSession, "reply-from-working-session", false, "Let automatic replies to the peers named at registration fork the registered Claude Code session; see docs/security.md before enabling")
+	flags.BoolVar(&command.liveSessionDelivery, "live-session-delivery", false, "Offer relay messages from the peers named at registration to the registered open session first (Claude channel; Codex app-server is EXPERIMENTAL; desktop notification); see docs/security.md before enabling")
+	flags.DurationVar(&command.liveClaimTimeout, "live-session-claim-timeout", replydelivery.DefaultLiveClaimTimeout, "How long a message offered to the open session may stay unacknowledged before a background turn answers it")
 	flags.Int64Var(&command.onlyConversation, mcpproxy.OnlyConversationFlag, 0, "Internal: limit a reply-turn child bridge to one relay conversation")
 	flags.Int64Var(&command.onlyPeer, mcpproxy.OnlyPeerFlag, 0, "Internal: the sender a reply-turn child bridge answers")
 }
@@ -68,6 +76,8 @@ func (command *RelayAgentProxy) bridgeOptions() mcpproxy.SecureBridgeOptions {
 	return mcpproxy.SecureBridgeOptions{
 		Autonomous:              !command.disableAutonomous,
 		ReplyFromWorkingSession: command.replyFromWorkingSession,
+		LiveSessionDelivery:     command.liveSessionDelivery,
+		LiveClaimTimeout:        command.liveClaimTimeout,
 		OnlyConversation:        replydelivery.ConversationID(command.onlyConversation),
 		OnlyPeer:                replydelivery.PeerID(command.onlyPeer),
 	}

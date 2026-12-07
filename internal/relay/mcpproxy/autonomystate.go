@@ -22,11 +22,18 @@ var errInvalidDeliveryState = errors.New("autonomous relay state contains an inv
 //
 // Example file: {"41":{"next_attempt":"2026-12-06T19:01:00Z","unacknowledged_turns":2}}
 //
+// With live-session delivery a record also holds the claim deadline of an
+// offered message, or why it was not offered:
+// {"42":{"next_attempt":"0001-01-01T00:00:00Z","unacknowledged_turns":0,
+// "live_claim_deadline":"2026-12-06T19:04:00Z"}}
+//
 // Files written before typed outcomes hold a bare deadline per message,
 // {"41":"2026-12-06T19:01:00Z"}; those load with zero unacknowledged turns.
 type persistedDeliveryRecord struct {
-	NextAttempt         time.Time `json:"next_attempt"`
-	UnacknowledgedTurns int       `json:"unacknowledged_turns"`
+	NextAttempt         time.Time                        `json:"next_attempt"`
+	UnacknowledgedTurns int                              `json:"unacknowledged_turns"`
+	LiveClaimDeadline   time.Time                        `json:"live_claim_deadline,omitzero"`
+	LiveFallback        replydelivery.LiveFallbackReason `json:"live_fallback,omitempty"`
 }
 
 // jsonDeliveryState is the [replydelivery.DeliveryState] adapter over the
@@ -91,8 +98,15 @@ func decodeDeliveryRecord(raw json.RawMessage) (replydelivery.DeliveryRecord, er
 			return replydelivery.DeliveryRecord{}, err
 		}
 	}
-	if record.NextAttempt.IsZero() || record.UnacknowledgedTurns < 0 {
+	if !record.valid() {
 		return replydelivery.DeliveryRecord{}, errInvalidDeliveryState
 	}
 	return replydelivery.DeliveryRecord(record), nil
+}
+
+// valid requires a retry deadline, except for a message that so far only
+// has a live-delivery decision, and a known live fallback reason.
+func (record persistedDeliveryRecord) valid() bool {
+	liveOnly := !record.LiveClaimDeadline.IsZero() || record.LiveFallback != replydelivery.LiveFallbackNone
+	return (!record.NextAttempt.IsZero() || liveOnly) && record.UnacknowledgedTurns >= 0 && record.LiveFallback.Valid()
 }

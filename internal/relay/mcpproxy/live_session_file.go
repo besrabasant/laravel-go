@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
+package mcpproxy
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"time"
+
+	"app/internal/relay"
+	"app/internal/relay/livesession"
+	"app/internal/relay/replydelivery"
+)
+
+// LiveSessionRegistration is the user's choice of the open session that
+// receives live pushes: the provider target, the peers allowed to push, and
+// the channels to use. Only the relay:agent:live-session commands create
+// one; no MCP tool can.
+type LiveSessionRegistration struct {
+	// ClaudeSessionID is the registered Claude Code session (Claude only).
+	ClaudeSessionID replydelivery.WorkingSessionID
+	// Codex is the registered thread and daemon socket (Codex only).
+	Codex livesession.CodexTarget
+	// AllowedPeers are the only senders whose messages are pushed.
+	AllowedPeers replydelivery.PeerAllowlist
+	// Channels are the delivery channels, provider push first.
+	Channels []LiveChannel
+	// RegisteredAt is when the user registered the session.
+	RegisteredAt time.Time
+}
+
+// liveSessionRecord is the on-disk registration.
+//
+// Example:
+//
+//	{"provider":"codex","codex_thread_id":"019a...","codex_socket":"/home/me/.codex/app-server-control/app-server-control.sock",
+//	 "peers":[12],"channels":["codex-app-server","desktop"],"registered_at":"2026-12-07T10:00:00Z"}
+type liveSessionRecord struct {
+	Provider        relay.AgentClient           `json:"provider"`
+	ClaudeSessionID string                      `json:"claude_session_id,omitempty"`
+	CodexThreadID   string                      `json:"codex_thread_id,omitempty"`
+	CodexSocket     string                      `json:"codex_socket,omitempty"`
+	Peers           replydelivery.PeerAllowlist `json:"peers"`
+	Channels        []LiveChannel               `json:"channels"`
+	RegisteredAt    time.Time                   `json:"registered_at"`
+}
+
+// LiveSessionFile stores one installation's live-session registration in an
+// owner-only file beside the watcher lock. It is the
+// [replydelivery.LiveSessions] adapter the watcher reads before each offer.
+type LiveSessionFile struct {
+	path     string
+	provider relay.AgentClient
+}
+
+// OpenLiveSessionFile returns the registration file of an installation and
+// creates its owner-only watcher directory.
+func OpenLiveSessionFile(installationID string, provider relay.AgentClient) (LiveSessionFile, error) {
+	files, err := prepareAutonomousWatcherFiles(installationID)
+	return LiveSessionFile{path: files.liveSessionPath, provider: provider}, err
+}
+
+// RegisterLiveSession validates the registration for this provider and
+// atomically replaces any earlier one. No channels selects the provider's
+// own push (desktop for Antigravity). A Codex socket must already be an
+// owner-only socket of the current user, so register while Codex runs.
+func (store LiveSessionFile) RegisterLiveSession(registration LiveSessionRegistration) error {
+	if len(registration.Channels) == 0 {
+		registration.Channels = defaultLiveChannels(store.provider)
+	}
+	if err := store.validate(registration); err != nil {
+		return err
+	}
+	if err := checkCodexSocket(registration); err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(store.record(registration))
+	if err != nil {
+		return fmt.Errorf("encode live session: %w", err)
+	}
+	return writeOwnerOnlyFile(store.path, encoded)
+}
+
+// ClearLiveSession removes the registration; clearing an absent one is not
+// an error.
+func (store LiveSessionFile) ClearLiveSession() error {
+	if err := os.Remove(store.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("clear live session: %w", err)
+	}
+	return nil
+}
+
+// CurrentRegistration reads and re-validates the registration, so a tampered
+// file can never redirect a push.
+func (store LiveSessionFile) CurrentRegistration() (LiveSessionRegistration, error) {
+	data, err := os.ReadFile(store.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return LiveSessionRegistration{}, replydelivery.ErrNoLiveSession
+	}
+	if err != nil {
+		return LiveSessionRegistration{}, fmt.Errorf("read live session: %w", err)
+	}
+	return store.decode(data)
+}
+
+// CurrentLiveSession is the core's view of the registration.
+func (store LiveSessionFile) CurrentLiveSession() (replydelivery.LiveSession, error) {
+	registration, err := store.CurrentRegistration()
+	return replydelivery.LiveSession{AllowedPeers: registration.AllowedPeers, RegisteredAt: registration.RegisteredAt}, err
+}
+
+// decode parses the stored record and validates every field.
+func (store LiveSessionFile) decode(data []byte) (LiveSessionRegistration, error) {
+	var record liveSessionRecord
+	if err := json.Unmarshal(data, &record); err != nil {
+		return LiveSessionRegistration{}, fmt.Errorf("decode live session: %w", err)
+	}
+	if record.Provider != store.provider {
+		return LiveSessionRegistration{}, errors.New("live session registration is for another provider")
+	}
+	registration := LiveSessionRegistration{
+		ClaudeSessionID: replydelivery.WorkingSessionID(record.ClaudeSessionID),
+		Codex:           livesession.CodexTarget{Thread: livesession.CodexThreadID(record.CodexThreadID), SocketPath: record.CodexSocket},
+		AllowedPeers:    record.Peers, Channels: record.Channels, RegisteredAt: record.RegisteredAt,
+	}
+	return registration, store.validate(registration)
+}
+
+// record converts a validated registration to its stored form.
+func (store LiveSessionFile) record(registration LiveSessionRegistration) liveSessionRecord {
+	return liveSessionRecord{
+		Provider: store.provider, ClaudeSessionID: string(registration.ClaudeSessionID),
+		CodexThreadID: string(registration.Codex.Thread), CodexSocket: registration.Codex.SocketPath,
+		Peers: registration.AllowedPeers, Channels: registration.Channels, RegisteredAt: registration.RegisteredAt.UTC(),
+	}
+}
+
+// validate checks peers, channels, and the provider target the channels need.
+func (store LiveSessionFile) validate(registration LiveSessionRegistration) error {
+	if !registration.AllowedPeers.Valid() {
+		return errors.New("name at least one peer whose messages may be pushed into the session")
+	}
+	if !supportedLiveChannels(store.provider, registration.Channels) {
+		return fmt.Errorf("channels %v are not available for %s", registration.Channels, store.provider)
+	}
+	return validateLiveTarget(registration)
+}
+
+// checkCodexSocket confirms the registered daemon socket is owner-only.
+func checkCodexSocket(registration LiveSessionRegistration) error {
+	if !slices.Contains(registration.Channels, LiveChannelCodex) {
+		return nil
+	}
+	if err := (livesession.OwnerOnlySocket{}).OwnerOnly(registration.Codex.SocketPath); err != nil {
+		return fmt.Errorf("Codex app-server socket: %w", err)
+	}
+	return nil
+}
+
+// validateLiveTarget re-parses the provider target, so only values the
+// registration command would accept are ever used.
+func validateLiveTarget(registration LiveSessionRegistration) error {
+	if slices.Contains(registration.Channels, LiveChannelClaude) {
+		if _, err := replydelivery.ParseWorkingSessionID(string(registration.ClaudeSessionID)); err != nil {
+			return fmt.Errorf("Claude session ID: %w", err)
+		}
+	}
+	if slices.Contains(registration.Channels, LiveChannelCodex) {
+		if _, err := livesession.ParseCodexThreadID(string(registration.Codex.Thread)); err != nil || !registration.Codex.Valid() {
+			return errors.New("the Codex channel needs a thread ID and the absolute path of the app-server control socket")
+		}
+	}
+	return nil
+}

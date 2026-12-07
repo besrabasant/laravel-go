@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -25,6 +27,18 @@ type autonomousWatcherFiles struct {
 	// owner-only). Only the user's relay:agent:working-session commands
 	// write it; the watcher only reads it.
 	workingSessionPath string
+	// liveSessionPath is the registered live session (JSON, owner-only),
+	// written only by the user's relay:agent:live-session commands.
+	liveSessionPath string
+}
+
+// liveSocketPath is the owner-only Unix socket on which the bridge whose
+// stdio parent is the Claude process claudePID accepts forwarded live
+// offers. It lives in the 0700 watcher directory.
+//
+// Example: <cache>/agent-relay/watcher/<id>.live-4242.sock
+func (files autonomousWatcherFiles) liveSocketPath(claudePID int) string {
+	return strings.TrimSuffix(files.lockPath, ".lock") + ".live-" + strconv.Itoa(claudePID) + ".sock"
 }
 
 // newAutonomousWatcherFiles derives the watcher files for one installation.
@@ -32,7 +46,8 @@ type autonomousWatcherFiles struct {
 // deadlines and provider sessions still load.
 //
 // Example: <cache>/agent-relay/watcher/<id>.lock, <id>.lock.json,
-// <id>.lock.json.sessions.json, <id>.turns.json, <id>.working-session.json
+// <id>.lock.json.sessions.json, <id>.turns.json, <id>.working-session.json,
+// <id>.live-session.json
 func newAutonomousWatcherFiles(directory, installationID string) autonomousWatcherFiles {
 	lockPath := filepath.Join(directory, installationID+".lock")
 	return autonomousWatcherFiles{
@@ -41,6 +56,7 @@ func newAutonomousWatcherFiles(directory, installationID string) autonomousWatch
 		sessionPath:        lockPath + ".json.sessions.json",
 		journalPath:        filepath.Join(directory, installationID+".turns.json"),
 		workingSessionPath: filepath.Join(directory, installationID+".working-session.json"),
+		liveSessionPath:    filepath.Join(directory, installationID+".live-session.json"),
 	}
 }
 
@@ -69,8 +85,9 @@ func (systemClock) Now() time.Time { return time.Now() }
 // secure forwarding server; the bridge already carries the restored
 // provider sessions.
 func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBridge, files autonomousWatcherFiles) (*replydelivery.ReplyDelivery, error) {
+	bodies := liveMessageBodies(bridge)
 	ports := replydelivery.ReplyDeliveryPorts{
-		Inbox:        newSecureRelayInbox(session),
+		Inbox:        newSecureRelayInbox(session, bodies),
 		Reachability: newChildBridgeProbe(newChildBridgeCommand(bridge)),
 		Launcher:     newProviderTurnLauncher(bridge),
 		State:        newJSONDeliveryState(files.statePath),
@@ -78,7 +95,8 @@ func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBri
 		Clock:        systemClock{},
 		Sessions:     newProviderSessionGuard(bridge),
 	}
-	return replydelivery.NewReplyDelivery(withWorkingSessionPorts(ports, bridge, files))
+	ports = withLiveDeliveryPorts(withWorkingSessionPorts(ports, bridge, files), bridge, files, bodies)
+	return replydelivery.NewReplyDelivery(ports)
 }
 
 // withWorkingSessionPorts adds the working-session ports only when the user

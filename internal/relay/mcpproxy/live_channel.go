@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
+package mcpproxy
+
+import (
+	"fmt"
+	"slices"
+
+	"app/internal/relay"
+)
+
+// LiveChannel names one way a relay message reaches the user's open
+// session. The values are stored in the live-session registration, so they
+// are stable wire strings.
+type LiveChannel string
+
+const (
+	// LiveChannelClaude pushes the full text as a Claude Code channel
+	// notification into the registered Claude session.
+	LiveChannelClaude LiveChannel = "claude-channel"
+	// LiveChannelCodex starts or steers a turn on the registered Codex
+	// thread through the app-server daemon (experimental).
+	LiveChannelCodex LiveChannel = "codex-app-server"
+	// LiveChannelDesktop shows a desktop notification with metadata only.
+	LiveChannelDesktop LiveChannel = "desktop"
+)
+
+// ParseLiveChannel accepts a known channel name.
+//
+// Example:
+//
+//	channel, err := mcpproxy.ParseLiveChannel("desktop")
+func ParseLiveChannel(raw string) (LiveChannel, error) {
+	channel := LiveChannel(raw)
+	if !slices.Contains([]LiveChannel{LiveChannelClaude, LiveChannelCodex, LiveChannelDesktop}, channel) {
+		return "", fmt.Errorf("unknown live channel %q; use %s, %s, or %s", raw, LiveChannelClaude, LiveChannelCodex, LiveChannelDesktop)
+	}
+	return channel, nil
+}
+
+// liveChannelsFor lists the channels a provider supports: its own push, if
+// it has one, and the desktop notification. Antigravity has no supported
+// push, so only the desktop notification is available for it.
+func liveChannelsFor(provider relay.AgentClient) []LiveChannel {
+	switch provider {
+	case relay.ClientClaude:
+		return []LiveChannel{LiveChannelClaude, LiveChannelDesktop}
+	case relay.ClientCodex:
+		return []LiveChannel{LiveChannelCodex, LiveChannelDesktop}
+	}
+	return []LiveChannel{LiveChannelDesktop}
+}
+
+// defaultLiveChannels is the provider's own push, or desktop for Antigravity.
+func defaultLiveChannels(provider relay.AgentClient) []LiveChannel {
+	return liveChannelsFor(provider)[:1]
+}
+
+// supportedLiveChannels reports whether every channel is available for the
+// provider and the list is not empty.
+func supportedLiveChannels(provider relay.AgentClient, channels []LiveChannel) bool {
+	supported := liveChannelsFor(provider)
+	return len(channels) > 0 && !slices.ContainsFunc(channels, func(channel LiveChannel) bool {
+		return !slices.Contains(supported, channel)
+	})
+}

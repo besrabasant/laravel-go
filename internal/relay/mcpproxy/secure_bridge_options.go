@@ -5,6 +5,8 @@ package mcpproxy
 
 import (
 	"errors"
+	"runtime"
+	"time"
 
 	"app/internal/relay/replydelivery"
 )
@@ -18,6 +20,14 @@ type SecureBridgeOptions struct {
 	// user registered with the relay:agent:working-session commands. Off by
 	// default; set only by the user through --reply-from-working-session.
 	ReplyFromWorkingSession bool
+	// LiveSessionDelivery offers each message to the open session the user
+	// registered with relay:agent:live-session:register before any
+	// background turn. Off by default; set only through
+	// --live-session-delivery, and refused in reply-turn child bridges.
+	LiveSessionDelivery bool
+	// LiveClaimTimeout is how long an offered message may stay
+	// unacknowledged before the background turn; zero means the default.
+	LiveClaimTimeout time.Duration
 	// OnlyConversation, when positive, limits this bridge to one relay
 	// conversation: it lists only the five communication tools, refuses
 	// reads, sends, and acknowledgements for any other conversation, and
@@ -42,6 +52,24 @@ func (options SecureBridgeOptions) validate() error {
 	}
 	if options.OnlyConversation > 0 && !autonomousWorkerDisabled() {
 		return errors.New("--" + OnlyConversationFlag + " is accepted only for reply-turn child bridges started by the relay watcher")
+	}
+	return options.validateLiveDelivery()
+}
+
+// validateLiveDelivery refuses live delivery where it must not run: in a
+// reply-turn child, whose stdio parent is a background turn and never the
+// user's session, and on Windows, where the owner-only Unix sockets the
+// pushes travel over cannot be verified.
+func (options SecureBridgeOptions) validateLiveDelivery() error {
+	switch {
+	case !options.LiveSessionDelivery:
+		return nil
+	case autonomousWorkerDisabled():
+		return errors.New("--live-session-delivery is refused in reply-turn child bridges")
+	case runtime.GOOS == "windows":
+		return errors.New("--live-session-delivery is not available on Windows")
+	case options.LiveClaimTimeout < 0:
+		return errors.New("--live-session-claim-timeout must not be negative")
 	}
 	return nil
 }

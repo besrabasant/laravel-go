@@ -44,6 +44,10 @@ type turnJournalEntry struct {
 	// or paths.
 	ReplyMode      replydelivery.ReplyMode      `json:"reply_mode,omitempty"`
 	FallbackReason replydelivery.FallbackReason `json:"fallback_reason,omitempty"`
+	// LiveFallbackReason says why a background turn ran although live
+	// delivery is enabled; a pushed message is journaled with outcome
+	// live_offered and reply_mode live.
+	LiveFallbackReason replydelivery.LiveFallbackReason `json:"live_fallback_reason,omitempty"`
 }
 
 // fileTurnJournal is the [replydelivery.TurnJournal] adapter: an owner-only
@@ -79,7 +83,7 @@ func (journal fileTurnJournal) entry(record replydelivery.TurnRecord) turnJourna
 		MessageID: int64(record.MessageID), ConversationID: int64(record.ConversationID),
 		Provider: journal.provider, Outcome: record.Outcome, FailureClass: record.FailureClass,
 		Acknowledged: record.Acknowledged(), ExitCode: record.ExitCode, BridgeError: record.BridgeError,
-		ReplyMode: record.ReplyMode, FallbackReason: record.Fallback,
+		ReplyMode: record.ReplyMode, FallbackReason: record.Fallback, LiveFallbackReason: record.LiveFallback,
 	}
 }
 
@@ -100,12 +104,12 @@ func (journal fileTurnJournal) load() []turnJournalEntry {
 }
 
 // validTurnJournalEntries drops entries whose outcome, failure class, reply
-// mode, or fallback reason is not a known wire value, such as ones written by
+// mode, or either fallback reason is not a known wire value, such as ones written by
 // a newer watcher.
 func validTurnJournalEntries(entries []turnJournalEntry) []turnJournalEntry {
 	valid := entries[:0]
 	for _, entry := range entries {
-		if entry.Outcome.Valid() && entry.FailureClass.Valid() && entry.ReplyMode.Valid() && entry.FallbackReason.Valid() {
+		if entry.Outcome.Valid() && entry.FailureClass.Valid() && entry.ReplyMode.Valid() && entry.FallbackReason.Valid() && entry.LiveFallbackReason.Valid() {
 			valid = append(valid, entry)
 		}
 	}
