@@ -9,7 +9,7 @@ use agent_relay_crypto::{
     cache_sent_application_message, complete_agent_identity_rotation, complete_application_message,
     complete_peer_inspection, conversation_group_id, create_group_invitation,
     create_group_invitation_once, create_group_member_removal, create_key_package,
-    decrypt_application_message, decrypt_application_message_once, encrypt_application_message,
+    decrypt_application_message, decrypt_authenticated_message_once, encrypt_application_message,
     encrypt_application_message_once, group_member_identities, identity_fingerprint,
     join_group_from_welcome, join_group_from_welcome_once, load_conversation_group, load_identity,
     load_or_create_identity, load_storage_key, peer_fingerprint, pending_application_outbox,
@@ -29,6 +29,19 @@ struct KeyPackageOutput {
 #[derive(Serialize)]
 struct HexOutput {
     value_hex: String,
+}
+
+/// Output of `decrypt-message-stdin`: the plaintext and, when proven, the
+/// MLS-authenticated sender. The sender fields are omitted when unknown, so
+/// readers of the older `value_hex`-only output keep working and readers that
+/// need the sender fail closed.
+#[derive(Serialize)]
+struct DecryptedMessageOutput {
+    value_hex: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sender_identity: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sender_fingerprint: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -304,12 +317,18 @@ fn decrypt_message_stdin_command(arguments: &[String]) -> Result<(), Box<dyn Err
     let mut ciphertext = Vec::new();
     io::stdin().read_to_end(&mut ciphertext)?;
     let (provider, _) = open_existing_provider(installation_id, database_path)?;
-    let plaintext =
-        decrypt_application_message_once(&provider, message_id, conversation_id, &ciphertext)?;
+    let message =
+        decrypt_authenticated_message_once(&provider, message_id, conversation_id, &ciphertext)?;
+    let (sender_identity, sender_fingerprint) = match message.sender {
+        Some(sender) => (Some(sender.identity), Some(sender.fingerprint)),
+        None => (None, None),
+    };
     println!(
         "{}",
-        serde_json::to_string(&HexOutput {
-            value_hex: hex::encode(plaintext)
+        serde_json::to_string(&DecryptedMessageOutput {
+            value_hex: hex::encode(message.plaintext),
+            sender_identity,
+            sender_fingerprint,
         })?
     );
     Ok(())
