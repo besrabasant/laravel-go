@@ -468,7 +468,7 @@ pub fn decrypt_authenticated_message<Provider: OpenMlsProvider>(
     let processed = group
         .process_message(provider, protocol_message)
         .map_err(|error| MessageError::Process(error.to_string()))?;
-    let sender = message_sender::processed_sender(group, processed.sender());
+    let sender = message_sender::processed_sender(group, &processed);
     match processed.into_content() {
         ProcessedMessageContent::ApplicationMessage(message) => Ok(AuthenticatedMessage {
             plaintext: message.into_bytes(),

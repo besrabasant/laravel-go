@@ -32,13 +32,25 @@ pub struct AuthenticatedMessage {
 }
 
 /// Returns the sender of a processed message from the group member that
-/// signed it. Only a group member with a UTF-8 Basic credential qualifies.
-pub(crate) fn processed_sender(group: &MlsGroup, sender: &Sender) -> Option<MessageSender> {
-    let Sender::Member(leaf_index) = sender else {
+/// signed it. The leaf index names a member of the group's current tree, so
+/// the sender is proven only when the message is from the group's current
+/// epoch and that member's credential is the one that verified the
+/// signature; otherwise, and for anything but a UTF-8 Basic credential, it
+/// returns `None` and callers fail closed.
+pub(crate) fn processed_sender(
+    group: &MlsGroup,
+    processed: &ProcessedMessage,
+) -> Option<MessageSender> {
+    let Sender::Member(leaf_index) = processed.sender() else {
         return None;
     };
+    if processed.epoch() != group.epoch() {
+        return None;
+    }
     let member = group.member_at(*leaf_index)?;
-    if member.credential.credential_type() != CredentialType::Basic {
+    if &member.credential != processed.credential()
+        || member.credential.credential_type() != CredentialType::Basic
+    {
         return None;
     }
     let identity = String::from_utf8(member.credential.serialized_content().to_vec()).ok()?;
