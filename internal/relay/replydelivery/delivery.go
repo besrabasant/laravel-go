@@ -65,18 +65,17 @@ func (delivery *ReplyDelivery) DeliverPending(ctx context.Context) error {
 }
 
 // deliverIfDue skips ineligible, live-held, or backed-off messages and logs
-// failures by message ID only. With live delivery enabled, a message is
-// offered to the open session first, and the inbox is re-read right before
-// any background turn so an acknowledgement from that session wins.
+// failures by message ID only. Whether the message is due is read before
+// live delivery records its decision. With live delivery enabled, a message
+// is offered to the open session first, and the inbox is re-read right
+// before any background turn so an acknowledgement from that session wins.
 func (delivery *ReplyDelivery) deliverIfDue(ctx context.Context, message Message) {
 	if !message.eligibleForTurn() {
 		return
 	}
+	due := delivery.schedule.due(message.ID, delivery.ports.Clock.Now())
 	live := delivery.decideLive(ctx, message)
-	if live.hold || !delivery.schedule.due(message.ID, delivery.ports.Clock.Now()) {
-		return
-	}
-	if delivery.ports.Live != nil && !delivery.stillPending(ctx, message) {
+	if live.hold || !due {
 		return
 	}
 	if err := delivery.deliver(ctx, message, live.fallback); err != nil {
@@ -121,6 +120,9 @@ func (delivery *ReplyDelivery) attempt(ctx context.Context, message Message) Tur
 // acknowledgement afterwards, because a provider may acknowledge and still
 // exit with an error, time out, or omit its session ID.
 func (delivery *ReplyDelivery) runTurn(ctx context.Context, message Message, record *TurnRecord) {
+	if delivery.answeredMeanwhile(ctx, message, record) {
+		return
+	}
 	launch := classifyLaunch(delivery.launch(ctx, message, record))
 	acknowledged, verifyErr := delivery.acknowledged(ctx, message)
 	record.Outcome, record.FailureClass = launch.settle(acknowledged, verifyErr)

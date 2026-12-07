@@ -30,8 +30,8 @@ func TestWorkingSessionPortsFollowOptInAndProvider(t *testing.T) {
 	for _, test := range workingSessionPortCases {
 		bridge := test.bridge
 		bridge.membership = scriptedMembership{direct: true}
-		ports := withWorkingSessionPorts(replydelivery.ReplyDeliveryPorts{}, bridge, files)
-		sessions := ports.WorkingSessions != nil && ports.Membership != nil
+		ports := withWorkingSessionPorts(replydelivery.ReplyDeliveryPorts{}, bridge, files, inboxListingFor(bridge))
+		sessions := ports.WorkingSessions != nil && ports.Membership != nil && ports.Senders != nil
 		if sessions != test.wantSessions || (ports.Forker != nil) != test.wantFork {
 			t.Errorf("%s (enabled %v): sessions %v, forker %v", bridge.client, bridge.replyFromWorkingSession, sessions, ports.Forker != nil)
 		}

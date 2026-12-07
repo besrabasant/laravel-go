@@ -65,6 +65,10 @@ const (
 	// FallbackConversationNotDirect means the local MLS group is not
 	// exactly this agent and the sender, or its roster could not be read.
 	FallbackConversationNotDirect FallbackReason = "conversation_not_direct"
+	// FallbackSenderUnverified means the message's MLS signature does not
+	// prove it came from the pinned identity of the relay's sender_id, or
+	// the proof is unavailable (for example an older crypto helper).
+	FallbackSenderUnverified FallbackReason = "sender_unverified"
 )
 
 // Valid reports whether the reason is a known wire value.
@@ -72,7 +76,7 @@ func (reason FallbackReason) Valid() bool {
 	switch reason {
 	case FallbackNone, FallbackNoRegistration, FallbackRegistrationInvalid, FallbackDirectoryMissing,
 		FallbackForkUnsupported, FallbackForkNotStarted, FallbackPeerNotAllowed, FallbackRateLimited,
-		FallbackConversationNotDirect:
+		FallbackConversationNotDirect, FallbackSenderUnverified:
 		return true
 	}
 	return false

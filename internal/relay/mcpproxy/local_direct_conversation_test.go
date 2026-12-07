@@ -13,6 +13,7 @@ import (
 type fakeGroupRoster struct {
 	members   []string
 	pinName   string
+	pinKey    string // Current pinned fingerprint.
 	rosterErr error
 	pinErr    error
 }
@@ -24,7 +25,7 @@ func (roster fakeGroupRoster) GroupMembers(context.Context, int64) ([]string, er
 
 // PinnedPeerIdentity returns the scripted pin for any agent.
 func (roster fakeGroupRoster) PinnedPeerIdentity(_ context.Context, agentID int64) (PinnedPeerIdentity, error) {
-	return PinnedPeerIdentity{AgentID: agentID, AgentName: roster.pinName}, roster.pinErr
+	return PinnedPeerIdentity{AgentID: agentID, AgentName: roster.pinName, CurrentFingerprint: roster.pinKey}, roster.pinErr
 }
 
 // directRosterCases are local rosters checked for installation "claude:me"

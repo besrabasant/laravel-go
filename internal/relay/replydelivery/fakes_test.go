@@ -126,6 +126,7 @@ type deliveryHarness struct {
 	workingSessions WorkingSessions
 	forker          WorkingSessionForker
 	membership      *fakeMembership
+	senders         *fakeSenders
 	// live stays nil unless a test enables live-session delivery.
 	live *LiveDeliveryPorts
 }
@@ -153,8 +154,16 @@ func (harness *deliveryHarness) ports() ReplyDeliveryPorts {
 		State: harness.state, Journal: harness.journal, Clock: harness.clock,
 		Sessions:        harness.sessions,
 		WorkingSessions: harness.workingSessions, Forker: harness.forker, Membership: harness.membershipPort(),
-		Live: harness.live,
+		Senders: harness.sendersPort(), Live: harness.live,
 	}
+}
+
+// sendersPort returns the fake as a port, or nil when none is wired.
+func (harness *deliveryHarness) sendersPort() SenderAuthentication {
+	if harness.senders == nil {
+		return nil
+	}
+	return harness.senders
 }
 
 // membershipPort returns the fake as a port, or nil when none is wired, so a

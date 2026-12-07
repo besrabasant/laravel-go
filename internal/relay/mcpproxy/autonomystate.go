@@ -24,7 +24,7 @@ var errInvalidDeliveryState = errors.New("autonomous relay state contains an inv
 //
 // With live-session delivery a record also holds the claim deadline of an
 // offered message, or why it was not offered:
-// {"42":{"next_attempt":"0001-01-01T00:00:00Z","unacknowledged_turns":0,
+// {"42":{"next_attempt":"2026-12-06T19:01:00Z","unacknowledged_turns":0,
 // "live_claim_deadline":"2026-12-06T19:04:00Z"}}
 //
 // Files written before typed outcomes hold a bare deadline per message,
@@ -104,9 +104,8 @@ func decodeDeliveryRecord(raw json.RawMessage) (replydelivery.DeliveryRecord, er
 	return replydelivery.DeliveryRecord(record), nil
 }
 
-// valid requires a retry deadline, except for a message that so far only
-// has a live-delivery decision, and a known live fallback reason.
+// valid requires a retry deadline, as every earlier version does, so a
+// rollback can still load the file, and a known live fallback reason.
 func (record persistedDeliveryRecord) valid() bool {
-	liveOnly := !record.LiveClaimDeadline.IsZero() || record.LiveFallback != replydelivery.LiveFallbackNone
-	return (!record.NextAttempt.IsZero() || liveOnly) && record.UnacknowledgedTurns >= 0 && record.LiveFallback.Valid()
+	return !record.NextAttempt.IsZero() && record.UnacknowledgedTurns >= 0 && record.LiveFallback.Valid()
 }

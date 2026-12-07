@@ -6,6 +6,7 @@ package replydelivery
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 // fakeLiveSessions returns a scripted live registration or lookup error.
@@ -47,14 +48,18 @@ func (notifier *fakeLiveNotifier) Offer(_ context.Context, message LiveMessage) 
 	return notifier.answer, notifier.err
 }
 
-// errLiveSocket is a scripted notifier failure.
-var errLiveSocket = errors.New("live session socket refused the connection")
+// errLiveSocket is a scripted notifier failure before anything was sent.
+var errLiveSocket = fmt.Errorf("live session socket refused the connection: %w", ErrLiveOfferNotSent)
+
+// errLiveReplyLost is a scripted failure after the offer may have been sent.
+var errLiveReplyLost = errors.New("no reply after the offer was written")
 
 // enableLive wires live delivery with a registration naming [allowedPeer],
 // a direct conversation, and a notifier that accepts offers.
 func (harness *deliveryHarness) enableLive() *fakeLiveNotifier {
 	notifier := &fakeLiveNotifier{inbox: harness.inbox, answer: LiveOffered}
 	harness.membership = &fakeMembership{direct: true}
+	harness.senders = &fakeSenders{proven: true}
 	harness.live = &LiveDeliveryPorts{
 		Sessions: fakeLiveSessions{session: LiveSession{AllowedPeers: PeerAllowlist{allowedPeer}}},
 		Reader:   fakeLiveReader{}, Notifier: notifier,

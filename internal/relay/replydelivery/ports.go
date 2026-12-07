@@ -114,6 +114,9 @@ type ReplyDeliveryPorts struct {
 	// fork. Nil with WorkingSessions set means no fork can be confirmed, so
 	// every turn falls back to fresh.
 	Membership ConversationMembership
+	// Senders proves a message's sender from its MLS signature before a fork
+	// or a live push. Nil means no sender can be proven, so neither runs.
+	Senders SenderAuthentication
 	// Live is nil unless the user enabled live-session delivery; nil keeps
 	// every message on background turns. Live gating also requires
 	// Membership: without it no conversation is confirmed direct.

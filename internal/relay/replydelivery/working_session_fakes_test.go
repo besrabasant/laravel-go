@@ -56,6 +56,14 @@ func (membership *fakeMembership) IsDirectWith(_ context.Context, _ Conversation
 	return membership.direct, membership.err
 }
 
+// fakeSenders answers the MLS sender proof with a scripted verdict.
+type fakeSenders struct{ proven bool }
+
+// IsAuthenticatedSender returns the scripted verdict.
+func (senders *fakeSenders) IsAuthenticatedSender(context.Context, Message) (bool, error) {
+	return senders.proven, nil
+}
+
 // errRosterUnreadable is a scripted roster lookup failure.
 var errRosterUnreadable = errors.New("local MLS group not found")
 
@@ -65,5 +73,6 @@ func (harness *deliveryHarness) enableWorkingSessions(sessions fakeWorkingSessio
 	forker := &fakeForker{inbox: harness.inbox}
 	harness.workingSessions, harness.forker = sessions, forker
 	harness.membership = &fakeMembership{direct: true}
+	harness.senders = &fakeSenders{proven: true}
 	return forker
 }

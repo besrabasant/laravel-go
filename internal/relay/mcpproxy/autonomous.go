@@ -52,7 +52,8 @@ type autonomousBridge struct {
 	// liveClaimTimeout is how long an offered message may stay
 	// unacknowledged; zero selects the core default.
 	liveClaimTimeout time.Duration
-	// roster supplies sender pins that label live pushes.
+	// roster supplies the sender pins that prove the MLS sender of forks
+	// and live pushes and label the pushes.
 	roster      groupRoster
 	sessions    map[int64]string // Provider session ID per relay conversation.
 	sessionPath string           // Owner-only file that persists sessions.

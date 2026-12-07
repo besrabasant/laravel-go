@@ -16,17 +16,24 @@ import (
 	"app/internal/relay/replydelivery"
 )
 
-// TestLiveDecisionStateSurvivesRestart stores an offered message, which has
-// no retry deadline yet, and refuses an unknown live reason.
+// TestLiveDecisionStateSurvivesRestart stores an offered message with the
+// retry deadline the core always gives it, and refuses an unknown live
+// reason and a record without next_attempt, as earlier versions do.
 func TestLiveDecisionStateSurvivesRestart(t *testing.T) {
 	state := newJSONDeliveryState(filepath.Join(t.TempDir(), "watcher.json"))
-	record := replydelivery.DeliveryRecord{LiveClaimDeadline: time.Date(2026, 12, 7, 19, 3, 0, 0, time.UTC)}
+	offeredAt := time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC)
+	record := replydelivery.DeliveryRecord{NextAttempt: offeredAt, LiveClaimDeadline: offeredAt.Add(3 * time.Minute)}
 	if err := state.SaveSchedule(replydelivery.DeliverySchedule{41: record}); err != nil {
 		t.Fatal(err)
 	}
 	assertLoadedRecord(t, state, record)
-	if _, err := decodeDeliverySchedule([]byte(`{"5":{"live_fallback":"live_maybe"}}`)); err == nil {
-		t.Fatal("unknown live fallback reason accepted")
+	for _, invalid := range []string{
+		`{"5":{"next_attempt":"2026-12-07T19:00:00Z","live_fallback":"live_maybe"}}`,
+		`{"5":{"next_attempt":"0001-01-01T00:00:00Z","live_fallback":"live_declined"}}`,
+	} {
+		if _, err := decodeDeliverySchedule([]byte(invalid)); err == nil {
+			t.Fatalf("invalid record accepted: %s", invalid)
+		}
 	}
 }
 
@@ -35,12 +42,12 @@ func TestLiveDecisionStateSurvivesRestart(t *testing.T) {
 func TestLivePortsOnlyWithOptIn(t *testing.T) {
 	files := newAutonomousWatcherFiles(t.TempDir(), "install-1")
 	bridge := autonomousBridge{client: relay.ClientClaude, membership: scriptedMembership{direct: true}}
-	if ports := withLiveDeliveryPorts(replydelivery.ReplyDeliveryPorts{}, bridge, files, nil); ports.Live != nil || ports.Membership != nil || liveMessageBodies(bridge) != nil {
+	if ports := withLiveDeliveryPorts(replydelivery.ReplyDeliveryPorts{}, bridge, files, nil); ports.Live != nil || ports.Membership != nil || inboxListingFor(bridge) != nil {
 		t.Fatal("live delivery wired without --live-session-delivery")
 	}
 	bridge.liveSessionDelivery = true
-	ports := withLiveDeliveryPorts(replydelivery.ReplyDeliveryPorts{}, bridge, files, liveMessageBodies(bridge))
-	if ports.Live == nil || ports.Membership == nil {
+	ports := withLiveDeliveryPorts(replydelivery.ReplyDeliveryPorts{}, bridge, files, inboxListingFor(bridge))
+	if ports.Live == nil || ports.Membership == nil || ports.Senders == nil {
 		t.Fatal("live delivery not wired with the flag")
 	}
 }
@@ -78,19 +85,25 @@ func TestLiveDeliveryRefusedInReplyTurnChild(t *testing.T) {
 	}
 }
 
-// TestMessageBodiesKeepOnlyTheLatestDecryptedListing drops text of
-// messages that left the inbox and never keeps lifecycle items.
-func TestMessageBodiesKeepOnlyTheLatestDecryptedListing(t *testing.T) {
-	bodies := newMessageBodies()
-	bodies.remember([]autonomousMessage{{ID: 1, Protocol: decryptedMLSProtocol, Body: "first"}, {ID: 2, Protocol: "mls-v1", Body: "x"}})
-	bodies.remember([]autonomousMessage{{ID: 3, Protocol: decryptedMLSProtocol, Body: "third"}})
-	if _, kept := bodies.body(1); kept {
-		t.Fatal("text of a message no longer listed was kept")
+// TestInboxListingKeepsOnlyTheLatestDecryptedListing drops messages that
+// left the inbox, never keeps lifecycle items, and keeps text only for live
+// pushes.
+func TestInboxListingKeepsOnlyTheLatestDecryptedListing(t *testing.T) {
+	listing := newInboxListing(true)
+	listing.remember([]autonomousMessage{{ID: 1, Protocol: decryptedMLSProtocol, Body: "first"}, {ID: 2, Protocol: "mls-v1", Body: "x"}})
+	listing.remember([]autonomousMessage{{ID: 3, Protocol: decryptedMLSProtocol, Body: "third"}})
+	if _, kept := listing.message(1); kept {
+		t.Fatal("a message no longer listed was kept")
 	}
-	if body, found := bodies.body(3); !found || body != "third" {
-		t.Fatalf("body = %q, %v", body, found)
+	if entry, found := listing.message(3); !found || entry.body != "third" {
+		t.Fatalf("entry = %+v, %v", entry, found)
 	}
-	(*messageBodies)(nil).remember([]autonomousMessage{{ID: 4}})
+	forksOnly := newInboxListing(false)
+	forksOnly.remember([]autonomousMessage{{ID: 5, Protocol: decryptedMLSProtocol, Body: "secret"}})
+	if entry, _ := forksOnly.message(5); entry.body != "" {
+		t.Fatal("message text kept without live-session delivery")
+	}
+	(*inboxListing)(nil).remember([]autonomousMessage{{ID: 4}})
 }
 
 // TestLiveSessionFileRejectsTamperedRecords refuses a record for another

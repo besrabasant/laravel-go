@@ -44,6 +44,20 @@ func (record DeliveryRecord) liveDecided() bool {
 	return !record.LiveClaimDeadline.IsZero() || record.LiveFallback != LiveFallbackNone
 }
 
+// hadBackgroundTurn reports whether a background turn was reserved or ran
+// for the message before live delivery considered it.
+func (record DeliveryRecord) hadBackgroundTurn() bool {
+	return record.UnacknowledgedTurns > 0 || !record.NextAttempt.IsZero()
+}
+
+// ensureNextAttempt gives a record that so far has only a live decision a
+// retry deadline, because every persisted record must carry one.
+func (record *DeliveryRecord) ensureNextAttempt(now time.Time) {
+	if record.NextAttempt.IsZero() {
+		record.NextAttempt = now
+	}
+}
+
 // DeliverySchedule maps pending messages to their retry state. Messages
 // without an entry are due immediately.
 type DeliverySchedule map[MessageID]DeliveryRecord

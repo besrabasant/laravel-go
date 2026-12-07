@@ -33,6 +33,22 @@ const (
 	// LiveFallbackUnclaimed means the message was offered but was still
 	// unacknowledged when its claim timeout passed.
 	LiveFallbackUnclaimed LiveFallbackReason = "live_unclaimed"
+	// LiveFallbackSenderUnverified means the message's MLS signature does
+	// not prove it came from the pinned identity of its sender, or the proof
+	// is unavailable.
+	LiveFallbackSenderUnverified LiveFallbackReason = "live_sender_unverified"
+	// LiveFallbackPreviouslyParked means a background turn already ran for
+	// the message (or it is waiting on the retry backoff), so it is not
+	// pushed into the open session afterwards.
+	LiveFallbackPreviouslyParked LiveFallbackReason = "live_previously_parked"
+	// LiveFallbackUnavailable means the registered session's channel cannot
+	// take pushes, for example a Claude bridge that was never initialized
+	// with the channel capability; nothing was written to it.
+	LiveFallbackUnavailable LiveFallbackReason = "live_unavailable"
+	// LiveFallbackNotifiedOnly means only a desktop notification was shown:
+	// no open session can claim the message, so the background turn runs at
+	// once.
+	LiveFallbackNotifiedOnly LiveFallbackReason = "live_notified_only"
 )
 
 // Valid reports whether the reason is a known wire value.
@@ -40,7 +56,8 @@ func (reason LiveFallbackReason) Valid() bool {
 	switch reason {
 	case LiveFallbackNone, LiveFallbackNotRegistered, LiveFallbackRegistrationInvalid, LiveFallbackPeerNotAllowed,
 		LiveFallbackConversationNotDirect, LiveFallbackRateLimited, LiveFallbackDeclined, LiveFallbackFailed,
-		LiveFallbackUnclaimed:
+		LiveFallbackUnclaimed, LiveFallbackSenderUnverified, LiveFallbackPreviouslyParked, LiveFallbackUnavailable,
+		LiveFallbackNotifiedOnly:
 		return true
 	}
 	return false

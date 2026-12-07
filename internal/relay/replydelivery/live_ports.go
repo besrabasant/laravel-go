@@ -18,6 +18,19 @@ const DefaultLiveClaimTimeout = 3 * time.Minute
 // not registered an open session for live delivery, or cleared it.
 var ErrNoLiveSession = errors.New("no live session is registered")
 
+// ErrLiveOfferNotSent marks a [LiveSessionNotifier] error that happened
+// before any part of the offer could reach the open session, for example a
+// failed dial. Only such errors let the core run the background turn at
+// once ([LiveFallbackFailed]). Any other error means the offer may have been
+// delivered, so the core treats it as offered and keeps the claim window:
+// a late push answered in the open session must not race a background turn.
+var ErrLiveOfferNotSent = errors.New("live offer was not sent")
+
+// ErrLiveSessionUnavailable marks a notifier error for a registered session
+// whose channel cannot take pushes at all; nothing was sent
+// ([LiveFallbackUnavailable]).
+var ErrLiveSessionUnavailable = errors.New("live session channel is unavailable")
+
 // LiveSessionNotifier offers one relay message to the user's open
 // interactive session (Claude Code channel, Codex app-server thread, or a
 // desktop notification). It is consumer-defined and deliberately small: the
@@ -26,7 +39,10 @@ var ErrNoLiveSession = errors.New("no live session is registered")
 // [LiveOffered] means the message was handed to the session; providers give
 // no delivery acknowledgement, so the core still waits for the relay
 // acknowledgement and falls back after the claim timeout. [LiveDeclined]
-// means no session could take it now. An error is treated like a decline.
+// means no session could take it now, and [LiveNotifiedOnly] that only the
+// user was notified. An error wrapping [ErrLiveOfferNotSent] or
+// [ErrLiveSessionUnavailable] is treated like a decline; any other error is
+// treated as a possible delivery.
 // Adapters must never write message text to logs or local records.
 type LiveSessionNotifier interface {
 	Offer(ctx context.Context, message LiveMessage) (LiveOffer, error)

@@ -15,6 +15,8 @@ type LiveMessage struct {
 	Message Message
 	// SenderIdentity is the sender's locally pinned agent name, or empty when
 	// no pin exists; it labels the push and is never used for authorization.
+	// Adapters show it only when it is a safe label (see the livesession
+	// package) and only inside the untrusted part of a push.
 	SenderIdentity string
 	// Body is the decrypted message text.
 	Body string
@@ -40,4 +42,8 @@ const (
 	// LiveOffered means the message was written to the open session; the
 	// core waits for the acknowledgement until the claim timeout.
 	LiveOffered
+	// LiveNotifiedOnly means the user was only notified (desktop) and no
+	// open session can claim the message; the core runs the background turn
+	// immediately (journal reason [LiveFallbackNotifiedOnly]).
+	LiveNotifiedOnly
 )

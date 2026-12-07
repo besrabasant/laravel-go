@@ -85,9 +85,9 @@ func (systemClock) Now() time.Time { return time.Now() }
 // secure forwarding server; the bridge already carries the restored
 // provider sessions.
 func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBridge, files autonomousWatcherFiles) (*replydelivery.ReplyDelivery, error) {
-	bodies := liveMessageBodies(bridge)
+	listing := inboxListingFor(bridge)
 	ports := replydelivery.ReplyDeliveryPorts{
-		Inbox:        newSecureRelayInbox(session, bodies),
+		Inbox:        newSecureRelayInbox(session, listing),
 		Reachability: newChildBridgeProbe(newChildBridgeCommand(bridge)),
 		Launcher:     newProviderTurnLauncher(bridge),
 		State:        newJSONDeliveryState(files.statePath),
@@ -95,7 +95,7 @@ func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBri
 		Clock:        systemClock{},
 		Sessions:     newProviderSessionGuard(bridge),
 	}
-	ports = withLiveDeliveryPorts(withWorkingSessionPorts(ports, bridge, files), bridge, files, bodies)
+	ports = withLiveDeliveryPorts(withWorkingSessionPorts(ports, bridge, files, listing), bridge, files, listing)
 	return replydelivery.NewReplyDelivery(ports)
 }
 
@@ -103,12 +103,12 @@ func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBri
 // enabled replies from the working session. The forker is added only for
 // providers with a locked-down fork adapter (Claude), so others fall back to
 // fresh turns.
-func withWorkingSessionPorts(ports replydelivery.ReplyDeliveryPorts, bridge autonomousBridge, files autonomousWatcherFiles) replydelivery.ReplyDeliveryPorts {
+func withWorkingSessionPorts(ports replydelivery.ReplyDeliveryPorts, bridge autonomousBridge, files autonomousWatcherFiles, listing *inboxListing) replydelivery.ReplyDeliveryPorts {
 	if !bridge.replyFromWorkingSession {
 		return ports
 	}
 	ports.WorkingSessions = newWorkingSessionFile(files.workingSessionPath, bridge.client)
-	ports.Membership = bridge.membership
+	ports = withSenderProof(ports, bridge, listing)
 	if forker, supported := newWorkingSessionForkLauncher(bridge); supported {
 		ports.Forker = forker
 	}
