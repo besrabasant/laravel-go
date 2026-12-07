@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 
@@ -28,11 +29,13 @@ var scopeRelayTools = []string{
 type scopeRelay struct {
 	mu    sync.Mutex
 	calls map[string][]json.RawMessage
+	// failures maps a tool to the error text the relay returns for it.
+	failures map[string]string
 }
 
 // newScopeRelay returns a fake relay with no recorded calls.
 func newScopeRelay() *scopeRelay {
-	return &scopeRelay{calls: map[string][]json.RawMessage{}}
+	return &scopeRelay{calls: map[string][]json.RawMessage{}, failures: map[string]string{}}
 }
 
 // server registers every relay tool with a handler that records its call.
@@ -49,6 +52,11 @@ func (relay *scopeRelay) handle(_ context.Context, request *mcp.CallToolRequest)
 	relay.mu.Lock()
 	defer relay.mu.Unlock()
 	relay.calls[request.Params.Name] = append(relay.calls[request.Params.Name], request.Params.Arguments)
+	if failure, failing := relay.failures[request.Params.Name]; failing {
+		result := &mcp.CallToolResult{}
+		result.SetError(errors.New(failure))
+		return result, nil
+	}
 	return &mcp.CallToolResult{StructuredContent: scopeRelayResponse(request.Params.Name)}, nil
 }
 

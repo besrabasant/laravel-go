@@ -64,19 +64,26 @@ func (scope conversationScope) callTool(ctx context.Context, next mcp.MethodHand
 		return refusedToolCall(err), nil
 	}
 	result, err := next(ctx, method, request)
-	if err != nil || call.Params.Name != "read_inbox" {
-		return result, err
+	if failedToolCall(result, err) {
+		return refusedToolCall(errRelayRequestFailed), nil
+	}
+	if call.Params.Name != "read_inbox" {
+		return result, nil
 	}
 	return scope.filterInbox(result), nil
 }
 
+// failedToolCall reports a protocol error or a tool error result. Their text
+// can name other conversations' messages, so a scoped bridge never shows it.
+func failedToolCall(result mcp.Result, err error) bool {
+	toolResult, ok := result.(*mcp.CallToolResult)
+	return err != nil || !ok || toolResult.IsError
+}
+
 // filterInbox keeps the scoped conversation's messages and fails closed when
-// a successful inbox result cannot be decoded.
+// the inbox result cannot be decoded. Error results never reach it.
 func (scope conversationScope) filterInbox(result mcp.Result) mcp.Result {
-	inbox, ok := result.(*mcp.CallToolResult)
-	if !ok || inbox.IsError {
-		return result
-	}
+	inbox := result.(*mcp.CallToolResult)
 	output, messages, err := decodeRelayReadResponse(inbox.StructuredContent)
 	if err == nil {
 		inbox, err = encodeDecryptedRelayResponse(inbox, output, scope.visibleMessages(messages))
@@ -86,6 +93,10 @@ func (scope conversationScope) filterInbox(result mcp.Result) mcp.Result {
 	}
 	return inbox
 }
+
+// errRelayRequestFailed is the only failure text a scoped bridge returns
+// for a guarded tool whose relay or bridge handling failed.
+var errRelayRequestFailed = errors.New("relay request failed")
 
 // refusedToolCall reports a refusal as a tool error result.
 func refusedToolCall(err error) *mcp.CallToolResult {

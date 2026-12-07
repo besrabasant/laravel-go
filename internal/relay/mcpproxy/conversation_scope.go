@@ -116,7 +116,7 @@ func (scope conversationScope) requireMessageInConversation(ctx context.Context,
 	}
 	conversation, err := scope.lookup.ConversationOf(ctx, id)
 	if err != nil {
-		return fmt.Errorf("%w: %w", errOutsideConversation, err)
+		return errOutsideConversation
 	}
 	return scope.requireConversation(conversation)
 }
