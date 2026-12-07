@@ -7,6 +7,7 @@ package livesession
 
 import (
 	"encoding/json"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -54,6 +55,7 @@ type fakeAppServer struct {
 	oversized  bool              // Answer initialize with a message over the read limit.
 	frames     codexFrames
 	results    map[string]any
+	cwds       map[string]string // thread/read cwd per thread ID, over the scripted one.
 	mu         sync.Mutex
 	received   []map[string]any
 }
@@ -79,23 +81,19 @@ func threadReadResult(frames codexFrames, cwd string, direct bool) map[string]an
 	return map[string]any{"thread": reply["thread"]}
 }
 
-// openWindow is a [CodexAttendance] that always finds a Codex window.
-type openWindow struct{}
+// windows is a [CodexAttendance] that finds a fixed number of Codex
+// windows in every directory.
+type windows int
 
-// Attended always reports an open window.
-func (openWindow) Attended(string) (bool, error) { return true, nil }
-
-// closedWindow is a [CodexAttendance] that never finds a Codex window.
-type closedWindow struct{}
-
-// Attended always reports no window.
-func (closedWindow) Attended(string) (bool, error) { return false, nil }
+// Clients returns the fixed count.
+func (count windows) Clients(string, string) (int, error) { return int(count), nil }
 
 // startFakeAppServer listens in a fresh owner-only directory.
 func startFakeAppServer(t *testing.T) *fakeAppServer {
 	t.Helper()
 	frames := loadCodexFrames(t)
-	server := &fakeAppServer{socketPath: filepath.Join(shortTempDir(t), "app-server-control.sock"), frames: frames, results: attendedThreads(frames), failures: map[string]string{}}
+	server := &fakeAppServer{socketPath: filepath.Join(shortTempDir(t), "app-server-control.sock"), frames: frames, results: attendedThreads(frames), failures: map[string]string{},
+		cwds: map[string]string{"019a5c1e-7a6b-7c2d-9e0f-112233445566": "/home/user/main"}}
 	listener, err := net.Listen("unix", server.socketPath)
 	if err != nil {
 		t.Fatal(err)
@@ -161,13 +159,29 @@ func (server *fakeAppServer) replies(message map[string]any) [][]byte {
 	case "turn/start":
 		frames = [][]byte{server.frames.ServerRequest}
 	}
-	return append(frames, server.reply(message["id"], method))
+	return append(frames, server.reply(message["id"], method, server.resultFor(method, message["params"])))
+}
+
+// resultFor is the scripted result; a thread/read reply names the thread
+// asked for and its cwd from cwds when set.
+func (server *fakeAppServer) resultFor(method string, params any) any {
+	result, scripted := server.results[method]
+	if method != "thread/read" || !scripted {
+		return result
+	}
+	id, _ := params.(map[string]any)["threadId"].(string)
+	thread := maps.Clone(result.(map[string]any)["thread"].(map[string]any))
+	thread["id"] = id
+	if cwd, set := server.cwds[id]; set {
+		thread["cwd"] = cwd
+	}
+	return map[string]any{"thread": thread}
 }
 
 // reply encodes the response to request id for method.
-func (server *fakeAppServer) reply(id any, method string) []byte {
+func (server *fakeAppServer) reply(id any, method string, result any) []byte {
 	response := map[string]any{"id": id, "result": map[string]any{}}
-	if result, scripted := server.results[method]; scripted {
+	if result != nil {
 		response["result"] = result
 	}
 	if method == "initialize" && server.oversized {

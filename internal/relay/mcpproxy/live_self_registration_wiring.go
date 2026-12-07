@@ -76,7 +76,7 @@ func ownSessionPresence(client relay.AgentClient) liveSessionPresence {
 		return nil
 	}
 	directory, _ := os.Getwd()
-	return codexWindowPresence{attendance: livesession.NewProcCodexAttendance(), directory: directory}
+	return codexWindowPresence{attendance: livesession.NewProcCodexAttendance(), socket: livesession.LinkedOwnerOnlySocket{}, directory: directory}
 }
 
 // newClaudeParentSession reads the parent Claude Code process. It needs

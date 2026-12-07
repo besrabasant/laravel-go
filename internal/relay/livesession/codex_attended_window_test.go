@@ -17,7 +17,7 @@ import (
 func TestCodexSkipsAThreadNoWindowHasOpen(t *testing.T) {
 	server := startFakeAppServer(t)
 	target := CodexTarget{Thread: "thread-1", SocketPath: server.socketPath}
-	_, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, LinkedOwnerOnlySocket{}, closedWindow{}).Offer(t.Context(), sampleLiveMessage)
+	_, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, LinkedOwnerOnlySocket{}, windows(0)).Offer(t.Context(), sampleLiveMessage)
 	if !errors.Is(err, replydelivery.ErrLiveSessionUnavailable) || server.sawMethod("thread/resume") || server.sawMethod("turn/start") {
 		t.Fatalf("closed window: %v", err)
 	}
@@ -36,5 +36,22 @@ func TestCodexNewThreadWithoutRolloutIsUnavailable(t *testing.T) {
 		if err := offerToFakeThread(t, server); !errors.Is(err, want) || server.sawMethod("turn/start") {
 			t.Errorf("%q: %v", message, err)
 		}
+	}
+}
+
+// TestCodexNeedsOneWindowAndOneThreadInTheDirectory refuses a push when
+// two Codex windows, or two loaded top-level threads, share the directory:
+// the push could land in the thread another window shows.
+func TestCodexNeedsOneWindowAndOneThreadInTheDirectory(t *testing.T) {
+	twoWindows := startFakeAppServer(t)
+	target := CodexTarget{Thread: "thread-1", SocketPath: twoWindows.socketPath}
+	_, err := NewCodexAppServerNotifier(WebSocketAppServerDialer{}, target, LinkedOwnerOnlySocket{}, windows(2)).Offer(t.Context(), sampleLiveMessage)
+	if !errors.Is(err, replydelivery.ErrLiveSessionUnavailable) || twoWindows.sawMethod("thread/resume") {
+		t.Fatalf("two windows: %v", err)
+	}
+	twoThreads := startFakeAppServer(t)
+	clear(twoThreads.cwds)
+	if err := offerToFakeThread(t, twoThreads); !errors.Is(err, replydelivery.ErrLiveSessionUnavailable) || twoThreads.sawMethod("thread/resume") {
+		t.Fatalf("two threads: %v", err)
 	}
 }

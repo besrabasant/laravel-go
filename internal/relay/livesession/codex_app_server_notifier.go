@@ -38,9 +38,10 @@ type AppServerDialer interface {
 //
 // Each offer runs initialize and initialized and refuses, as unavailable,
 // a thread that thread/loaded/list does not list, that thread/read says
-// takes no direct input, or whose directory no Codex window has open
-// ([CodexAttendance]): the daemon keeps a closed window's thread loaded and
-// would run the turn headless. thread/resume (thread ID only, so it
+// takes no direct input, that shares its directory with another top-level
+// thread, or that does not have exactly one Codex window in its directory
+// connected to this daemon ([CodexAttendance]): the daemon keeps a closed
+// window's thread loaded and would run the turn headless. thread/resume (thread ID only, so it
 // overrides nothing) then subscribes this connection and reads the settings:
 // a policy other than "untrusted" or "on-request", a reviewer other than the
 // user, a sandbox other than readOnly or workspaceWrite, or unreadable
@@ -116,7 +117,7 @@ func (notifier CodexAppServerNotifier) openAttendedThread(ctx context.Context, s
 	}
 	err = initializeAppServer(ctx, conn)
 	if err == nil {
-		err = requireAttendedThread(ctx, conn, notifier.target.Thread, notifier.attendance)
+		err = requireAttendedThread(ctx, conn, codexThreadGate{thread: notifier.target.Thread, daemon: socket, attendance: notifier.attendance})
 	}
 	if err != nil {
 		_ = conn.Close()
