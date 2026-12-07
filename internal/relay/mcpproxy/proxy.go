@@ -103,6 +103,8 @@ func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, r
 		return err
 	}
 	prepared.stdio.startLiveListener(ctx, crypto.InstallationID)
+	stopSelfRegistration := startLiveSelfRegistration(ctx, client, crypto.InstallationID, options)
+	defer stopSelfRegistration()
 	return serveSecureBridge(ctx, prepared)
 }
 

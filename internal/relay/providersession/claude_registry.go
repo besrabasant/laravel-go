@@ -43,6 +43,9 @@ type claudeRegistryEntry struct {
 	PID       int    `json:"pid"`
 	SessionID string `json:"sessionId"`
 	ProcStart string `json:"procStart"`
+	// Kind is "interactive" for a terminal session; print-mode and SDK
+	// processes also write entries.
+	Kind string `json:"kind"`
 }
 
 // SessionOpen reports whether a live Claude Code process has id open.

@@ -28,6 +28,9 @@ type RelayAgentProxy struct {
 	// liveSessionDelivery opts in to offering each message to the open
 	// session registered with relay:agent:live-session:register first.
 	liveSessionDelivery bool
+	// livePeers are the --live-session-peer agent IDs the bridge registers
+	// its own session with.
+	livePeers replydelivery.PeerAllowlist
 	// liveClaimTimeout is how long an offered message may stay unacknowledged.
 	liveClaimTimeout time.Duration
 	// onlyConversation limits a reply-turn child bridge to one relay
@@ -54,6 +57,7 @@ func (command *RelayAgentProxy) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&command.allowExperimentalPQMLS, "allow-experimental-pq-mls", false, "Enable the draft-only MLS post-quantum suite; not for production compliance")
 	flags.BoolVar(&command.replyFromWorkingSession, "reply-from-working-session", false, "Let automatic replies to the peers named at registration fork the registered Claude Code session; see docs/security.md before enabling")
 	flags.BoolVar(&command.liveSessionDelivery, "live-session-delivery", false, "Offer relay messages from the peers named at registration to the registered open session first (Claude channel; Codex app-server is EXPERIMENTAL; desktop notification); see docs/security.md before enabling")
+	flags.Func("live-session-peer", "Relay agent ID whose messages may be pushed into the session that started this bridge; repeat for each peer. With --live-session-delivery the bridge registers its own session at start and clears it at exit", command.addLivePeer)
 	flags.DurationVar(&command.liveClaimTimeout, "live-session-claim-timeout", replydelivery.DefaultLiveClaimTimeout, "How long a message offered to the open session may stay unacknowledged before a background turn answers it")
 	flags.Int64Var(&command.onlyConversation, mcpproxy.OnlyConversationFlag, 0, "Internal: limit a reply-turn child bridge to one relay conversation")
 	flags.Int64Var(&command.onlyPeer, mcpproxy.OnlyPeerFlag, 0, "Internal: the sender a reply-turn child bridge answers")
@@ -71,12 +75,20 @@ func (command *RelayAgentProxy) Run(ctx context.Context, _ *console.Console) err
 	return mcpproxy.RunSecure(ctx, command.relayURL, token, client, crypto, command.bridgeOptions())
 }
 
+// addLivePeer parses one --live-session-peer value.
+func (command *RelayAgentProxy) addLivePeer(raw string) error {
+	peer, err := replydelivery.ParsePeerID(raw)
+	command.livePeers = append(command.livePeers, peer)
+	return err
+}
+
 // bridgeOptions maps the command's flags to the bridge's optional behaviour.
 func (command *RelayAgentProxy) bridgeOptions() mcpproxy.SecureBridgeOptions {
 	return mcpproxy.SecureBridgeOptions{
 		Autonomous:              !command.disableAutonomous,
 		ReplyFromWorkingSession: command.replyFromWorkingSession,
 		LiveSessionDelivery:     command.liveSessionDelivery,
+		LivePeers:               command.livePeers,
 		LiveClaimTimeout:        command.liveClaimTimeout,
 		OnlyConversation:        replydelivery.ConversationID(command.onlyConversation),
 		OnlyPeer:                replydelivery.PeerID(command.onlyPeer),
