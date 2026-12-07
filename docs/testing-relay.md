@@ -32,6 +32,8 @@ Run `go test -race ./internal/relay/mcpproxy -run 'Autonomous(Supervisor|Inbox|R
 
 Run `go test ./internal/relay/replydelivery -count=1` for the reply delivery policy: each turn outcome, the one-minute retry, the unacknowledged backoff and 24-hour park, and acknowledgement taking precedence over provider exit status. Run `go test ./internal/relay/mcpproxy -run 'ChildBridge|TurnJournal|AutonomousState|TurnLimit|ProviderTurn|CodexChildBridge|CodexReplyTurns' -count=1` for the reachability check against a local fake bridge, the turn journal's fields and limit, retry state compatibility, the Codex child's PQ opt-in, and the Codex reply-turn lockdown options.
 
+Run `go test ./internal/relay/replydelivery -run 'Working|Fork|Fallback|Registration|Disabled' -count=1` for the fork-or-fresh choice with fakes behind every port: the default fresh turn without a notice, a registered session being forked, each fallback reason and its notice, a fork that never started falling back in the same attempt, a started fork failure not being repeated, and the UUID check on session IDs. Run `go test -race ./internal/relay/mcpproxy -run 'Fork|WorkingSession|Prompts' -count=1` for the adapters: the exact Claude and Codex fork arguments and working directories, fork start detection against a fake provider script, the fork ID never entering the conversation session map, registration validation and owner-only storage, re-validation of a tampered file, and the registration tools being listed only with the opt-in, for forking providers, outside reply-turn children. None of these start a provider model turn.
+
 The full Go suite also covers the application integration: `go test ./... -count=1`.
 
 ## Live encrypted round trip

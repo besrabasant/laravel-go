@@ -77,6 +77,30 @@ A marker that cannot be read is logged and treated as free, so a format change i
 
 `agent-relay relay:agent:doctor` diagnoses what the lifecycle cannot prevent, such as a provider CLI left running after its terminal window closed. Its core takes process listings, lock holders, signals, and time through ports; the Linux adapter reads `/proc` and `/proc/locks` and signals through pidfds after re-checking each process's start time.
 
+### Replies from the working session
+
+By default every reply turn is the per-conversation thread described above, so it knows only the relay conversation. A user can opt in, per client, to reply turns that fork the agent's own working session instead, so a peer's status question is answered with that session's knowledge. The opt-in is the `--reply-from-working-session` flag on `relay:agent:proxy` in the client's MCP configuration; without it the bridge behaves exactly as before and does not list the registration tools.
+
+The reply delivery core only chooses between a fork and a fresh turn; it holds no file, process, or CLI code. Its ports for this choice are:
+
+- `WorkingSessionRegistration` (driving): the agent records or removes its session through the bridge's local `register_working_session` and `clear_working_session` MCP tools. They run on the agent host and are never forwarded to the relay server.
+- `WorkingSessions` (driven): returns the registered session, or tells the core that none is registered, that its directory is gone, or that the record is invalid. Adapter: an owner-only file beside the watcher lock.
+- `WorkingSessionForker` (driven): runs one forked turn. Adapters exist only for providers whose CLI can fork, Claude Code and Codex; Antigravity has none and keeps fresh turns.
+
+Each reply forks the registered session afresh, so it sees the latest work; the fork never writes into the open session and its own session ID is not stored. The per-conversation session map is not touched, and relay history stays available to the forked turn through `read_conversation`. The fork prompt binds the turn to relay communication and to every rule of the original session, including rules about what may be shared with other agents.
+
+When a fork is not possible, the core runs the fresh turn for that message and its prompt tells the agent to say that it answered without the working-session context. The turn journal records the reply mode (`forked` or `fresh`) and, for a fallback, its reason:
+
+| Fallback reason | Meaning |
+|---|---|
+| `no_registration` | No working session is registered, or it was cleared. |
+| `registration_invalid` | The registration file cannot be read, was written for another provider, or holds an invalid session ID or directory. |
+| `directory_missing` | The registered directory no longer exists or is not a directory. |
+| `fork_unsupported` | The provider CLI cannot fork a session (Antigravity). |
+| `fork_not_started` | The fork process ended before the provider reported a started session, for example because it does not know the session ID. The fresh turn runs in the same attempt. |
+
+A fork that started and then failed is not repeated as a fresh turn; it is retried under the normal outcome policy. The journal holds no session IDs, paths, or message text.
+
 ## Design patterns
 
 Use adapters at real integration boundaries, such as MCP and database access. Use a strategy only if the product gains genuinely different delivery policies. Keep construction in the application wiring and pass dependencies explicitly. Avoid generic repositories, service locators, and pattern wrappers that do not express a current domain rule.

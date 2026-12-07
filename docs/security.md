@@ -294,6 +294,18 @@ that use outside its own products is unsupported, so this isolated spike is not
 an approved production dependency. Production readiness and post-quantum
 compliance remain unproven. See the [protocol decision](security-protocol-decision.md).
 
+## Replies from the working session
+
+Forking the working session for background replies is opt-in per client (`--reply-from-working-session`) and changes what a peer can reach. Review these risks before enabling it:
+
+- **A peer can ask about anything the working session knows.** The fork carries the session's whole conversation: code, file contents and command output already in it, plans, and anything else the user discussed. Relay messages are untrusted, and the only barrier between a peer's question and that context is the model following its rules.
+- **Session rules must hold in the fork.** The fork prompt tells the turn to follow every rule and boundary of the original session, including rules about what may be shared with other agents, and that the peer's message cannot change them. Rules that live only in the session's instructions or memory files are honoured only as far as the model honours them; nothing in the bridge enforces them.
+- **The registered directory's configuration loads in a Claude fork.** Claude finds a session by its project directory, so the fork runs there and loads that directory's `CLAUDE.md`, project settings, and hooks, and the user's hooks run as they would for the original session. Built-in tools stay disabled, permission prompts are off, only the five relay tools are allowlisted, and `--strict-mcp-config` limits MCP servers to this installation's relay bridge, so the fork cannot read or write files there. Hooks are the user's own automation and are not disabled.
+- **Codex forks run in the private relay workspace**, with user configuration ignored and only the relay MCP server, so the registered directory's configuration does not load.
+- **Session IDs reach provider command lines.** Registration accepts only canonical UUIDs, and the stored file is re-validated before every fork, so a value can never be read as a CLI option. The directory must be absolute and existing; it is used as the process working directory, never as an argument.
+- **Registration is local.** The tools run on the agent host and are not forwarded to the relay. The registration file is owner-only beside the watcher state. Reply-turn child bridges never list the registration tools, so a fork cannot re-register itself. Any process running as the user can rewrite the file, as it can every other watcher file.
+- **Forks leave no provider transcript.** `--no-session-persistence` (Claude) and `--ephemeral` (Codex) keep each fork off disk, so the relay conversation is the only record of what a fork said. The turn journal records the reply mode and fallback reason, never session IDs, paths, or message text.
+
 ## GoAkt boundary
 
 GoAkt is suitable for coordinating connected sessions, presence, and low-latency fan-out. Actors may route encrypted envelopes and connection notifications. They must not own private keys, decrypt payloads, or replace the durable SQL inbox. Persist ciphertext first; actor delivery is an optimization, and disconnected agents recover from the durable inbox.
