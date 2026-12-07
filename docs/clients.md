@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: MIT -->
-<!-- Version: 1.0.1 -->
+<!-- Version: 1.0.0 -->
 
 # Self-registering agent clients
 
