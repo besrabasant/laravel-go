@@ -67,6 +67,7 @@ type MLSClient interface {
 	PendingLifecycleMessages(context.Context) ([]LifecycleDelivery, error)
 	AcknowledgeLifecycleMessage(context.Context, int64) error
 	AcknowledgeMessage(context.Context, int64) error
+	GroupMembers(context.Context, int64) ([]string, error)
 }
 
 // LifecycleDelivery is a locally persisted Welcome or Commit awaiting relay acceptance.
