@@ -74,7 +74,7 @@ func TestCodexRuntimeStartsThreadsWithoutResume(t *testing.T) {
 func TestClaudeRuntimeUsesPersistentSessionID(t *testing.T) {
 	first := claudeAutonomousArguments("prompt", "")
 	resumed := claudeAutonomousArguments("prompt", "session-1")
-	assertAutonomousArguments(t, first, "--output-format", "stream-json", "--allowedTools", "mcp__agent-relay__send_message")
+	assertAutonomousArguments(t, first, "--output-format", "stream-json", "--verbose", "--allowedTools", "mcp__agent-relay__send_message")
 	assertAutonomousArguments(t, resumed, "--resume", "session-1", "--permission-mode", "default")
 }
 

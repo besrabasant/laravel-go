@@ -12,7 +12,7 @@ var autonomousRelayTools = []string{
 
 // claudeAutonomousArguments creates or resumes a persistent Claude relay conversation.
 func claudeAutonomousArguments(prompt, sessionID string) []string {
-	arguments := []string{"-p", "--permission-mode", "default", "--tools", "", "--permission-prompts", "none", "--output-format", "stream-json"}
+	arguments := []string{"-p", "--permission-mode", "default", "--tools", "", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose"}
 	arguments = appendClaudeResumeArgument(arguments, sessionID)
 	for _, tool := range autonomousRelayTools {
 		arguments = append(arguments, "--allowedTools", "mcp__agent-relay__"+tool)
