@@ -16,6 +16,8 @@ import (
 type ReplyDelivery struct {
 	ports    ReplyDeliveryPorts
 	schedule DeliverySchedule
+	// forkBudget enforces [MaxForkedTurnsPerPeerPerHour].
+	forkBudget *forkRateLimiter
 }
 
 // NewReplyDelivery restores the persisted retry schedule and returns a core
@@ -36,7 +38,7 @@ func NewReplyDelivery(ports ReplyDeliveryPorts) (*ReplyDelivery, error) {
 	if schedule == nil {
 		schedule = DeliverySchedule{}
 	}
-	return &ReplyDelivery{ports: ports, schedule: schedule}, nil
+	return &ReplyDelivery{ports: ports, schedule: schedule, forkBudget: newForkRateLimiter()}, nil
 }
 
 // DeliverPending reads the inbox once and runs a turn for each due, replyable
@@ -100,11 +102,11 @@ func (delivery *ReplyDelivery) attempt(ctx context.Context, message Message) Tur
 	return record
 }
 
-// runTurn launches the provider and always verifies acknowledgement
-// afterwards, because a provider may acknowledge and still exit with an
-// error, time out, or omit its session ID.
+// runTurn launches the provider, forked or fresh, and always verifies
+// acknowledgement afterwards, because a provider may acknowledge and still
+// exit with an error, time out, or omit its session ID.
 func (delivery *ReplyDelivery) runTurn(ctx context.Context, message Message, record *TurnRecord) {
-	launch := classifyLaunch(delivery.ports.Launcher.LaunchTurn(ctx, message))
+	launch := classifyLaunch(delivery.launch(ctx, message, record))
 	acknowledged, verifyErr := delivery.acknowledged(ctx, message)
 	record.Outcome, record.FailureClass = launch.settle(acknowledged, verifyErr)
 	record.ExitCode = launch.exitCode

@@ -64,7 +64,8 @@ func startAutonomousTestChild(ctx context.Context, binary, directory string) <-c
 	arguments := []string{"-test.run=^TestAutonomousRuntimeCancellationStopsOnlyProviderChild$"}
 	bridge := autonomousBridge{client: relay.ClientCodex, sessions: map[int64]string{}}
 	go func() {
-		done <- executeAutonomousCommand(ctx, binary, arguments, directory, bridge, autonomousMessage{ID: 1, ConversationID: 1})
+		process := providerProcess{executable: binary, arguments: arguments, directory: directory}
+		done <- executeAutonomousCommand(ctx, process, bridge, autonomousMessage{ID: 1, ConversationID: 1})
 	}()
 	return done
 }

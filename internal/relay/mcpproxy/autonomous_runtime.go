@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"app/internal/relay/replydelivery"
 )
 
 // autonomousRuntimeTimeout bounds provider resource usage for one received message.
@@ -19,13 +21,15 @@ const autonomousRuntimeTimeout = 5 * time.Minute
 // antigravityRuntimeSettings limits each child session to relay communication tools.
 const antigravityRuntimeSettings = `{"permissions":{"allow":["mcp(agent-relay/who_am_i)","mcp(agent-relay/read_inbox)","mcp(agent-relay/read_conversation)","mcp(agent-relay/send_message)","mcp(agent-relay/acknowledge_message)"],"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","download_url(*)","unsandboxed(*)"]}}`
 
-// wakeAgentRuntime starts one noninteractive provider turn without exposing plaintext in argv.
-func wakeAgentRuntime(ctx context.Context, bridge autonomousBridge, message autonomousMessage) error {
+// wakeAgentRuntime starts one noninteractive per-conversation provider turn
+// without exposing plaintext in argv. A non-empty fallback adds the notice
+// that the reply was written without the working-session context.
+func wakeAgentRuntime(ctx context.Context, bridge autonomousBridge, message autonomousMessage, fallback replydelivery.FallbackReason) error {
 	workingDirectory, err := createAutonomousWorkingDirectory(bridge.installationID, message.ConversationID)
 	if err != nil {
 		return err
 	}
-	return runAutonomousTurn(ctx, bridge, message, workingDirectory, bridge.sessions[message.ConversationID])
+	return runAutonomousTurn(ctx, bridge, message, freshTurnPrompt(message, fallback), workingDirectory)
 }
 
 // createAutonomousWorkingDirectory reuses a private empty workspace so provider transcript sessions remain resumable.

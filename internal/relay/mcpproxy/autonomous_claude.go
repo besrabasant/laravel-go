@@ -13,11 +13,27 @@ var autonomousRelayTools = []string{
 
 // claudeAutonomousArguments creates or resumes a persistent Claude relay conversation.
 func claudeAutonomousArguments(prompt, sessionID string) []string {
-	arguments := []string{"-p", "--permission-mode", "default", "--tools", "", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose"}
-	arguments = appendClaudeResumeArgument(arguments, sessionID)
+	arguments := appendClaudeResumeArgument(claudeRestrictedOptions(), sessionID)
+	return endClaudeOptions(appendClaudeRelayAllowlist(arguments), prompt)
+}
+
+// claudeRestrictedOptions are the print-mode options every Claude reply turn
+// uses: no built-in tools, no permission prompts, and stream-json output,
+// which Claude accepts in print mode only together with --verbose.
+func claudeRestrictedOptions() []string {
+	return []string{"-p", "--permission-mode", "default", "--tools", "", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose"}
+}
+
+// appendClaudeRelayAllowlist allowlists the five relay communication tools.
+func appendClaudeRelayAllowlist(arguments []string) []string {
 	for _, tool := range autonomousRelayTools {
 		arguments = append(arguments, "--allowedTools", "mcp__agent-relay__"+tool)
 	}
+	return arguments
+}
+
+// endClaudeOptions ends the options so the prompt can never be read as one.
+func endClaudeOptions(arguments []string, prompt string) []string {
 	return append(arguments, "--", prompt)
 }
 

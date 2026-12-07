@@ -144,7 +144,8 @@ func startProcessGroupTestTurn(ctx context.Context, t *testing.T, directory stri
 	bridge := autonomousBridge{client: relay.ClientCodex, sessions: map[int64]string{}}
 	arguments := []string{"-test.run=^" + t.Name() + "$"}
 	go func() {
-		done <- executeAutonomousCommand(ctx, binary, arguments, directory, bridge, autonomousMessage{ID: 1, ConversationID: 1})
+		process := providerProcess{executable: binary, arguments: arguments, directory: directory}
+		done <- executeAutonomousCommand(ctx, process, bridge, autonomousMessage{ID: 1, ConversationID: 1})
 	}()
 	return done
 }

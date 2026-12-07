@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 use std::io::{self, Read};
 use std::{env, error::Error, fs, path::Path};
 
@@ -7,12 +10,12 @@ use agent_relay_crypto::{
     complete_peer_inspection, conversation_group_id, create_group_invitation,
     create_group_invitation_once, create_group_member_removal, create_key_package,
     decrypt_application_message, decrypt_application_message_once, encrypt_application_message,
-    encrypt_application_message_once, identity_fingerprint, join_group_from_welcome,
-    join_group_from_welcome_once, load_conversation_group, load_identity, load_or_create_identity,
-    load_storage_key, peer_fingerprint, pending_application_outbox, pending_group_invitations,
-    pin_peer_identity, pinned_peer_identity, prepare_group_invitation, prepare_peer_inspection,
-    process_commit_message_once, provision_storage_key, rotate_agent_identity,
-    rotate_peer_identity_pin,
+    encrypt_application_message_once, group_member_identities, identity_fingerprint,
+    join_group_from_welcome, join_group_from_welcome_once, load_conversation_group, load_identity,
+    load_or_create_identity, load_storage_key, peer_fingerprint, pending_application_outbox,
+    pending_group_invitations, pin_peer_identity, pinned_peer_identity, prepare_group_invitation,
+    prepare_peer_inspection, process_commit_message_once, provision_storage_key,
+    rotate_agent_identity, rotate_peer_identity_pin,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -67,6 +70,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("peer-fingerprint") if arguments.len() == 5 => peer_fingerprint_command(&arguments),
         Some("peer-pin") if arguments.len() == 7 => peer_pin_command(&arguments),
         Some("peer-pin-get") if arguments.len() == 5 => peer_pin_get_command(&arguments),
+        Some("group-members") if arguments.len() == 5 => group_members_command(&arguments),
         Some("peer-pin-rotate") if arguments.len() == 8 => peer_pin_rotate_command(&arguments),
         Some("self-fingerprint") if arguments.len() == 5 => self_fingerprint_command(&arguments),
         Some("identity-rotate") if arguments.len() == 5 => identity_rotate_command(&arguments),
@@ -148,6 +152,16 @@ fn peer_pin_get_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let (provider, _) = open_existing_provider(installation_id, database_path)?;
     let pin = pinned_peer_identity(&provider, agent_id)?;
     println!("{}", serde_json::to_string(&pin)?);
+    Ok(())
+}
+
+/// Prints `{"members":[...]}`, the credential identities of the local MLS
+/// group for one conversation, for the bridge's direct-conversation check.
+fn group_members_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let conversation_id = parse_conversation_id(&arguments[4])?;
+    let (provider, _) = open_existing_provider(&arguments[2], Path::new(&arguments[3]))?;
+    let members = group_member_identities(&provider, conversation_id)?;
+    println!("{}", serde_json::json!({ "members": members }));
     Ok(())
 }
 

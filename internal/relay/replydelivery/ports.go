@@ -24,7 +24,7 @@ type RelayReachability interface {
 	CheckReachable(ctx context.Context) error
 }
 
-// ReplyTurnLauncher runs one background provider turn for a message and
+// ReplyTurnLauncher runs one fresh per-conversation provider turn and
 // returns when the turn ends. A nil error means the process exited cleanly,
 // not that the message was handled; the core checks the inbox for that.
 // Adapters wrap [ErrTurnTimedOut] when the turn exceeds its own time limit,
@@ -32,7 +32,37 @@ type RelayReachability interface {
 // session, and may tag other errors with [NewTurnFailure]. Adapter: the
 // provider CLI runner, with Claude, Codex, and Antigravity argument builders.
 type ReplyTurnLauncher interface {
-	LaunchTurn(ctx context.Context, message Message) error
+	LaunchTurn(ctx context.Context, turn FreshTurn) error
+}
+
+// WorkingSessionForker runs one reply turn as a fork of the agent's working
+// session, so the turn sees that session's context but never writes into
+// it. The fork may read and post only in the turn's relay conversation. It
+// follows the [ReplyTurnLauncher] error contract and additionally wraps
+// [ErrForkNotStarted] when the fork never started. Adapters exist only for
+// providers whose fork turns are locked down; a provider without one is
+// never asked. Adapter: the Claude CLI fork command.
+type WorkingSessionForker interface {
+	ForkTurn(ctx context.Context, turn ForkedTurn) error
+}
+
+// WorkingSessions tells the core which working session to fork and for
+// which peers. It returns [ErrNoWorkingSession] when none is registered and
+// [ErrWorkingDirectoryMissing] when the registered directory is gone; any
+// other error means the registration is unreadable or invalid, including a
+// directory that no longer resolves to the stored path. Adapter: an
+// owner-only file beside the watcher lock.
+type WorkingSessions interface {
+	CurrentWorkingSession() (WorkingSession, error)
+}
+
+// WorkingSessionRegistration is the driving port through which the user
+// records or removes the session reply turns fork. It is deliberately not
+// reachable by a model: the adapter is the relay:agent:working-session
+// console commands the user runs, never an MCP tool.
+type WorkingSessionRegistration interface {
+	RegisterWorkingSession(session WorkingSession) error
+	ClearWorkingSession() error
 }
 
 // DeliveryState persists retry deadlines across bridge restarts so a message
@@ -65,7 +95,7 @@ type ProviderSessionGuard interface {
 }
 
 // ReplyDeliveryPorts groups the driven adapters the core needs. Every field
-// is required.
+// is required except the three working-session ports.
 type ReplyDeliveryPorts struct {
 	Inbox        RelayInbox
 	Reachability RelayReachability
@@ -74,4 +104,14 @@ type ReplyDeliveryPorts struct {
 	Journal      TurnJournal
 	Clock        Clock
 	Sessions     ProviderSessionGuard
+	// WorkingSessions is nil unless the user enabled replies from the
+	// working session; nil keeps every turn fresh with no fallback notice.
+	WorkingSessions WorkingSessions
+	// Forker is nil when the provider cannot fork a session; with
+	// WorkingSessions set, turns then fall back to fresh turns.
+	Forker WorkingSessionForker
+	// Membership confirms a conversation is direct with the sender before a
+	// fork. Nil with WorkingSessions set means no fork can be confirmed, so
+	// every turn falls back to fresh.
+	Membership ConversationMembership
 }

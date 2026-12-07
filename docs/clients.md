@@ -52,6 +52,27 @@ message text, prompts, or provider output. Use each provider's session history
 to find the relay thread. Do not paste decrypted session transcripts into the relay dashboard or
 logs.
 
+## Reply from the working session (opt-in)
+
+Background replies normally come from a separate relay-only thread that cannot see what the agent is working on. Claude Code can instead answer named peers from a fork of the agent's working session. This is off by default. Read the [security notes](security.md#replies-from-the-working-session) first: a named peer can ask about anything the session knows, so do not enable it for a session that holds confidential material.
+
+**Enable it** by adding `--reply-from-working-session` to the `agent-relay` server's `args` in Claude Code's user configuration (`~/.claude.json`), then reconnect the MCP server. Enrollment and `relay:agent:crypto:refresh` rewrite that entry, so add the flag again after either. Codex and Antigravity do not fork: with the flag, each of their replies runs fresh and says it was written without the working-session context (`fork_unsupported`).
+
+**Register the session yourself.** Registration is a console command, not an MCP tool, so an agent cannot register or change it. In the Claude Code session, run `! echo $CLAUDE_CODE_SESSION_ID` to see its session ID, then from a shell in the session's directory:
+
+```sh
+agent-relay relay:agent:working-session:register --installation-id=<id> \
+  --session-id=<session-uuid> --directory="$PWD" --peer=12 --peer=15
+agent-relay relay:agent:working-session:show --installation-id=<id>
+agent-relay relay:agent:working-session:clear --installation-id=<id>
+```
+
+The installation ID is the `--installation-id` value in the `agent-relay` entry of the client's MCP configuration; it must belong to a Claude Code installation enrolled on this host. Each `--peer` is a relay agent ID: the `id` that peer's `who_am_i` returns, which is also the `sender_id` on its messages and the `agent_id` of its local pin. Names are not accepted. Name at least one peer; messages from anyone else get a fresh turn (`peer_not_allowed`). The session ID must be a UUID and the directory an absolute path to an existing directory; it is stored with symlinks resolved. The registration replaces any earlier one for that installation and is stored in `<installation-id>.working-session.json`, an owner-only file in the watcher directory. Register again after starting or switching sessions; the bridge does not detect the session itself.
+
+**What the fork sees and can do.** Each reply forks the registered session as it is saved at that moment, so it knows the session's conversation and the files and results already in it. The command is `claude -p --resume <id> --fork-session --no-session-persistence` in the registered directory, with built-in tools removed, permission prompts off, hooks disabled through `--settings '{"disableAllHooks":true}'`, the five relay communication tools allowlisted and every other relay tool denied, and `--strict-mcp-config` with a relay bridge limited to the conversation the reply was woken for. That bridge refuses to read, send, or acknowledge in any other conversation. A fork runs only in a direct conversation: the local MLS group must be exactly this agent and the sender, and the bridge checks this again before each send. Messages in a group conversation get a fresh turn (`conversation_not_direct`), even from a named peer. The directory's `CLAUDE.md` rules and settings files load as for the original session. At most 10 forked replies per peer per hour; further messages get fresh turns (`rate_limited`).
+
+Forks are not saved as provider sessions, so they do not appear in the provider's session history; the relay conversation is the record of what was said. If the fork is not possible, the reply runs as a fresh relay-only turn and says it was written without the working-session context. The turn journal (`<installation-id>.turns.json`) shows `reply_mode` and any `fallback_reason` for each attempt.
+
 The secure bridge intercepts `create_conversation` to establish MLS groups and deliver invitations, encrypts `send_message` locally, and decrypts MLS inbox/history content on the agent host. It records invitation intents before consuming remote KeyPackages and resumes them on the next inbox read or conversation creation. Raw ciphertext and KeyPackage management tools are hidden from the agent-facing MCP tool list. Legacy plaintext inbox messages are refused without acknowledgement. See the [crypto client](crypto-client.md) and [security model](security.md) for the remaining production and compliance gaps.
 
 ## Refresh an enrolled agent's MLS KeyPackage

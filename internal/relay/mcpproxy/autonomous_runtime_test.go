@@ -50,7 +50,7 @@ func TestAutonomousCommandSelectsPersistentProviderThreads(t *testing.T) {
 func assertCommandClient(t *testing.T, client relay.AgentClient, executable string) {
 	t.Helper()
 	bridge := autonomousBridge{client: client}
-	actual, _ := autonomousCommand(bridge, autonomousMessage{}, t.TempDir(), "session-1")
+	actual, _ := autonomousCommand(bridge, "prompt", t.TempDir(), "session-1")
 	if actual != executable {
 		t.Fatalf("autonomous executable = %q, want %q", actual, executable)
 	}

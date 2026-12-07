@@ -59,13 +59,15 @@ type fakeLauncher struct {
 	acknowledge bool
 	err         error
 	launches    int
+	lastTurn    FreshTurn
 }
 
 // LaunchTurn simulates a provider turn's effect on the inbox.
-func (launcher *fakeLauncher) LaunchTurn(_ context.Context, message Message) error {
+func (launcher *fakeLauncher) LaunchTurn(_ context.Context, turn FreshTurn) error {
 	launcher.launches++
+	launcher.lastTurn = turn
 	if launcher.acknowledge {
-		launcher.inbox.acknowledge(message.ID)
+		launcher.inbox.acknowledge(turn.Message.ID)
 	}
 	return launcher.err
 }
@@ -113,11 +115,21 @@ type deliveryHarness struct {
 	journal      *fakeJournal
 	clock        *fakeClock
 	sessions     *fakeSessionGuard
+	// workingSessions and forker stay nil unless a test enables
+	// working-session replies.
+	workingSessions WorkingSessions
+	forker          WorkingSessionForker
+	membership      *fakeMembership
 }
 
-// newDeliveryHarness returns fakes with one replyable pending message (ID 41).
+// allowedPeer is the sender of the harness message and the peer named in
+// [registeredWorkingSession].
+const allowedPeer PeerID = 12
+
+// newDeliveryHarness returns fakes with one replyable pending message (ID 41)
+// from [allowedPeer].
 func newDeliveryHarness() *deliveryHarness {
-	inbox := &fakeInbox{pending: []Message{{ID: 41, ConversationID: 9, Replyable: true}}}
+	inbox := &fakeInbox{pending: []Message{{ID: 41, ConversationID: 9, Sender: allowedPeer, Replyable: true}}}
 	return &deliveryHarness{
 		inbox: inbox, reachability: &fakeReachability{}, launcher: &fakeLauncher{inbox: inbox},
 		state: &fakeState{}, journal: &fakeJournal{},
@@ -131,6 +143,16 @@ func (harness *deliveryHarness) ports() ReplyDeliveryPorts {
 	return ReplyDeliveryPorts{
 		Inbox: harness.inbox, Reachability: harness.reachability, Launcher: harness.launcher,
 		State: harness.state, Journal: harness.journal, Clock: harness.clock,
-		Sessions: harness.sessions,
+		Sessions:        harness.sessions,
+		WorkingSessions: harness.workingSessions, Forker: harness.forker, Membership: harness.membershipPort(),
 	}
+}
+
+// membershipPort returns the fake as a port, or nil when none is wired, so a
+// nil fake never becomes a non-nil interface.
+func (harness *deliveryHarness) membershipPort() ConversationMembership {
+	if harness.membership == nil {
+		return nil
+	}
+	return harness.membership
 }

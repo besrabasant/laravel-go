@@ -7,14 +7,17 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+
+	"app/internal/relay/replydelivery"
 )
 
 // autonomousChildEnvironment marks processes started by the watcher (reply
 // turns and reachability probes) so their own bridges never start a watcher.
 const autonomousChildEnvironment = "AGENT_RELAY_AUTONOMOUS_CHILD"
 
-// childBridgeCommand is the relay bridge command line a Codex reply turn
-// configures for itself. The reachability probe starts this same command, so
+// childBridgeCommand is the relay bridge command line a Codex reply turn or a
+// Claude fork configures for itself. The reachability probe starts this same command, so
 // a passing probe means the turn's relay tools will start too.
 type childBridgeCommand struct {
 	executable string   // Installed agent-relay binary.
@@ -35,6 +38,30 @@ func newChildBridgeCommand(bridge autonomousBridge) childBridgeCommand {
 		arguments = append(arguments, "--allow-experimental-pq-mls")
 	}
 	return childBridgeCommand{executable: installedBridgeExecutablePath(), arguments: arguments}
+}
+
+// OnlyConversationFlag is the relay:agent:proxy option that limits a
+// reply-turn child bridge to one relay conversation. The bridge accepts it
+// only from a process carrying the autonomous-child marker.
+const OnlyConversationFlag = "only-conversation"
+
+// OnlyPeerFlag names the sender a scoped reply-turn child bridge answers;
+// it is accepted only together with [OnlyConversationFlag].
+const OnlyPeerFlag = "only-peer"
+
+// newScopedChildBridgeCommand is [newChildBridgeCommand] limited to the
+// conversation of one message and to answering its sender, for forked
+// reply turns.
+//
+// Example arguments:
+//
+//	relay:agent:proxy --url https://relay.example --installation-id=<id> --client claude --only-conversation=9 --only-peer=12
+func newScopedChildBridgeCommand(bridge autonomousBridge, message replydelivery.Message) childBridgeCommand {
+	command := newChildBridgeCommand(bridge)
+	command.arguments = append(command.arguments,
+		"--"+OnlyConversationFlag+"="+strconv.FormatInt(int64(message.ConversationID), 10),
+		"--"+OnlyPeerFlag+"="+strconv.FormatInt(int64(message.Sender), 10))
+	return command
 }
 
 // installedBridgeExecutablePath matches the path used when enrollment installs the local bridge.

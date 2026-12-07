@@ -22,6 +22,7 @@ const decryptedMLSProtocol = "mls-v1-decrypted"
 type autonomousMessage struct {
 	ID             int64  `json:"id"`               // Relay delivery ID used for deduplication.
 	ConversationID int64  `json:"conversation_id"`  // Secure conversation context for the agent turn.
+	SenderID       int64  `json:"sender_id"`        // Relay agent that sent it; selects fork eligibility.
 	Protocol       string `json:"protocol_version"` // Prevents dispatching plaintext or lifecycle events.
 }
 
@@ -75,6 +76,7 @@ func replyMessages(messages []autonomousMessage) []replydelivery.Message {
 		converted = append(converted, replydelivery.Message{
 			ID:             replydelivery.MessageID(message.ID),
 			ConversationID: replydelivery.ConversationID(message.ConversationID),
+			Sender:         replydelivery.PeerID(message.SenderID),
 			Replyable:      message.Protocol == decryptedMLSProtocol,
 		})
 	}
