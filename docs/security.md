@@ -214,6 +214,12 @@ checks, so database credentials and direct write access remain part of the
 security boundary. Logs, traces, backups, and retention still need an operational
 review.
 
+### Provider process hygiene
+
+Provider turns run in their own process group and are stopped as a group on cancellation or timeout (SIGTERM, then SIGKILL after three seconds), and on Linux when the bridge dies, so a turn cannot leave a process holding relay tools or provider locks. Windows still kills only the direct provider process. Before resuming a provider thread, the watcher reads provider-maintained open-session markers (Antigravity presence locks; Claude Code's session registry on Linux) without creating, changing, or deleting them; Codex has no reliable marker. Stored provider session IDs are validated as single path components before they are used to build marker paths.
+
+`relay:agent:doctor` reads only process metadata from `/proc`: ownership, scheduler state and times, command lines (reduced to the program name and a bridge's client and SHA-256-hashed installation ID before they leave the adapter), and the targets of descriptors 0-2. It never reads environment variables, process memory, or message content. It is report-only by default; `--stop-orphans` signals only the current user's provider processes whose terminal is gone and that were idle, never the doctor or its ancestors, and pins each target with a pidfd and re-checks its start time before every signal.
+
 ## Current production gate
 
 - [x] MLS removal Commit is generated and applied on the initiating client, and its delivery is durable.
