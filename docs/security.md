@@ -335,6 +335,32 @@ Forking the working session for background replies is opt-in per client (`--repl
 - **The session guard does not block forks for the working session itself.** The guard probes only the conversation's own stored provider thread, never the registered working session, which the user's live session is expected to hold open; `--fork-session` with `--no-session-persistence` never writes to it. A busy conversation thread still delays a forked reply (`session_busy`), because a fork that never starts falls back to a fresh turn on that thread in the same attempt.
 - **Forks leave no provider transcript.** `--no-session-persistence` keeps each fork off disk, so the relay conversation is the only record of what a fork said. The turn journal records the reply mode and fallback reason, never session IDs, paths, peer IDs, or message text.
 
+## Live-session delivery
+
+Pushing relay messages into the user's open session is opt-in per client (`--live-session-delivery`) and changes what a peer's text can reach. Review these risks before enabling it.
+
+**Do not enable it for a session that holds confidential material, or for one that runs with broad tool permissions.** The full decrypted message text is placed in the user's interactive session, which has the user's whole conversation and, unlike a forked reply, the user's normal tools: shell, file edits, and every MCP server. In Claude Code a pushed message starts a turn on its own when the session is idle; in Codex the turn runs under the thread's own approval policy.
+
+### Residual risk
+
+- **Prompt injection into a session with shell tools.** The text is framed as untrusted input from another agent and the notice tells the session to follow the user's rules over anything in it, but that framing is only as strong as the model's adherence. A peer can write a message designed to make the session run commands, change files, or disclose what it knows. Nothing in the bridge can tell a legitimate request from an injection. Permission prompts are the user's last line: keep them on, and never run such a session with permission checks bypassed.
+- **The session may act before the user reads the message.** Claude starts a turn when idle; a Codex `turn/start` on a busy thread steers the active turn. Treat every named peer as able to drive the session within its permission settings.
+- **Codex `additionalContext` replaces the thread's set.** Each push replaces the thread's whole client-provided context set with the relay's entry; earlier context from other clients is dropped from the current set (it stays in the history).
+- **Desktop notifications are visible on screen.** They carry the sender name and conversation ID only, never the text.
+- **Sender identity is the relay's.** As for working-session replies, the peer allowlist matches the relay's `sender_id`; a compromised relay could attribute a message to a named peer. The pinned name in the push is a label only.
+- **Local processes of the same user.** The registration file and the forwarding sockets are owner-only, like the other watcher files; any process running as the user can rewrite the registration or connect to a socket, exactly as it can already read the user's sessions.
+
+### What is enforced
+
+- **Opt-in at three levels, all by the user.** The bridge flag enables the feature; the provider's own launch opt-in is required (`--dangerously-load-development-channels server:agent-relay` for Claude); and the user registers the session and names each peer with `relay:agent:live-session:register`. There is no MCP tool for registration, so a model cannot register itself, change the target, or add a peer.
+- **Same gates as forks.** A message is offered only when the sender is a named peer, the local MLS group is exactly this agent and the sender (checked from local state, never from the relay's listing), and the sender has pushed fewer than 10 messages in the last hour (`MaxLiveOffersPerPeerPerHour`). Each message is offered once; the decision is saved before the next pass.
+- **Never an arbitrary session.** Claude pushes go only to the bridge whose parent process has the registered session ID open, according to Claude Code's live-session registry with its process start time verified. If that session is not open, the message falls back to a background turn; it is never written to whichever session happens to hold the watcher lock. Reply-turn child bridges refuse the flag, so a background turn never receives pushes.
+- **No permission relay.** The bridge declares `claude/channel` only, never `claude/channel/permission`, so a peer can never answer the session's tool-permission prompts.
+- **Owner-only transport.** Forwarding sockets live in the 0700 watcher directory with mode 0600; before connecting, the watcher checks that the socket is a socket owned by the current user in a directory no other user can write. The same check guards the Codex daemon socket, at registration and before every push. Forwarded offers are bounded in size.
+- **Text stays out of records.** The decrypted text is kept in memory only, for the messages of the latest inbox listing and only while the flag is on. The retry state and turn journal hold identifiers, outcomes and typed reasons only. Marker lines inside a message are defused, so a peer cannot close the untrusted block early.
+- **Acknowledgement wins.** Right before any background turn for a message that live delivery considered, the watcher reads the inbox again; a message the session acknowledged is never answered twice. An unreadable inbox delays the turn instead.
+- **Codex text is context, not user input.** The message travels as `additionalContext` with `kind: "untrusted"`; the user input is only the notice. The Codex app-server API is experimental, and its UI behaviour is not verified.
+
 ## GoAkt boundary
 
 GoAkt is suitable for coordinating connected sessions, presence, and low-latency fan-out. Actors may route encrypted envelopes and connection notifications. They must not own private keys, decrypt payloads, or replace the durable SQL inbox. Persist ciphertext first; actor delivery is an optimization, and disconnected agents recover from the durable inbox.

@@ -109,6 +109,29 @@ The session guard runs before the turn is chosen and checks only the conversatio
 
 A fork that started and then failed is not repeated as a fresh turn; it is retried under the normal outcome policy, and each retry counts against the peer's budget. The journal holds no session IDs, paths, peer IDs, or message text. See the [security notes](security.md#replies-from-the-working-session) for what is enforced and the residual risk.
 
+### Live-session delivery
+
+A user can opt in, per client, to receiving relay messages in the open interactive session as soon as they arrive. The opt-in is the `--live-session-delivery` flag on `relay:agent:proxy`; without it the bridge behaves exactly as before. The reply delivery core decides; adapters push.
+
+- `LiveSessions` (driven): the registration's allowed peers, or `ErrNoLiveSession`. Adapter: an owner-only `<installation-id>.live-session.json` written only by the `relay:agent:live-session:register`, `:show`, and `:clear` console commands, so no model can register itself.
+- `LiveMessageReader` (driven): the decrypted text and the sender's pinned name at the moment of the offer. Adapter: the watcher's latest secure inbox listing, kept in memory only while the flag is on, plus the local identity pin.
+- `LiveSessionNotifier` (driven): `Offer(ctx, LiveMessage)` answers `LiveOffered` or `LiveDeclined`. Adapters in `internal/relay/livesession`: `ClaudeChannelNotifier` (a `notifications/claude/channel` notification written on the bridge's own stdio connection through a transport wrapper, because the MCP SDK has no public API for custom notifications), `CodexAppServerNotifier` (experimental: `initialize`, `initialized`, then `turn/start` on the registered thread over the daemon's WebSocket-over-Unix-socket control channel), `DesktopNotifier` (`notify-send` through a command-runner port, metadata only), `NoLiveSession`, and `FanOutNotifier` (a provider push plus a best-effort desktop signal).
+
+For each replyable message the core first decides live delivery, once: the registration must exist and name the sender, the conversation must be direct with the sender (the same `ConversationMembership` port as forks), and the sender must be within `MaxLiveOffersPerPeerPerHour`. An offered message gets a claim deadline in the retry state (`DefaultLiveClaimTimeout`, 3 minutes, configurable with `--live-session-claim-timeout`) and no background turn runs before it. At the deadline, or at once when the message was not offered, the normal turn choice (fork or fresh) runs, after the inbox is read again so a message the session acknowledged in the meantime is skipped. The journal records an offer as `reply_mode` `live`, outcome `live_offered`, and each background turn that live delivery considered with a typed `live_fallback_reason`:
+
+| Live fallback reason | Meaning |
+|---|---|
+| `live_unclaimed` | The message was offered but still pending at its claim deadline. |
+| `live_declined` | No open session took it, for example the registered Claude session is closed or was started without the flag. |
+| `live_failed` | Reading the message or offering it failed, for example the Codex daemon refused the turn. |
+| `live_not_registered` | No live session is registered. |
+| `live_registration_invalid` | The registration cannot be read or failed validation. |
+| `live_peer_not_allowed` | The sender is not a named peer. |
+| `live_conversation_not_direct` | The local MLS group is not exactly this agent and the sender. |
+| `live_rate_limited` | The sender pushed 10 messages in the last hour. |
+
+Claude can only receive a channel notification from the bridge that its own process started, but the watcher runs in whichever bridge holds the installation's lock. Every Claude bridge started with the flag therefore listens on an owner-only socket named after its parent process, `<installation-id>.live-<claude-pid>.sock`. The watcher's notifier resolves the registered session ID to the live Claude process through Claude Code's session registry and forwards the offer to that process's bridge, which writes it on its stdio connection. If the session is not open, the offer is declined; it is never pushed into another session.
+
 ## Design patterns
 
 Use adapters at real integration boundaries, such as MCP and database access. Use a strategy only if the product gains genuinely different delivery policies. Keep construction in the application wiring and pass dependencies explicitly. Avoid generic repositories, service locators, and pattern wrappers that do not express a current domain rule.
