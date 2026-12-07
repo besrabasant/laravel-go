@@ -5,7 +5,8 @@ package mcpproxy
 
 import "encoding/json"
 
-// autonomousRelayTools limits Claude background sessions to encrypted messaging tools.
+// autonomousRelayTools lists the only Agent Relay MCP tools that Claude and
+// Codex background reply sessions may call.
 var autonomousRelayTools = []string{
 	"who_am_i", "read_inbox", "read_conversation", "send_message", "acknowledge_message",
 }

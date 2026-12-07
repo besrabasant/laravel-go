@@ -60,14 +60,14 @@ func assertCommandClient(t *testing.T, client relay.AgentClient, executable stri
 func TestCodexRuntimeResumesIsolatedThreads(t *testing.T) {
 	bridge := autonomousBridge{client: relay.ClientCodex, relayURL: "https://relay.example", installationID: "install-1"}
 	arguments := codexAutonomousArguments("relay prompt", t.TempDir(), bridge, "thread-1")
-	assertAutonomousArguments(t, arguments, "exec", "--approve-for-me", "--ignore-user-config", "--json", "resume", "thread-1")
+	assertAutonomousArguments(t, arguments, "exec", "--ignore-user-config", "--json", "resume", "thread-1")
 	assertCodexMCPArguments(t, bridge)
 }
 
 // TestCodexRuntimeStartsThreadsWithoutResume checks new threads use exec directly.
 func TestCodexRuntimeStartsThreadsWithoutResume(t *testing.T) {
 	arguments := codexAutonomousArguments("relay prompt", t.TempDir(), autonomousBridge{}, "")
-	assertAutonomousArguments(t, arguments, "exec", "--approve-for-me", "--json", "relay prompt")
+	assertAutonomousArguments(t, arguments, "exec", "--ignore-user-config", "--json", "relay prompt")
 }
 
 // TestClaudeRuntimeUsesPersistentSessionID checks first-run and resume flags.
