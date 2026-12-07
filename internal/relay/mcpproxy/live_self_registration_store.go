@@ -20,7 +20,7 @@ var errManualLiveSession = errors.New("a manual live-session registration is in 
 func (store LiveSessionFile) RegisterOwnLiveSession(own LiveSessionRegistration) error {
 	own.Source = LiveRegistrationSelf
 	return store.withRegistrationLock(func() error {
-		current, err := store.CurrentRegistration()
+		current, err := store.storedRegistration()
 		switch {
 		case errors.Is(err, replydelivery.ErrNoLiveSession):
 		case err != nil:
@@ -37,23 +37,41 @@ func (store LiveSessionFile) RegisterOwnLiveSession(own LiveSessionRegistration)
 // that exits never clears a registration written after its own.
 func (store LiveSessionFile) ClearOwnLiveSession(own LiveSessionRegistration) error {
 	return store.withRegistrationLock(func() error {
-		current, err := store.CurrentRegistration()
-		if err != nil || current.Source != LiveRegistrationSelf || current.ID != own.ID {
+		if _, mine := store.ownStored(own); !mine {
 			return nil
 		}
 		return store.removeRegistration()
 	})
 }
 
-// RestoreOwnLiveSession puts a withdrawn self-registration back, under the
-// registration lock, only while no registration at all is stored, so it
-// never displaces one written since.
+// WithdrawOwnLiveSession marks the bridge's own registration withdrawn,
+// under the registration lock; any other record is left alone.
+func (store LiveSessionFile) WithdrawOwnLiveSession(own LiveSessionRegistration) error {
+	return store.setOwnWithdrawn(own, true)
+}
+
+// RestoreOwnLiveSession re-activates the bridge's own withdrawn
+// registration. A registration the user cleared is gone, and one written
+// since has another ID, so neither is ever brought back or displaced.
 func (store LiveSessionFile) RestoreOwnLiveSession(own LiveSessionRegistration) error {
-	own.Source = LiveRegistrationSelf
+	return store.setOwnWithdrawn(own, false)
+}
+
+// setOwnWithdrawn rewrites the own record when its state differs.
+func (store LiveSessionFile) setOwnWithdrawn(own LiveSessionRegistration, withdrawn bool) error {
 	return store.withRegistrationLock(func() error {
-		if _, err := store.CurrentRegistration(); !errors.Is(err, replydelivery.ErrNoLiveSession) {
+		current, mine := store.ownStored(own)
+		if !mine || current.Withdrawn == withdrawn {
 			return nil
 		}
-		return store.write(own)
+		current.Withdrawn = withdrawn
+		return store.write(current)
 	})
+}
+
+// ownStored reads the record and reports whether it is the
+// self-registration with own's ID; the caller holds the lock.
+func (store LiveSessionFile) ownStored(own LiveSessionRegistration) (LiveSessionRegistration, bool) {
+	current, err := store.storedRegistration()
+	return current, err == nil && current.Source == LiveRegistrationSelf && current.ID == own.ID
 }

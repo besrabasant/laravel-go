@@ -34,6 +34,7 @@ type liveTargetLocator interface {
 // self-registration uses.
 type liveRegistrationStore interface {
 	RegisterOwnLiveSession(own LiveSessionRegistration) error
+	WithdrawOwnLiveSession(own LiveSessionRegistration) error
 	RestoreOwnLiveSession(own LiveSessionRegistration) error
 	ClearOwnLiveSession(own LiveSessionRegistration) error
 }
@@ -50,9 +51,10 @@ type liveSessionPresence interface {
 // (never from a model or a tool), and clears it when the bridge stops if it
 // is still the one it wrote (matched by id). It never replaces a manual
 // registration, and a later registration by another bridge or by the user is
-// left alone. With a presence check it also withdraws the registration while
-// no one has the session open, and restores it when the session is open
-// again and nothing else is registered.
+// left alone. With a presence check it also marks the registration
+// withdrawn while no one has the session open, and re-activates it when the
+// session is open again, unless the user cleared it or another registration
+// replaced it.
 type liveSelfRegistration struct {
 	id         LiveRegistrationID
 	locate     liveTargetLocator
@@ -109,8 +111,8 @@ func (registration liveSelfRegistration) follow(ctx context.Context, own LiveSes
 	}
 }
 
-// applyPresence withdraws the registration while the session is not open
-// and restores it once it is; a failed check changes nothing.
+// applyPresence marks the registration withdrawn while the session is not
+// open and re-activates it once it is; a failed check changes nothing.
 func (registration liveSelfRegistration) applyPresence(own LiveSessionRegistration) {
 	present, err := registration.presence.Present(own)
 	switch {
@@ -119,7 +121,7 @@ func (registration liveSelfRegistration) applyPresence(own LiveSessionRegistrati
 	case present:
 		err = registration.store.RestoreOwnLiveSession(own)
 	default:
-		err = registration.store.ClearOwnLiveSession(own)
+		err = registration.store.WithdrawOwnLiveSession(own)
 	}
 	if err != nil {
 		slog.Warn("update this session's live registration", "error", err)
