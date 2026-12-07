@@ -50,18 +50,19 @@ func Run(ctx context.Context, relayURL, token string) error {
 	return nil
 }
 
-// RunSecure runs an authenticated MLS bridge and its optional inbox poller.
-func RunSecure(ctx context.Context, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, autonomous bool) error {
+// RunSecure runs an authenticated MLS bridge with the selected optional
+// behaviour, such as the inbox watcher.
+func RunSecure(ctx context.Context, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions) error {
 	remote, err := ConnectRemote(ctx, relayURL, token)
 	if err != nil {
 		return err
 	}
 	defer remote.Close()
-	return runSecureBridge(ctx, remote, relayURL, token, client, crypto, autonomous)
+	return runSecureBridge(ctx, remote, relayURL, token, client, crypto, options)
 }
 
 // runSecureBridge prepares and serves one authenticated local bridge session.
-func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, autonomous bool) error {
+func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions) error {
 	crypto, err := prepareSecureIdentity(ctx, remote, client, crypto)
 	if err != nil {
 		return err
@@ -70,22 +71,27 @@ func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, t
 	if err != nil {
 		return err
 	}
-	return runPreparedSecureBridge(ctx, remote, relayURL, token, client, crypto, autonomous, server)
+	return runPreparedSecureBridge(ctx, remote, relayURL, token, client, crypto, options, server)
 }
 
 // runPreparedSecureBridge owns background delivery workers for the active bridge lifecycle.
-func runPreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, autonomous bool, server *mcp.Server) error {
+func runPreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions, server *mcp.Server) error {
 	return runSecureBridgeLifetime(ctx, func(bridgeContext context.Context) error {
-		return servePreparedSecureBridge(bridgeContext, remote, relayURL, token, client, crypto, autonomous, server)
+		return servePreparedSecureBridge(bridgeContext, remote, relayURL, token, client, crypto, options, server)
 	})
 }
 
-// servePreparedSecureBridge runs key maintenance and inbox polling until MCP stdio closes.
-func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, autonomous bool, server *mcp.Server) error {
+// servePreparedSecureBridge runs key maintenance, the optional
+// working-session tools, and inbox polling until MCP stdio closes. The
+// tools are added before the watcher connects to the server.
+func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions, server *mcp.Server) error {
 	stopKeyPackageRefresh := startKeyPackageRefresh(ctx, remote, crypto)
 	defer stopKeyPackageRefresh()
-	bridge := autonomousBridge{client: client, relayURL: relayURL, token: token, installationID: crypto.InstallationID, allowExperimentalPQMLS: crypto.AllowExperimentalPQMLS}
-	if err := startOptionalAutonomousInbox(ctx, server, bridge, autonomous); err != nil {
+	bridge := autonomousBridge{client: client, relayURL: relayURL, token: token, installationID: crypto.InstallationID, allowExperimentalPQMLS: crypto.AllowExperimentalPQMLS, replyFromWorkingSession: options.ReplyFromWorkingSession}
+	if err := addOptionalWorkingSessionTools(server, bridge); err != nil {
+		return err
+	}
+	if err := startOptionalAutonomousInbox(ctx, server, bridge, options.Autonomous); err != nil {
 		return err
 	}
 	return serveSecureBridge(ctx, server)

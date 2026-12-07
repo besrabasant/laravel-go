@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -39,8 +38,12 @@ type autonomousBridge struct {
 	// configures itself refuse to start without it, so it is passed on only
 	// when the parent has it.
 	allowExperimentalPQMLS bool
-	sessions               map[int64]string // Provider session ID per relay conversation.
-	sessionPath            string           // Owner-only file that persists sessions.
+	// replyFromWorkingSession mirrors the parent bridge's
+	// --reply-from-working-session opt-in: reply turns fork the registered
+	// working session instead of running fresh.
+	replyFromWorkingSession bool
+	sessions                map[int64]string // Provider session ID per relay conversation.
+	sessionPath             string           // Owner-only file that persists sessions.
 }
 
 // startAutonomousInbox attempts one worker start and returns its completion channel and ownership result.
@@ -96,13 +99,9 @@ func autonomousWorkerDisabled() bool {
 // acquireAutonomousLock ensures one poller runs for each enrolled installation
 // and returns the files that poller owns while it holds the lock.
 func acquireAutonomousLock(installationID string) (*flock.Flock, autonomousWatcherFiles, error) {
-	cacheDir, err := os.UserCacheDir()
+	files, err := prepareAutonomousWatcherFiles(installationID)
 	if err != nil {
-		return nil, autonomousWatcherFiles{}, fmt.Errorf("find local cache directory: %w", err)
-	}
-	files := newAutonomousWatcherFiles(filepath.Join(cacheDir, "agent-relay", "watcher"), installationID)
-	if err := os.MkdirAll(filepath.Dir(files.lockPath), 0700); err != nil {
-		return nil, files, fmt.Errorf("create autonomous watcher directory: %w", err)
+		return nil, files, err
 	}
 	lock, err := tryAutonomousLock(files.lockPath)
 	return lock, files, err

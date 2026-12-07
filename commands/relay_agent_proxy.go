@@ -20,6 +20,9 @@ type RelayAgentProxy struct {
 	relayURL, installationID, client string
 	disableAutonomous                bool // Disables the host-side polling worker.
 	allowExperimentalPQMLS           bool
+	// replyFromWorkingSession opts in to reply turns that fork the agent's
+	// registered working session; off unless set in the client's MCP config.
+	replyFromWorkingSession bool
 }
 
 // Name identifies this command in the Laravel for Go command registry.
@@ -37,6 +40,7 @@ func (command *RelayAgentProxy) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&command.client, "client", "", "Agent client: codex, claude, or antigravity")
 	flags.BoolVar(&command.disableAutonomous, "disable-autonomous", false, "Disable background inbox polling and automatic agent turns")
 	flags.BoolVar(&command.allowExperimentalPQMLS, "allow-experimental-pq-mls", false, "Enable the draft-only MLS post-quantum suite; not for production compliance")
+	flags.BoolVar(&command.replyFromWorkingSession, "reply-from-working-session", false, "Let automatic relay replies fork the agent's registered working session (read-only, relay tools only)")
 }
 
 // Run starts the secure local MCP bridge and its optional autonomous poller.
@@ -48,7 +52,12 @@ func (command *RelayAgentProxy) Run(ctx context.Context, _ *console.Console) err
 	if err != nil {
 		return err
 	}
-	return mcpproxy.RunSecure(ctx, command.relayURL, token, client, crypto, !command.disableAutonomous)
+	return mcpproxy.RunSecure(ctx, command.relayURL, token, client, crypto, command.bridgeOptions())
+}
+
+// bridgeOptions maps the command's flags to the bridge's optional behaviour.
+func (command *RelayAgentProxy) bridgeOptions() mcpproxy.SecureBridgeOptions {
+	return mcpproxy.SecureBridgeOptions{Autonomous: !command.disableAutonomous, ReplyFromWorkingSession: command.replyFromWorkingSession}
 }
 
 // validate rejects missing settings before reading credentials or starting processes.
@@ -95,9 +104,9 @@ func (command *RelayAgentProxy) cryptoHelper() (mcpproxy.CryptoHelper, error) {
 		return mcpproxy.CryptoHelper{}, err
 	}
 	return mcpproxy.CryptoHelper{
-		Path:           helperPath,
-		InstallationID: command.installationID,
-		DatabasePath:   databasePath,
+		Path:                   helperPath,
+		InstallationID:         command.installationID,
+		DatabasePath:           databasePath,
 		AllowExperimentalPQMLS: command.allowExperimentalPQMLS,
 	}, nil
 }

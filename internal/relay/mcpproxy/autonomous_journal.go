@@ -26,7 +26,8 @@ const turnJournalLimit = 50
 //
 //	{"started_at":"2026-12-07T10:00:00Z","finished_at":"2026-12-07T10:00:41Z","message_id":53,
 //	 "conversation_id":5,"provider":"codex","outcome":"provider_failed",
-//	 "failure_class":"provider_exit_status","acknowledged":false,"exit_code":1}
+//	 "failure_class":"provider_exit_status","acknowledged":false,"exit_code":1,
+//	 "reply_mode":"fresh","fallback_reason":"fork_not_started"}
 type turnJournalEntry struct {
 	StartedAt      time.Time                  `json:"started_at"`
 	FinishedAt     time.Time                  `json:"finished_at"`
@@ -38,6 +39,11 @@ type turnJournalEntry struct {
 	Acknowledged   bool                       `json:"acknowledged"`
 	ExitCode       *int                       `json:"exit_code,omitempty"`
 	BridgeError    string                     `json:"bridge_error,omitempty"`
+	// ReplyMode is forked or fresh; FallbackReason says why a fresh turn ran
+	// while working-session replies are enabled. Neither carries session IDs
+	// or paths.
+	ReplyMode      replydelivery.ReplyMode      `json:"reply_mode,omitempty"`
+	FallbackReason replydelivery.FallbackReason `json:"fallback_reason,omitempty"`
 }
 
 // fileTurnJournal is the [replydelivery.TurnJournal] adapter: an owner-only
@@ -73,6 +79,7 @@ func (journal fileTurnJournal) entry(record replydelivery.TurnRecord) turnJourna
 		MessageID: int64(record.MessageID), ConversationID: int64(record.ConversationID),
 		Provider: journal.provider, Outcome: record.Outcome, FailureClass: record.FailureClass,
 		Acknowledged: record.Acknowledged(), ExitCode: record.ExitCode, BridgeError: record.BridgeError,
+		ReplyMode: record.ReplyMode, FallbackReason: record.Fallback,
 	}
 }
 
@@ -92,12 +99,13 @@ func (journal fileTurnJournal) load() []turnJournalEntry {
 	return validTurnJournalEntries(entries)
 }
 
-// validTurnJournalEntries drops entries whose outcome or failure class is not
-// a known wire value, such as ones written by a newer watcher.
+// validTurnJournalEntries drops entries whose outcome, failure class, reply
+// mode, or fallback reason is not a known wire value, such as ones written by
+// a newer watcher.
 func validTurnJournalEntries(entries []turnJournalEntry) []turnJournalEntry {
 	valid := entries[:0]
 	for _, entry := range entries {
-		if entry.Outcome.Valid() && entry.FailureClass.Valid() {
+		if entry.Outcome.Valid() && entry.FailureClass.Valid() && entry.ReplyMode.Valid() && entry.FallbackReason.Valid() {
 			valid = append(valid, entry)
 		}
 	}

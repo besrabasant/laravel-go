@@ -100,11 +100,11 @@ func (delivery *ReplyDelivery) attempt(ctx context.Context, message Message) Tur
 	return record
 }
 
-// runTurn launches the provider and always verifies acknowledgement
-// afterwards, because a provider may acknowledge and still exit with an
-// error, time out, or omit its session ID.
+// runTurn launches the provider, forked or fresh, and always verifies
+// acknowledgement afterwards, because a provider may acknowledge and still
+// exit with an error, time out, or omit its session ID.
 func (delivery *ReplyDelivery) runTurn(ctx context.Context, message Message, record *TurnRecord) {
-	launch := classifyLaunch(delivery.ports.Launcher.LaunchTurn(ctx, message))
+	launch := classifyLaunch(delivery.launch(ctx, message, record))
 	acknowledged, verifyErr := delivery.acknowledged(ctx, message)
 	record.Outcome, record.FailureClass = launch.settle(acknowledged, verifyErr)
 	record.ExitCode = launch.exitCode

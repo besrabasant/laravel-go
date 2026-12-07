@@ -34,7 +34,7 @@ func TestTurnJournalStoresOnlyOutcomeMetadata(t *testing.T) {
 	journal := newFileTurnJournal(filepath.Join(t.TempDir(), "install.turns.json"), relay.ClientCodex)
 	recordJournalTurn(t, journal, 41)
 	keys := storedJournalKeys(t, journal.path)
-	allowed := []string{"started_at", "finished_at", "message_id", "conversation_id", "provider", "outcome", "failure_class", "acknowledged", "exit_code", "bridge_error"}
+	allowed := []string{"started_at", "finished_at", "message_id", "conversation_id", "provider", "outcome", "failure_class", "acknowledged", "exit_code", "bridge_error", "reply_mode", "fallback_reason"}
 	for _, key := range keys {
 		if !slices.Contains(allowed, key) {
 			t.Errorf("journal stores unexpected field %q", key)
@@ -50,6 +50,7 @@ func recordJournalTurn(t *testing.T, journal fileTurnJournal, id replydelivery.M
 		StartedAt: time.Now(), FinishedAt: time.Now(), MessageID: id, ConversationID: 9,
 		Outcome: replydelivery.OutcomeBridgeUnavailable, FailureClass: replydelivery.FailureBridgeStart,
 		ExitCode: &code, BridgeError: "bridge exited",
+		ReplyMode: replydelivery.ReplyModeFresh, Fallback: replydelivery.FallbackForkNotStarted,
 	}
 	if err := journal.RecordTurn(record); err != nil {
 		t.Fatal(err)

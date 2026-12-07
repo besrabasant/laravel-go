@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
+package replydelivery
+
+// ReplyMode names how a reply turn ran. The values are persisted in the turn
+// journal, so they are stable wire strings; never reuse or rename one.
+type ReplyMode string
+
+const (
+	// ReplyModeFresh is the per-conversation background turn: a provider
+	// thread that knows only the relay conversation, never the agent's own
+	// working session.
+	ReplyModeFresh ReplyMode = "fresh"
+	// ReplyModeForked is a turn started as a fork of the agent's registered
+	// working session, so it sees that session's context without writing
+	// into it.
+	ReplyModeForked ReplyMode = "forked"
+)
+
+// Valid reports whether the mode is a known wire value. The empty value is
+// accepted for journal entries written before reply modes existed.
+func (mode ReplyMode) Valid() bool {
+	switch mode {
+	case "", ReplyModeFresh, ReplyModeForked:
+		return true
+	}
+	return false
+}
+
+// FallbackReason explains why a fresh turn ran although replying from the
+// working session is enabled. It is a stable wire value in the turn journal
+// and never carries message text, session IDs, or paths.
+type FallbackReason string
+
+const (
+	// FallbackNone marks a turn that did not fall back: either a fork ran,
+	// or working-session replies are disabled and fresh is the normal mode.
+	FallbackNone FallbackReason = ""
+	// FallbackNoRegistration means no working session is registered.
+	FallbackNoRegistration FallbackReason = "no_registration"
+	// FallbackRegistrationInvalid means the stored registration could not be
+	// read or failed validation, for example after tampering.
+	FallbackRegistrationInvalid FallbackReason = "registration_invalid"
+	// FallbackDirectoryMissing means the registered directory no longer
+	// exists or is no longer a directory.
+	FallbackDirectoryMissing FallbackReason = "directory_missing"
+	// FallbackForkUnsupported means the provider CLI cannot fork a session.
+	FallbackForkUnsupported FallbackReason = "fork_unsupported"
+	// FallbackForkNotStarted means the fork process ended before its session
+	// started, for example because the provider does not know the session.
+	FallbackForkNotStarted FallbackReason = "fork_not_started"
+)
+
+// Valid reports whether the reason is a known wire value.
+func (reason FallbackReason) Valid() bool {
+	switch reason {
+	case FallbackNone, FallbackNoRegistration, FallbackRegistrationInvalid,
+		FallbackDirectoryMissing, FallbackForkUnsupported, FallbackForkNotStarted:
+		return true
+	}
+	return false
+}

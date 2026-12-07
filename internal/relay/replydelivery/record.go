@@ -23,6 +23,12 @@ type TurnRecord struct {
 	// ExitCode is the provider process exit code when it exited with one;
 	// nil when no process ran or it exited cleanly.
 	ExitCode *int
+	// ReplyMode is how the turn ran; empty when no turn ran because the
+	// relay was unreachable.
+	ReplyMode ReplyMode
+	// Fallback is why a fresh turn ran although working-session replies are
+	// enabled; [FallbackNone] otherwise.
+	Fallback FallbackReason
 	// BridgeError is the reachability failure that stopped the attempt
 	// before a model turn, empty otherwise. The probe runs only MCP
 	// initialize, so it cannot contain message text.

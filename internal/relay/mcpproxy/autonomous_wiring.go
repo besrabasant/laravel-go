@@ -4,6 +4,8 @@
 package mcpproxy
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -19,6 +21,10 @@ type autonomousWatcherFiles struct {
 	statePath   string // Retry schedule (JSON, owner-only).
 	sessionPath string // Provider session ID per relay conversation (JSON, owner-only).
 	journalPath string // Last reply turns (JSON, owner-only, no message text).
+	// workingSessionPath is the registered working session (JSON,
+	// owner-only). Any bridge of the installation may write it; the
+	// watcher only reads it.
+	workingSessionPath string
 }
 
 // newAutonomousWatcherFiles derives the watcher files for one installation.
@@ -26,15 +32,30 @@ type autonomousWatcherFiles struct {
 // deadlines and provider sessions still load.
 //
 // Example: <cache>/agent-relay/watcher/<id>.lock, <id>.lock.json,
-// <id>.lock.json.sessions.json, <id>.turns.json
+// <id>.lock.json.sessions.json, <id>.turns.json, <id>.working-session.json
 func newAutonomousWatcherFiles(directory, installationID string) autonomousWatcherFiles {
 	lockPath := filepath.Join(directory, installationID+".lock")
 	return autonomousWatcherFiles{
-		lockPath:    lockPath,
-		statePath:   lockPath + ".json",
-		sessionPath: lockPath + ".json.sessions.json",
-		journalPath: filepath.Join(directory, installationID+".turns.json"),
+		lockPath:           lockPath,
+		statePath:          lockPath + ".json",
+		sessionPath:        lockPath + ".json.sessions.json",
+		journalPath:        filepath.Join(directory, installationID+".turns.json"),
+		workingSessionPath: filepath.Join(directory, installationID+".working-session.json"),
 	}
+}
+
+// prepareAutonomousWatcherFiles derives the installation's watcher files in
+// the user cache directory and creates their owner-only directory.
+func prepareAutonomousWatcherFiles(installationID string) (autonomousWatcherFiles, error) {
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		return autonomousWatcherFiles{}, fmt.Errorf("find local cache directory: %w", err)
+	}
+	files := newAutonomousWatcherFiles(filepath.Join(cacheDir, "agent-relay", "watcher"), installationID)
+	if err := os.MkdirAll(filepath.Dir(files.lockPath), 0700); err != nil {
+		return files, fmt.Errorf("create autonomous watcher directory: %w", err)
+	}
+	return files, nil
 }
 
 // systemClock is the production [replydelivery.Clock].
@@ -48,7 +69,7 @@ func (systemClock) Now() time.Time { return time.Now() }
 // secure forwarding server; the bridge already carries the restored
 // provider sessions.
 func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBridge, files autonomousWatcherFiles) (*replydelivery.ReplyDelivery, error) {
-	return replydelivery.NewReplyDelivery(replydelivery.ReplyDeliveryPorts{
+	ports := replydelivery.ReplyDeliveryPorts{
 		Inbox:        newSecureRelayInbox(session),
 		Reachability: newChildBridgeProbe(newChildBridgeCommand(bridge)),
 		Launcher:     newProviderTurnLauncher(bridge),
@@ -56,5 +77,20 @@ func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBri
 		Journal:      newFileTurnJournal(files.journalPath, bridge.client),
 		Clock:        systemClock{},
 		Sessions:     newProviderSessionGuard(bridge),
-	})
+	}
+	return replydelivery.NewReplyDelivery(withWorkingSessionPorts(ports, bridge, files))
+}
+
+// withWorkingSessionPorts adds the working-session ports only when the user
+// enabled replies from the working session. The forker is added only for
+// providers that can fork, so others fall back to fresh turns.
+func withWorkingSessionPorts(ports replydelivery.ReplyDeliveryPorts, bridge autonomousBridge, files autonomousWatcherFiles) replydelivery.ReplyDeliveryPorts {
+	if !bridge.replyFromWorkingSession {
+		return ports
+	}
+	ports.WorkingSessions = newFileWorkingSessions(files.workingSessionPath, bridge.client)
+	if forker, supported := newWorkingSessionForkLauncher(bridge); supported {
+		ports.Forker = forker
+	}
+	return ports
 }

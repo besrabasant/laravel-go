@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+
+	"app/internal/relay/replydelivery"
 )
 
 // codexAutonomousArguments runs or resumes an isolated Codex relay thread.
@@ -14,12 +16,34 @@ import (
 // built-in shell, web, browser, app, plugin or memory tools, and only the
 // five relay tools of the agent-relay server, approved without a prompt.
 func codexAutonomousArguments(prompt, workspace string, bridge autonomousBridge, sessionID string) []string {
+	arguments := codexRestrictedExecOptions(workspace, bridge)
+	arguments = appendCodexResumeCommand(arguments, sessionID)
+	return append(arguments, codexPromptArguments(prompt, sessionID)...)
+}
+
+// codexForkProcess forks the registered working session into a new thread
+// with the same restrictions as fresh turns. Codex finds sessions by ID
+// regardless of directory, so the fork runs in the conversation's private
+// workspace rather than the registered directory, and --ephemeral keeps the
+// forked thread off disk.
+//
+// Example arguments:
+//
+//	exec --cd <workspace> --skip-git-repo-check --approve-for-me --ignore-user-config --json
+//	-c <relay MCP server> --ephemeral fork <working-id> <prompt>
+func codexForkProcess(prompt string, session replydelivery.WorkingSession, workspace string, bridge autonomousBridge) providerProcess {
+	arguments := append(codexRestrictedExecOptions(workspace, bridge), "--ephemeral", "fork", string(session.ID), prompt)
+	return providerProcess{executable: "codex", arguments: arguments, directory: workspace}
+}
+
+// codexRestrictedExecOptions are the exec options every Codex reply turn
+// uses: the private workspace, no user configuration, JSONL events, the
+// reply-turn lockdown, and only the relay MCP server's relay tools.
+func codexRestrictedExecOptions(workspace string, bridge autonomousBridge) []string {
 	arguments := []string{"exec", "--cd", workspace, "--skip-git-repo-check", "--ignore-user-config", "--json"}
 	arguments = appendCodexLockdown(arguments)
 	arguments = appendCodexRelayConfig(arguments, bridge)
-	arguments = appendCodexRelayToolPolicy(arguments)
-	arguments = appendCodexResumeCommand(arguments, sessionID)
-	return append(arguments, codexPromptArguments(prompt, sessionID)...)
+	return appendCodexRelayToolPolicy(arguments)
 }
 
 // appendCodexResumeCommand places the subcommand after options shared with exec.
