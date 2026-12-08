@@ -22,13 +22,13 @@ import (
 // must come from the current user (SO_PEERCRED on Linux) and the offer must
 // carry this listener's token.
 type LiveSessionListener struct {
-	notifier replydelivery.LiveSessionNotifier
+	notifier LiveChannelSink
 	token    ForwardToken
 }
 
-// NewLiveSessionListener hands accepted offers to notifier, normally this
-// bridge's [ClaudeChannelNotifier], when they carry token.
-func NewLiveSessionListener(notifier replydelivery.LiveSessionNotifier, token ForwardToken) LiveSessionListener {
+// NewLiveSessionListener hands accepted offers and notes to notifier,
+// normally this bridge's [ClaudeChannelNotifier], when they carry token.
+func NewLiveSessionListener(notifier LiveChannelSink, token ForwardToken) LiveSessionListener {
 	return LiveSessionListener{notifier: notifier, token: token}
 }
 
@@ -65,11 +65,14 @@ func (server LiveSessionListener) handle(ctx context.Context, conn net.Conn) {
 // notifier within [forwardNotifyTimeout].
 func (server LiveSessionListener) answer(ctx context.Context, conn io.Reader) forwardedAnswer {
 	var offer forwardedOffer
-	if err := json.NewDecoder(io.LimitReader(conn, forwardMaxBytes)).Decode(&offer); err != nil || !offer.valid() || !server.token.matches(offer.Token) {
+	if err := json.NewDecoder(io.LimitReader(conn, forwardMaxBytes)).Decode(&offer); err != nil || !offer.validFrame() || !server.token.matches(offer.Token) {
 		return forwardedAnswer{Status: forwardRefused}
 	}
 	ctx, cancel := context.WithTimeout(ctx, forwardNotifyTimeout)
 	defer cancel()
+	if offer.Kind == forwardKindNote {
+		return forwardedAnswer{Status: noteStatus(server.notifier.WriteNote(ctx, offer.Note))}
+	}
 	return forwardedAnswer{Status: statusFor(server.notifier.Offer(ctx, offer.liveMessage()))}
 }
 

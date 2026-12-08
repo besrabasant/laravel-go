@@ -148,7 +148,7 @@ func runAutonomousInbox(ctx context.Context, serverSession *mcp.ServerSession, t
 
 // connectAutonomousClient connects a local MCP client to the secure bridge.
 func connectAutonomousClient(ctx context.Context, transport mcp.Transport) (*mcp.ClientSession, error) {
-	client := mcp.NewClient(&mcp.Implementation{Name: "agent-relay-autonomous-worker", Version: "1.0.0"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: autonomousWorkerClientName, Version: "1.0.0"}, nil)
 	return client.Connect(ctx, transport, nil)
 }
 

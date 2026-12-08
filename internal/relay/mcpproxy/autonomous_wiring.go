@@ -123,7 +123,7 @@ func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBri
 		Sessions:     newProviderSessionGuard(bridge),
 	}
 	ports = withLiveDeliveryPorts(withWorkingSessionPorts(ports, bridge, files, listing), bridge, files, listing)
-	return replydelivery.NewReplyDelivery(ports)
+	return replydelivery.NewReplyDelivery(withOpenSessionFirstPorts(ports, bridge, files, listing))
 }
 
 // withWorkingSessionPorts adds the working-session ports only when the user

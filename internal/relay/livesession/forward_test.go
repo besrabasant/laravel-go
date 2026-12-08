@@ -23,6 +23,7 @@ type recordingNotifier struct {
 	mu     sync.Mutex
 	answer replydelivery.LiveOffer
 	offers []replydelivery.LiveMessage
+	notes  []string
 }
 
 // Offer records the message.
@@ -31,6 +32,14 @@ func (notifier *recordingNotifier) Offer(_ context.Context, message replydeliver
 	defer notifier.mu.Unlock()
 	notifier.offers = append(notifier.offers, message)
 	return notifier.answer, nil
+}
+
+// WriteNote records the note.
+func (notifier *recordingNotifier) WriteNote(_ context.Context, text string) error {
+	notifier.mu.Lock()
+	defer notifier.mu.Unlock()
+	notifier.notes = append(notifier.notes, text)
+	return nil
 }
 
 // fixedLocator reports one PID for one session ID.

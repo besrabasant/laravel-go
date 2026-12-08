@@ -77,6 +77,7 @@ func runSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, t
 	}
 	membership := newLocalDirectConversation(crypto, crypto.AgentIdentity)
 	restrictToConversation(server, newConversationScope(options, newRelayInboxLookup(remote), membership))
+	surfaceSessionNotes(server, crypto.InstallationID)
 	return runPreparedSecureBridge(ctx, remote, relayURL, token, client, crypto, options, preparedBridge{server: server, stdio: stdio})
 }
 
