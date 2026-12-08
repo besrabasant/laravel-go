@@ -36,7 +36,8 @@ func claudeFullMCPConfig(userConfigPath, directory string, relay childBridgeComm
 	servers := map[string]any{}
 	addRawServers(servers, config.MCPServers)
 	addRawServers(servers, config.Projects[directory].MCPServers)
-	servers[serverNameAgentRelay] = map[string]any{"type": "stdio", "command": relay.executable, "args": relay.arguments}
+	servers[serverNameAgentRelay] = map[string]any{"type": "stdio", "command": relay.executable, "args": relay.arguments,
+		"env": map[string]string{autonomousChildEnvironment: "1"}}
 	return json.Marshal(map[string]any{"mcpServers": servers})
 }
 

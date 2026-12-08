@@ -10,6 +10,11 @@ package mcpproxy
 // the scoped child bridge, limited to the five relay tools and approved
 // without a prompt.
 //
+// Codex starts MCP servers with a minimal environment, so the
+// autonomous-child marker the scoped bridge requires is set on the server
+// entry itself; without it the bridge refuses --only-conversation and the
+// turn has no relay tools.
+//
 // Example arguments:
 //
 //	exec --cd /home/me/project --skip-git-repo-check --json
@@ -21,7 +26,12 @@ type codexFullTurn struct{}
 func (codexFullTurn) process(request fullTurnRequest) (providerProcess, error) {
 	arguments := []string{"exec", "--cd", request.directory, "--skip-git-repo-check", "--json"}
 	arguments = appendCodexRelayToolPolicy(appendCodexRelayCommand(arguments, request.relay))
+	arguments = append(arguments, "-c", codexChildMarkerEnvironment)
 	arguments = appendCodexResumeCommand(arguments, request.sessionID)
 	arguments = append(arguments, codexPromptArguments(request.prompt, request.sessionID)...)
 	return providerProcess{executable: "codex", arguments: arguments, directory: request.directory}, nil
 }
+
+// codexChildMarkerEnvironment gives the scoped relay server the
+// autonomous-child marker through Codex's own MCP env setting.
+const codexChildMarkerEnvironment = "mcp_servers.agent-relay.env={" + autonomousChildEnvironment + `="1"}`
