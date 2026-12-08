@@ -79,6 +79,7 @@ The delivery settings, written only by the console commands, live outside the ca
 Live-session delivery offers each message to the open session first; a background turn answers only after the claim window and then leaves a session note. Full background turns and Codex pushes without approvals are configured per installation with `relay:agent:delivery:configure`, `:show` and `:clear` (see [clients](clients.md#open-session-first-full-background-turns-opt-in)). The watcher directory (`<cache>/agent-relay/watcher`, `~/.cache` on Linux) then also holds, all owner-only and without message text:
 
 - `<installation-id>.live-offers.jsonl`: offer lines a Claude session registered with the `watch-file` channel follows (metadata only, restarted past 64 KiB).
+- `<installation-id>.live-watch.lock`: held (shared) by `relay:agent:live-session:watch` while it runs; without it, offers go to background turns at once.
 
 - `<installation-id>.session-notes.json` and its `.lock`: notes waiting for the next relay tool result.
 - `<installation-id>.full-sessions.json`: the provider session of full turns per directory and conversation.

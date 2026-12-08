@@ -33,6 +33,9 @@ type autonomousWatcherFiles struct {
 	// liveOffersPath is the offer file a Claude session registered with the
 	// watch-file channel follows (JSON lines, owner-only, no message text).
 	liveOffersPath string
+	// liveWatchLockPath is the lock a watch command holds while it follows
+	// the offer file.
+	liveWatchLockPath string
 	// deliverySettingsPath holds the open-session-first settings (JSON,
 	// owner-only), written only by the relay:agent:delivery commands.
 	deliverySettingsPath string
@@ -82,6 +85,7 @@ func newAutonomousWatcherFiles(directory, installationID string) autonomousWatch
 		workingSessionPath:   filepath.Join(directory, installationID+".working-session.json"),
 		liveSessionPath:      filepath.Join(directory, installationID+".live-session.json"),
 		liveOffersPath:       filepath.Join(directory, installationID+".live-offers.jsonl"),
+		liveWatchLockPath:    filepath.Join(directory, installationID+".live-watch.lock"),
 		deliverySettingsPath: filepath.Join(directory, installationID+".delivery.json"),
 		sessionNotesPath:     filepath.Join(directory, installationID+".session-notes.json"),
 		fullSessionPath:      filepath.Join(directory, installationID+".full-sessions.json"),
@@ -126,7 +130,7 @@ func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBri
 		Reachability: newChildBridgeProbe(newChildBridgeCommand(bridge)),
 		Launcher:     newProviderTurnLauncher(bridge),
 		State:        newJSONDeliveryState(files.statePath),
-		Journal:      newFileTurnJournal(files.journalPath, bridge.client),
+		Journal:      newFileTurnJournal(files.journalPath, bridge.client, pinnedSenderNames{pins: bridge.roster}),
 		Clock:        systemClock{},
 		Sessions:     newProviderSessionGuard(bridge),
 	}
@@ -155,4 +159,11 @@ func withWorkingSessionPorts(ports replydelivery.ReplyDeliveryPorts, bridge auto
 func LiveOffersPath(installationID string) (string, error) {
 	files, err := prepareAutonomousWatcherFiles(installationID)
 	return files.liveOffersPath, err
+}
+
+// LiveWatchLockPath returns the lock a watch command for installationID
+// holds while it runs.
+func LiveWatchLockPath(installationID string) (string, error) {
+	files, err := prepareAutonomousWatcherFiles(installationID)
+	return files.liveWatchLockPath, err
 }

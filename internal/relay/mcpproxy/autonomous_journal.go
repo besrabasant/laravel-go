@@ -29,16 +29,20 @@ const turnJournalLimit = 50
 //	 "failure_class":"provider_exit_status","acknowledged":false,"exit_code":1,
 //	 "reply_mode":"fresh","fallback_reason":"fork_not_started"}
 type turnJournalEntry struct {
-	StartedAt      time.Time                  `json:"started_at"`
-	FinishedAt     time.Time                  `json:"finished_at"`
-	MessageID      int64                      `json:"message_id"`
-	ConversationID int64                      `json:"conversation_id"`
-	Provider       relay.AgentClient          `json:"provider"`
-	Outcome        replydelivery.Outcome      `json:"outcome"`
-	FailureClass   replydelivery.FailureClass `json:"failure_class,omitempty"`
-	Acknowledged   bool                       `json:"acknowledged"`
-	ExitCode       *int                       `json:"exit_code,omitempty"`
-	BridgeError    string                     `json:"bridge_error,omitempty"`
+	StartedAt      time.Time `json:"started_at"`
+	FinishedAt     time.Time `json:"finished_at"`
+	MessageID      int64     `json:"message_id"`
+	ConversationID int64     `json:"conversation_id"`
+	// SenderID is the sender's relay agent ID and From its pinned name when
+	// that name is safe to show; From is empty otherwise.
+	SenderID     int64                      `json:"sender_id,omitempty"`
+	From         string                     `json:"from,omitempty"`
+	Provider     relay.AgentClient          `json:"provider"`
+	Outcome      replydelivery.Outcome      `json:"outcome"`
+	FailureClass replydelivery.FailureClass `json:"failure_class,omitempty"`
+	Acknowledged bool                       `json:"acknowledged"`
+	ExitCode     *int                       `json:"exit_code,omitempty"`
+	BridgeError  string                     `json:"bridge_error,omitempty"`
 	// ReplyMode is forked or fresh; FallbackReason says why a fresh turn ran
 	// while working-session replies are enabled. Neither carries session IDs
 	// or paths.
@@ -59,11 +63,13 @@ type turnJournalEntry struct {
 type fileTurnJournal struct {
 	path     string
 	provider relay.AgentClient
+	names    journalSenderNames
 }
 
-// newFileTurnJournal records turns for one installation's provider.
-func newFileTurnJournal(path string, provider relay.AgentClient) fileTurnJournal {
-	return fileTurnJournal{path: path, provider: provider}
+// newFileTurnJournal records turns for one installation's provider, naming
+// senders through names.
+func newFileTurnJournal(path string, provider relay.AgentClient, names journalSenderNames) fileTurnJournal {
+	return fileTurnJournal{path: path, provider: provider, names: names}
 }
 
 // RecordTurn appends one entry and drops the oldest beyond the limit.
@@ -84,6 +90,7 @@ func (journal fileTurnJournal) entry(record replydelivery.TurnRecord) turnJourna
 	return turnJournalEntry{
 		StartedAt: record.StartedAt.UTC(), FinishedAt: record.FinishedAt.UTC(),
 		MessageID: int64(record.MessageID), ConversationID: int64(record.ConversationID),
+		SenderID: int64(record.Sender), From: journal.names.SenderName(record.Sender),
 		Provider: journal.provider, Outcome: record.Outcome, FailureClass: record.FailureClass,
 		Acknowledged: record.Acknowledged(), ExitCode: record.ExitCode, BridgeError: record.BridgeError,
 		ReplyMode: record.ReplyMode, FallbackReason: record.Fallback, LiveFallbackReason: record.LiveFallback,

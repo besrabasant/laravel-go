@@ -5,6 +5,7 @@ package commands
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.laravel.com/console"
@@ -57,10 +58,23 @@ func printRegistration(c *console.Console, status mcpproxy.DeliveryStatus) {
 	switch {
 	case status.Registration != nil:
 		c.Linef("  Open session: %s (%s), peers %s", formatChannels(status.Registration.Channels), status.Registration.Source, formatPeers(status.Registration.AllowedPeers))
+		printWatcher(c, status)
 	case mcpproxy.NoLiveSession(status.RegistrationErr):
 		c.Line("  Open session: none registered; messages go to background turns")
 	default:
 		c.Linef("  Open session: unusable (%v); messages go to background turns", status.RegistrationErr)
+	}
+}
+
+// printWatcher says whether a watch-file session is being watched.
+func printWatcher(c *console.Console, status mcpproxy.DeliveryStatus) {
+	if !slices.Contains(status.Registration.Channels, mcpproxy.LiveChannelWatch) {
+		return
+	}
+	if status.Watching {
+		c.Line("  Watching:     yes, messages are offered to the open session first")
+	} else {
+		c.Line("  Watching:     no, messages go to background runs at once (start relay:agent:live-session:watch)")
 	}
 }
 

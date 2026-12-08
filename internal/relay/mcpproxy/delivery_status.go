@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"app/internal/relay"
+	"app/internal/relay/livesession"
 	"app/internal/relay/replydelivery"
 )
 
@@ -23,6 +24,7 @@ type DeliveryStatus struct {
 	RegistrationErr error                    // Why there is none.
 	Settings        DeliverySettings
 	LockPath        string
+	Watching        bool // A watch command follows the offer file.
 	Recent          []DeliveryRecord
 }
 
@@ -35,7 +37,10 @@ func ReadDeliveryStatus(installationID string, client relay.AgentClient) (Delive
 	if err != nil {
 		return DeliveryStatus{}, err
 	}
-	status := DeliveryStatus{LockPath: files.lockPath, Recent: recentDeliveries(files.journalPath)}
+	status := DeliveryStatus{
+		LockPath: files.lockPath, Recent: recentDeliveries(files.journalPath, recentDeliveryCount),
+		Watching: livesession.NewFileLockPresence(files.liveWatchLockPath).Watching(),
+	}
 	registration, err := LiveSessionFile{path: files.liveSessionPath, provider: client}.CurrentRegistration()
 	if err == nil {
 		status.Registration = &registration
@@ -45,15 +50,15 @@ func ReadDeliveryStatus(installationID string, client relay.AgentClient) (Delive
 	return status, err
 }
 
-// recentDeliveries reads the last journal entries; a missing or unreadable
+// recentDeliveries reads the last count journal entries; a missing or unreadable
 // journal shows none.
-func recentDeliveries(path string) []DeliveryRecord {
+func recentDeliveries(path string, count int) []DeliveryRecord {
 	var entries []DeliveryRecord
 	data, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(data, &entries) != nil {
 		return nil
 	}
-	return entries[max(0, len(entries)-recentDeliveryCount):]
+	return entries[max(0, len(entries)-count):]
 }
 
 // NoLiveSession reports whether err means no session is registered.

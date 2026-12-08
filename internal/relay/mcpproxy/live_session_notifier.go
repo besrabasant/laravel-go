@@ -61,7 +61,8 @@ func (notifier registeredLiveNotifier) channel(channel LiveChannel, registration
 		return livesession.NewClaudeSessionRouter(claudeRegistryLocator{}, livesession.ProcClaudeLaunchCheck{}, string(registration.ClaudeSessionID), notifier.files.liveSocketPath, livesession.OwnerOnlySocket{})
 	case LiveChannelWatch:
 		return livesession.NewWatchFileNotifier(claudeRegistryLocator{}, livesession.ProcClaudeLaunchCheck{}, string(registration.ClaudeSessionID),
-			livesession.NewOwnerOnlyAppendFile(notifier.files.liveOffersPath, liveOffersMaxBytes))
+			livesession.NewOwnerOnlyAppendFile(notifier.files.liveOffersPath, liveOffersMaxBytes),
+			livesession.NewFileLockPresence(notifier.files.liveWatchLockPath))
 	case LiveChannelCodex:
 		return livesession.NewCodexAppServerNotifierWithPolicy(livesession.WebSocketAppServerDialer{}, registration.Codex,
 			livesession.LinkedOwnerOnlySocket{}, livesession.NewProcCodexAttendance(), notifier.unprotected)

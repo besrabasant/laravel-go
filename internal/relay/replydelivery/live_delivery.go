@@ -133,7 +133,7 @@ func (delivery *ReplyDelivery) liveRegistration() (LiveSession, LiveFallbackReas
 // session without approvals.
 func (delivery *ReplyDelivery) journalLiveOffer(message Message, outcome Outcome) {
 	now := delivery.ports.Clock.Now()
-	record := TurnRecord{StartedAt: now, FinishedAt: now, MessageID: message.ID, ConversationID: message.ConversationID, Outcome: outcome, ReplyMode: ReplyModeLive}
+	record := TurnRecord{StartedAt: now, FinishedAt: now, MessageID: message.ID, ConversationID: message.ConversationID, Sender: message.Sender, Outcome: outcome, ReplyMode: ReplyModeLive}
 	if err := delivery.ports.Journal.RecordTurn(record); err != nil {
 		slog.Warn("journal live offer", "message_id", message.ID, "error", err)
 	}

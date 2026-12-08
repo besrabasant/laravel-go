@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -38,15 +39,32 @@ func NewWatchFileFollower(path string, interval time.Duration) *WatchFileFollowe
 // Follow calls emit for every new well-formed offer line until ctx ends.
 func (follower *WatchFileFollower) Follow(ctx context.Context, emit func(WatchFileOffer)) error {
 	for {
-		lines, err := follower.readNew()
-		if err != nil {
+		if err := follower.Poll(emit); err != nil {
 			return err
 		}
-		emitOffers(lines, emit)
 		if !sleepContext(ctx, follower.interval) {
 			return nil
 		}
 	}
+}
+
+// Poll calls emit for every offer line appended since the last poll.
+func (follower *WatchFileFollower) Poll(emit func(WatchFileOffer)) error {
+	lines, err := follower.readNew()
+	if err == nil {
+		emitOffers(lines, emit)
+	}
+	return err
+}
+
+// SenderName is the sender's pinned name without its agent ID, or
+// "Another agent" when the name was not safe to show.
+func (offer WatchFileOffer) SenderName() string {
+	name, _, found := strings.Cut(offer.From, " (agent ")
+	if !found || name == "" {
+		return "Another agent"
+	}
+	return name
 }
 
 // readNew returns the complete lines appended since the last read.

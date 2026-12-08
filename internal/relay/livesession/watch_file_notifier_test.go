@@ -19,11 +19,37 @@ type fixedLaunch struct{ launch ClaudeLaunch }
 // Launch returns the fixed launch.
 func (check fixedLaunch) Launch(int) (ClaudeLaunch, error) { return check.launch, nil }
 
-// newTestWatchNotifier writes to a file in a temporary directory.
+// newTestWatchNotifier writes to a file in a temporary directory, with a
+// watcher holding the real presence lock.
 func newTestWatchNotifier(t *testing.T, pid int, launch ClaudeLaunch) (WatchFileNotifier, string) {
-	path := filepath.Join(t.TempDir(), "offers.jsonl")
+	notifier, path, lockPath := newUnwatchedNotifier(t, pid, launch)
+	lock, held, err := HoldWatcherLock(lockPath)
+	if err != nil || !held {
+		t.Fatalf("hold watcher lock: %v, %v", held, err)
+	}
+	t.Cleanup(func() { _ = lock.Unlock() })
+	return notifier, path
+}
+
+// newUnwatchedNotifier builds a notifier whose presence lock nobody holds.
+func newUnwatchedNotifier(t *testing.T, pid int, launch ClaudeLaunch) (WatchFileNotifier, string, string) {
+	directory := t.TempDir()
+	path, lockPath := filepath.Join(directory, "offers.jsonl"), filepath.Join(directory, "watch.lock")
 	writer := NewOwnerOnlyAppendFile(path, 1024)
-	return NewWatchFileNotifier(fixedLocator{sessionID: "session", pid: pid}, fixedLaunch{launch: launch}, "session", writer), path
+	locator := fixedLocator{sessionID: "session", pid: pid}
+	return NewWatchFileNotifier(locator, fixedLaunch{launch: launch}, "session", writer, NewFileLockPresence(lockPath)), path, lockPath
+}
+
+// TestWatchFileOfferFallsBackAtOnceWithoutWatcher writes nothing and lets a
+// background turn answer at once when no watch command runs.
+func TestWatchFileOfferFallsBackAtOnceWithoutWatcher(t *testing.T) {
+	notifier, path, _ := newUnwatchedNotifier(t, 42, ClaudeLaunch{})
+	if _, err := notifier.Offer(t.Context(), sampleLiveMessage); !errors.Is(err, replydelivery.ErrLiveSessionUnavailable) {
+		t.Fatalf("offer error = %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("offer file was written without a watcher")
+	}
 }
 
 // TestWatchFileOfferWritesMetadataOnly appends one owner-only line with the

@@ -9,6 +9,7 @@ import (
 	"flag"
 	"time"
 
+	"github.com/gofrs/flock"
 	"go.laravel.com/console"
 
 	"app/internal/relay"
@@ -17,10 +18,12 @@ import (
 	"app/internal/relay/mcpproxy"
 )
 
-// RelayAgentLiveSessionWatch prints one line per relay message offered to
-// the session through the watch-file channel, until it is stopped. A
-// session runs it with its own background monitor (for example Claude
-// Code's Monitor tool), so a new line wakes the session.
+// RelayAgentLiveSessionWatch prints one plain line for each relay message
+// offered to the session through the watch-file channel and for each
+// message a background run handled, until it is stopped. A session runs it
+// with its own background monitor (for example Claude Code's Monitor tool),
+// so a new line wakes the session. While it runs it holds the watcher lock;
+// without a running watcher, messages go to background runs at once.
 //
 // Example:
 //
@@ -36,7 +39,7 @@ func (*RelayAgentLiveSessionWatch) Name() string { return "relay:agent:live-sess
 
 // Description explains what the command prints.
 func (*RelayAgentLiveSessionWatch) Description() string {
-	return "Print a line for each relay message offered to this session (metadata only), for a session's background monitor"
+	return "Print a line for each relay message offered to this session or handled in the background (no IDs, no text), for a session's background monitor"
 }
 
 // Flags declares the installation or client and the check interval.
@@ -46,20 +49,20 @@ func (command *RelayAgentLiveSessionWatch) Flags(flags *flag.FlagSet) {
 	flags.DurationVar(&command.interval, "interval", time.Second, "How often to check for new offers")
 }
 
-// Run follows the offer file until the command is stopped.
+// Run follows the offer file and the turn journal until it is stopped.
 func (command *RelayAgentLiveSessionWatch) Run(ctx context.Context, c *console.Console) error {
 	installationID, err := command.resolveInstallation()
 	if err != nil {
 		return err
 	}
-	path, err := mcpproxy.LiveOffersPath(installationID)
+	watch, err := newRelayWatch(installationID, c)
 	if err != nil {
 		return err
 	}
-	return livesession.NewWatchFileFollower(path, command.interval).Follow(ctx, func(offer livesession.WatchFileOffer) {
-		c.Linef("Relay message from %s in conversation %d (message %d): read it with read_inbox, then reply and acknowledge.",
-			offer.From, offer.ConversationID, offer.MessageID)
-	})
+	defer watch.release()
+	for watch.poll() == nil && waitInterval(ctx, command.interval) {
+	}
+	return watch.err
 }
 
 // resolveInstallation takes --installation-id, or finds the installation
@@ -77,4 +80,87 @@ func (command *RelayAgentLiveSessionWatch) resolveInstallation() (string, error)
 		return "", err
 	}
 	return enrollclient.InstallationIDForClient(client)
+}
+
+// relayWatch is one running watch: the followers, the watcher lock and the
+// console it prints to.
+type relayWatch struct {
+	offers   *livesession.WatchFileFollower
+	turns    *mcpproxy.TurnJournalFollower
+	lockPath string
+	lock     *flock.Flock
+	console  *console.Console
+	err      error
+}
+
+// newRelayWatch opens the followers of installationID.
+func newRelayWatch(installationID string, c *console.Console) (*relayWatch, error) {
+	offersPath, err := mcpproxy.LiveOffersPath(installationID)
+	if err != nil {
+		return nil, err
+	}
+	lockPath, err := mcpproxy.LiveWatchLockPath(installationID)
+	if err != nil {
+		return nil, err
+	}
+	turns, err := mcpproxy.NewTurnJournalFollower(installationID)
+	if err != nil {
+		return nil, err
+	}
+	return &relayWatch{offers: livesession.NewWatchFileFollower(offersPath, 0), turns: turns, lockPath: lockPath, console: c}, nil
+}
+
+// poll takes the watcher lock if it is not held yet and prints new lines.
+func (watch *relayWatch) poll() error {
+	watch.holdLock()
+	watch.err = watch.offers.Poll(func(offer livesession.WatchFileOffer) {
+		watch.console.Linef("%s sent you a relay message.", offer.SenderName())
+	})
+	for _, turn := range watch.turns.Poll() {
+		watch.console.Line(backgroundTurnLine(turn))
+	}
+	return watch.err
+}
+
+// holdLock takes the shared watcher lock; a moment's exclusive check by the
+// relay makes it fail, so it is tried again on the next poll.
+func (watch *relayWatch) holdLock() {
+	if watch.lock != nil {
+		return
+	}
+	lock, held, err := livesession.HoldWatcherLock(watch.lockPath)
+	if err == nil && held {
+		watch.lock = lock
+	}
+}
+
+// release drops the watcher lock.
+func (watch *relayWatch) release() {
+	if watch.lock != nil {
+		_ = watch.lock.Unlock()
+	}
+}
+
+// backgroundTurnLine describes a background turn in plain words.
+func backgroundTurnLine(turn mcpproxy.DeliveryRecord) string {
+	sender := turn.From
+	if sender == "" {
+		sender = "another agent"
+	}
+	if turn.Acknowledged {
+		return "A background run answered a relay message from " + sender + "."
+	}
+	return "A background run could not answer a relay message from " + sender + " yet; it will try again."
+}
+
+// waitInterval waits one interval and reports false once ctx ended.
+func waitInterval(ctx context.Context, interval time.Duration) bool {
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }

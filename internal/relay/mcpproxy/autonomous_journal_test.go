@@ -17,7 +17,7 @@ import (
 
 // TestTurnJournalKeepsLastFiftyTurns bounds the local diagnostic history.
 func TestTurnJournalKeepsLastFiftyTurns(t *testing.T) {
-	journal := newFileTurnJournal(filepath.Join(t.TempDir(), "install.turns.json"), relay.ClientCodex)
+	journal := newFileTurnJournal(filepath.Join(t.TempDir(), "install.turns.json"), relay.ClientCodex, pinnedSenderNames{})
 	for id := 1; id <= turnJournalLimit+10; id++ {
 		recordJournalTurn(t, journal, replydelivery.MessageID(id))
 	}
@@ -31,7 +31,7 @@ func TestTurnJournalKeepsLastFiftyTurns(t *testing.T) {
 // TestTurnJournalStoresOnlyOutcomeMetadata guards against message text or
 // model output ever being written to disk.
 func TestTurnJournalStoresOnlyOutcomeMetadata(t *testing.T) {
-	journal := newFileTurnJournal(filepath.Join(t.TempDir(), "install.turns.json"), relay.ClientCodex)
+	journal := newFileTurnJournal(filepath.Join(t.TempDir(), "install.turns.json"), relay.ClientCodex, pinnedSenderNames{})
 	recordJournalTurn(t, journal, 41)
 	keys := storedJournalKeys(t, journal.path)
 	allowed := []string{"started_at", "finished_at", "message_id", "conversation_id", "provider", "outcome", "failure_class", "acknowledged", "exit_code", "bridge_error", "reply_mode", "fallback_reason"}

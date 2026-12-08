@@ -32,19 +32,22 @@ type watchFileOffer struct {
 // offer file with its own background monitor, so no development channel is
 // needed: the session wakes on the new line, reads its inbox and
 // acknowledges the message, or the background turn answers it after the
-// claim timeout. It writes only while the registered session is open and
-// never for a session started without tool approvals.
+// claim timeout. It writes only while the registered session is open and a
+// watcher follows the file, and never for a session started without tool
+// approvals; with no watcher the message goes to a background turn at once.
 type WatchFileNotifier struct {
 	locator   ClaudeSessionLocator
 	launch    ClaudeLaunchCheck
 	sessionID string
 	writer    OfferLineWriter
+	presence  WatcherPresence
 	now       func() time.Time
 }
 
-// NewWatchFileNotifier offers messages for sessionID through writer.
-func NewWatchFileNotifier(locator ClaudeSessionLocator, launch ClaudeLaunchCheck, sessionID string, writer OfferLineWriter) WatchFileNotifier {
-	return WatchFileNotifier{locator: locator, launch: launch, sessionID: sessionID, writer: writer, now: time.Now}
+// NewWatchFileNotifier offers messages for sessionID through writer while
+// presence reports a watcher.
+func NewWatchFileNotifier(locator ClaudeSessionLocator, launch ClaudeLaunchCheck, sessionID string, writer OfferLineWriter, presence WatcherPresence) WatchFileNotifier {
+	return WatchFileNotifier{locator: locator, launch: launch, sessionID: sessionID, writer: writer, presence: presence, now: time.Now}
 }
 
 // Offer appends the offer line when the registered session is open and
@@ -59,6 +62,9 @@ func (notifier WatchFileNotifier) Offer(_ context.Context, message replydelivery
 	}
 	if err := notifier.checkLaunch(pid); err != nil {
 		return replydelivery.LiveDeclined, err
+	}
+	if !notifier.presence.Watching() {
+		return replydelivery.LiveDeclined, fmt.Errorf("%w: no watcher follows the offer file", replydelivery.ErrLiveSessionUnavailable)
 	}
 	return notifier.append(message)
 }

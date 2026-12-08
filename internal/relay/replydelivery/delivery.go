@@ -113,7 +113,7 @@ func (delivery *ReplyDelivery) deliver(ctx context.Context, message Message, liv
 // unreachable relay ends the attempt before any model turn is spent, and a
 // provider thread open elsewhere ends it before the relay is even checked.
 func (delivery *ReplyDelivery) attempt(ctx context.Context, message Message) TurnRecord {
-	record := TurnRecord{StartedAt: delivery.ports.Clock.Now(), MessageID: message.ID, ConversationID: message.ConversationID}
+	record := TurnRecord{StartedAt: delivery.ports.Clock.Now(), MessageID: message.ID, ConversationID: message.ConversationID, Sender: message.Sender}
 	if delivery.sessionBusy(ctx, message, &record) {
 		record.FinishedAt = record.StartedAt
 		return record
