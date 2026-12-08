@@ -20,6 +20,8 @@ type ReplyDelivery struct {
 	forkBudget *peerRateLimiter
 	// liveBudget enforces [MaxLiveOffersPerPeerPerHour].
 	liveBudget *peerRateLimiter
+	// fullBudget enforces [MaxFullTurnsPerPeerPerHour].
+	fullBudget *peerRateLimiter
 }
 
 // NewReplyDelivery restores the persisted retry schedule and returns a core
@@ -43,6 +45,7 @@ func NewReplyDelivery(ports ReplyDeliveryPorts) (*ReplyDelivery, error) {
 	return &ReplyDelivery{
 		ports: ports, schedule: schedule,
 		forkBudget: newPeerRateLimiter(MaxForkedTurnsPerPeerPerHour), liveBudget: newPeerRateLimiter(MaxLiveOffersPerPeerPerHour),
+		fullBudget: newPeerRateLimiter(MaxFullTurnsPerPeerPerHour),
 	}, nil
 }
 
@@ -83,10 +86,17 @@ func (delivery *ReplyDelivery) deliverIfDue(ctx context.Context, message Message
 	}
 }
 
-// deliver reserves a retry slot, runs one attempt, then records its outcome.
+// deliver takes the conversation's turn lock, reserves a retry slot, runs
+// one attempt, then records its outcome and leaves a session note. A held
+// lock skips the attempt before the reservation, so the message stays due.
 // The reservation is saved first so a crash during the turn cannot cause an
 // immediate retry.
 func (delivery *ReplyDelivery) deliver(ctx context.Context, message Message, live LiveFallbackReason) error {
+	lease, acquired := delivery.lockConversation(message)
+	if !acquired {
+		return nil
+	}
+	defer releaseConversation(lease, message)
 	delivery.schedule.reserve(message.ID, delivery.ports.Clock.Now())
 	if err := delivery.ports.State.SaveSchedule(delivery.schedule); err != nil {
 		return err
@@ -95,6 +105,7 @@ func (delivery *ReplyDelivery) deliver(ctx context.Context, message Message, liv
 	record.LiveFallback = live
 	delivery.schedule.recordOutcome(message.ID, record.Outcome, delivery.ports.Clock.Now())
 	journalErr := delivery.ports.Journal.RecordTurn(record)
+	delivery.leaveNote(ctx, message, record)
 	return errors.Join(journalErr, delivery.ports.State.SaveSchedule(delivery.schedule))
 }
 
@@ -116,7 +127,7 @@ func (delivery *ReplyDelivery) attempt(ctx context.Context, message Message) Tur
 	return record
 }
 
-// runTurn launches the provider, forked or fresh, and always verifies
+// runTurn launches the provider, full, forked or fresh, and always verifies
 // acknowledgement afterwards, because a provider may acknowledge and still
 // exit with an error, time out, or omit its session ID.
 func (delivery *ReplyDelivery) runTurn(ctx context.Context, message Message, record *TurnRecord) {

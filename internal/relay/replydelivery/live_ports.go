@@ -46,7 +46,8 @@ var ErrLiveSessionUnprotected = errors.New("live session runs without user appro
 // no delivery acknowledgement, so the core still waits for the relay
 // acknowledgement and falls back after the claim timeout. [LiveDeclined]
 // means no session could take it now, and [LiveNotifiedOnly] that only the
-// user was notified. An error wrapping [ErrLiveOfferNotSent],
+// user was notified. [LiveOfferedUnprotected] is [LiveOffered] into a
+// session without approvals, allowed only by the user's allow-list. An error wrapping [ErrLiveOfferNotSent],
 // [ErrLiveSessionUnavailable], or [ErrLiveSessionUnprotected] is treated
 // like a decline; any other error is
 // treated as a possible delivery.

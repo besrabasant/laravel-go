@@ -95,7 +95,9 @@ type ProviderSessionGuard interface {
 }
 
 // ReplyDeliveryPorts groups the driven adapters the core needs. Every field
-// is required except the three working-session ports and Live.
+// is required except the three working-session ports, Live, and the
+// open-session-first ports (Background, FullLauncher, ConversationLocks,
+// Notes); leaving those nil keeps the behaviour from before they existed.
 type ReplyDeliveryPorts struct {
 	Inbox        RelayInbox
 	Reachability RelayReachability
@@ -121,4 +123,16 @@ type ReplyDeliveryPorts struct {
 	// every message on background turns. Live gating also requires
 	// Membership: without it no conversation is confirmed direct.
 	Live *LiveDeliveryPorts
+	// Background is the user's background policy, re-read on every attempt.
+	// Nil, or a policy in relay-only mode, keeps every turn relay-only.
+	Background BackgroundPolicies
+	// FullLauncher runs full background turns; nil when the provider has
+	// none, so full mode falls back with [FullFallbackUnsupported].
+	FullLauncher FullAgentLauncher
+	// ConversationLocks keeps turns for one conversation from overlapping;
+	// nil runs without the lock.
+	ConversationLocks ConversationTurnLock
+	// Notes leaves a note in the open session after a background turn for a
+	// message live delivery considered; nil leaves none.
+	Notes SessionNotes
 }

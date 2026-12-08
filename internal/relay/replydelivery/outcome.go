@@ -33,6 +33,11 @@ const (
 	// session and no background turn ran; it is journaled only and never
 	// sets a retry. The claim timeout decides whether a turn follows.
 	OutcomeLiveOffered Outcome = "live_offered"
+	// OutcomeLiveOfferedUnprotected is [OutcomeLiveOffered] for a session
+	// that runs without user approvals and took the push only because the
+	// user allow-listed the sender for such sessions. The push carried a
+	// fixed untrusted-peer notice; it is never user approval.
+	OutcomeLiveOfferedUnprotected Outcome = "live_offered_unprotected"
 )
 
 // Valid reports whether the outcome is one of the known wire values, so
@@ -40,7 +45,7 @@ const (
 func (outcome Outcome) Valid() bool {
 	switch outcome {
 	case OutcomeAcknowledged, OutcomeNotAcknowledged, OutcomeBridgeUnavailable, OutcomeProviderFailed, OutcomeTimedOut,
-		OutcomeSessionBusy, OutcomeLiveOffered:
+		OutcomeSessionBusy, OutcomeLiveOffered, OutcomeLiveOfferedUnprotected:
 		return true
 	}
 	return false

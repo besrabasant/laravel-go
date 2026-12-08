@@ -80,11 +80,11 @@ func fallbackForLookup(err error) FallbackReason {
 	return FallbackRegistrationInvalid
 }
 
-// launch runs the chosen turn and records its mode. A fork that never
-// started falls back to a fresh turn in the same attempt, because the peer
-// has not been answered; a fork that started keeps its own result and is
-// retried by the normal policy.
-func (delivery *ReplyDelivery) launch(ctx context.Context, message Message, record *TurnRecord) error {
+// launchRelayOnly runs the chosen relay-only turn and records its mode. A
+// fork that never started falls back to a fresh turn in the same attempt,
+// because the peer has not been answered; a fork that started keeps its own
+// result and is retried by the normal policy.
+func (delivery *ReplyDelivery) launchRelayOnly(ctx context.Context, message Message, record *TurnRecord) error {
 	choice := delivery.chooseTurn(ctx, message)
 	if choice.mode == ReplyModeForked {
 		err := delivery.ports.Forker.ForkTurn(ctx, ForkedTurn{Message: message, Session: choice.session})
