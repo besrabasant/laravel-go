@@ -35,7 +35,8 @@ func withLiveDeliveryPorts(ports replydelivery.ReplyDeliveryPorts, bridge autono
 	ports = withSenderProof(ports, bridge, listing)
 	ports.Live = &replydelivery.LiveDeliveryPorts{
 		Sessions: store, Reader: inboxLiveMessages{listing: listing, pins: bridge.roster},
-		Notifier: registeredLiveNotifier{store: store, files: files}, ClaimTimeout: bridge.liveClaimTimeout,
+		Notifier:     registeredLiveNotifier{store: store, files: files, unprotected: DeliverySettingsFile{path: files.deliverySettingsPath}},
+		ClaimTimeout: bridge.liveClaimTimeout,
 	}
 	return ports
 }

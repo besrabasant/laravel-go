@@ -58,12 +58,13 @@ type codexTurnStart struct {
 	Input           []codexTextInput `json:"input"`
 }
 
-// codexTurnParams builds the turn for one message: the handling notice and
-// the peer text framed between nonce-marked lines, as one text input.
-func codexTurnParams(thread CodexThreadID, message replydelivery.LiveMessage, nonce FrameNonce) codexTurnStart {
+// codexTurnParams builds the turn for one message with text, the handling
+// notice and the peer text framed between nonce-marked lines, as one text
+// input (see [pushText]).
+func codexTurnParams(thread CodexThreadID, message replydelivery.LiveMessage, text string) codexTurnStart {
 	return codexTurnStart{
 		ThreadID:        string(thread),
 		ClientMessageID: "agent-relay-" + strconv.FormatInt(int64(message.Message.ID), 10),
-		Input:           []codexTextInput{{Type: "text", Text: FramePeerText(message, nonce), TextElements: []any{}}},
+		Input:           []codexTextInput{{Type: "text", Text: text, TextElements: []any{}}},
 	}
 }

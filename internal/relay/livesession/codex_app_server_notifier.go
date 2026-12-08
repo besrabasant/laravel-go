@@ -50,7 +50,10 @@ type AppServerDialer interface {
 // user (Linux) and caps message size. Only then does turn/start send the
 // notice and the framed peer text as one text input; Codex steers an active
 // turn instead of failing. The thread's own approval policy governs any
-// action the turn takes.
+// action the turn takes. A thread without approvals is refused, unless the
+// [UnprotectedPushPolicy] allow-lists the sender: the push then starts with
+// a fixed untrusted-peer notice and answers
+// [replydelivery.LiveOfferedUnprotected], so the journal marks it.
 //
 // The relay never answers a server request. Codex scopes approval requests
 // to the thread and announces their resolution to every subscriber
@@ -63,13 +66,21 @@ type CodexAppServerNotifier struct {
 	target     CodexTarget
 	socket     SocketResolver
 	attendance CodexAttendance
+	policy     UnprotectedPushPolicy
 }
 
 // NewCodexAppServerNotifier pushes to target through dialer after socket
 // resolves the configured path to an owner-only socket, and only while
-// attendance finds a Codex window in the thread's directory.
+// attendance finds a Codex window in the thread's directory. It refuses
+// every thread without approvals ([StrictAttendance]).
 func NewCodexAppServerNotifier(dialer AppServerDialer, target CodexTarget, socket SocketResolver, attendance CodexAttendance) CodexAppServerNotifier {
-	return CodexAppServerNotifier{dialer: dialer, target: target, socket: socket, attendance: attendance}
+	return NewCodexAppServerNotifierWithPolicy(dialer, target, socket, attendance, StrictAttendance{})
+}
+
+// NewCodexAppServerNotifierWithPolicy is [NewCodexAppServerNotifier] whose
+// threads without approvals take pushes from the senders policy allows.
+func NewCodexAppServerNotifierWithPolicy(dialer AppServerDialer, target CodexTarget, socket SocketResolver, attendance CodexAttendance, policy UnprotectedPushPolicy) CodexAppServerNotifier {
+	return CodexAppServerNotifier{dialer: dialer, target: target, socket: socket, attendance: attendance, policy: policy}
 }
 
 // Offer connects, initializes, and starts (or steers) a turn on the thread.
@@ -86,44 +97,48 @@ func (notifier CodexAppServerNotifier) Offer(ctx context.Context, message replyd
 	}
 	ctx, cancel := context.WithTimeout(ctx, codexOfferTimeout)
 	defer cancel()
-	if err := notifier.push(ctx, socket, message); err != nil {
+	protection, err := notifier.push(ctx, socket, message)
+	if err != nil {
 		return replydelivery.LiveDeclined, err
 	}
-	return replydelivery.LiveOffered, nil
+	return offerFor(protection), nil
 }
 
 // push runs the exchange on one connection and always closes it: the
 // attended-thread checks, then turn/start.
-func (notifier CodexAppServerNotifier) push(ctx context.Context, socket string, message replydelivery.LiveMessage) error {
+func (notifier CodexAppServerNotifier) push(ctx context.Context, socket string, message replydelivery.LiveMessage) (codexProtection, error) {
 	nonce, err := NewFrameNonce()
 	if err != nil {
-		return fmt.Errorf("%w: %w", replydelivery.ErrLiveOfferNotSent, err)
+		return codexAttended, fmt.Errorf("%w: %w", replydelivery.ErrLiveOfferNotSent, err)
 	}
-	conn, err := notifier.openAttendedThread(ctx, socket)
+	conn, protection, err := notifier.openAttendedThread(ctx, socket, message.Message.Sender)
 	if err != nil {
-		return err
+		return protection, err
 	}
 	defer conn.Close()
-	return startTurn(ctx, conn, codexTurnParams(notifier.target.Thread, message, nonce))
+	text := pushText(protection, message, nonce)
+	return protection, startTurn(ctx, conn, codexTurnParams(notifier.target.Thread, message, text))
 }
 
 // openAttendedThread connects, initializes, and subscribes to the thread
-// after confirming it is open and asks the user for approvals. Nothing has
-// been sent to the thread when it fails.
-func (notifier CodexAppServerNotifier) openAttendedThread(ctx context.Context, socket string) (AppServerConnection, error) {
+// after confirming it is open and asks the user for approvals, or that the
+// policy allow-lists sender for a thread without them. Nothing has been
+// sent to the thread when it fails.
+func (notifier CodexAppServerNotifier) openAttendedThread(ctx context.Context, socket string, sender replydelivery.PeerID) (AppServerConnection, codexProtection, error) {
 	conn, err := notifier.dialer.Dial(ctx, socket)
 	if err != nil {
-		return nil, fmt.Errorf("%w: connect to the Codex app-server: %w", replydelivery.ErrLiveSessionUnavailable, err)
+		return nil, codexAttended, fmt.Errorf("%w: connect to the Codex app-server: %w", replydelivery.ErrLiveSessionUnavailable, err)
 	}
-	err = initializeAppServer(ctx, conn)
+	protection, err := codexAttended, initializeAppServer(ctx, conn)
+	gate := codexThreadGate{thread: notifier.target.Thread, daemon: socket, attendance: notifier.attendance, unprotectedAllowed: notifier.policy.AllowsUnprotectedPush(sender)}
 	if err == nil {
-		err = requireAttendedThread(ctx, conn, codexThreadGate{thread: notifier.target.Thread, daemon: socket, attendance: notifier.attendance})
+		protection, err = requireAttendedThread(ctx, conn, gate)
 	}
 	if err != nil {
 		_ = conn.Close()
-		return nil, err
+		return nil, protection, err
 	}
-	return conn, nil
+	return conn, protection, nil
 }
 
 // initializeAppServer runs the initialize handshake.

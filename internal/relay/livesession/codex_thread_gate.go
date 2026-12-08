@@ -22,6 +22,9 @@ type codexThreadGate struct {
 	thread     CodexThreadID
 	daemon     string
 	attendance CodexAttendance
+	// unprotectedAllowed admits a thread without approvals because the
+	// user allow-listed the message's sender for such threads.
+	unprotectedAllowed bool
 }
 
 // requireOpen runs the checks; nothing is sent to the thread.

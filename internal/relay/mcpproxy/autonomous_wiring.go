@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -28,6 +30,15 @@ type autonomousWatcherFiles struct {
 	// liveSessionPath is the registered live session (JSON, owner-only),
 	// written only by the user's relay:agent:live-session commands.
 	liveSessionPath string
+	// deliverySettingsPath holds the open-session-first settings (JSON,
+	// owner-only), written only by the relay:agent:delivery commands.
+	deliverySettingsPath string
+	// sessionNotesPath holds notes for the open session (JSON, owner-only,
+	// no message text) until a relay tool result surfaces them.
+	sessionNotesPath string
+	// fullSessionPath maps a directory and relay conversation to the
+	// provider session full turns resume (JSON, owner-only).
+	fullSessionPath string
 	// socketDirectory holds the live-session sockets, see
 	// [liveSocketDirectory]; installationID names them.
 	socketDirectory string
@@ -43,24 +54,35 @@ func (files autonomousWatcherFiles) liveSocketPath(claudePID int) string {
 	return filepath.Join(files.socketDirectory, liveSocketName(files.installationID, claudePID))
 }
 
+// conversationLockPath is the turn lock of one relay conversation.
+//
+// Example: <cache>/agent-relay/watcher/<id>.conversation-9.lock
+func (files autonomousWatcherFiles) conversationLockPath(conversation replydelivery.ConversationID) string {
+	return strings.TrimSuffix(files.lockPath, ".lock") + ".conversation-" + strconv.FormatInt(int64(conversation), 10) + ".lock"
+}
+
 // newAutonomousWatcherFiles derives the watcher files for one installation.
 // The state and session paths keep their historical names so existing
 // deadlines and provider sessions still load.
 //
 // Example: <cache>/agent-relay/watcher/<id>.lock, <id>.lock.json,
 // <id>.lock.json.sessions.json, <id>.turns.json, <id>.working-session.json,
-// <id>.live-session.json
+// <id>.live-session.json, <id>.delivery.json, <id>.session-notes.json,
+// <id>.full-sessions.json
 func newAutonomousWatcherFiles(directory, installationID string) autonomousWatcherFiles {
 	lockPath := filepath.Join(directory, installationID+".lock")
 	return autonomousWatcherFiles{
-		lockPath:           lockPath,
-		statePath:          lockPath + ".json",
-		sessionPath:        lockPath + ".json.sessions.json",
-		journalPath:        filepath.Join(directory, installationID+".turns.json"),
-		workingSessionPath: filepath.Join(directory, installationID+".working-session.json"),
-		liveSessionPath:    filepath.Join(directory, installationID+".live-session.json"),
-		socketDirectory:    liveSocketDirectory(os.Getenv(runtimeDirectoryVariable), directory),
-		installationID:     installationID,
+		lockPath:             lockPath,
+		statePath:            lockPath + ".json",
+		sessionPath:          lockPath + ".json.sessions.json",
+		journalPath:          filepath.Join(directory, installationID+".turns.json"),
+		workingSessionPath:   filepath.Join(directory, installationID+".working-session.json"),
+		liveSessionPath:      filepath.Join(directory, installationID+".live-session.json"),
+		deliverySettingsPath: filepath.Join(directory, installationID+".delivery.json"),
+		sessionNotesPath:     filepath.Join(directory, installationID+".session-notes.json"),
+		fullSessionPath:      filepath.Join(directory, installationID+".full-sessions.json"),
+		socketDirectory:      liveSocketDirectory(os.Getenv(runtimeDirectoryVariable), directory),
+		installationID:       installationID,
 	}
 }
 
