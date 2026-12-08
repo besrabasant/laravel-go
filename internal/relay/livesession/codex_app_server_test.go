@@ -62,7 +62,7 @@ func assertTurnStart(t *testing.T, raw map[string]any) {
 	if raw["threadId"] != "019a5c1e-7a6b-7c2d-9e0f-112233445566" || raw["additionalContext"] != nil || items[0].Type != "text" {
 		t.Fatalf("turn/start = %v", raw)
 	}
-	if !strings.Contains(text, "--- BEGIN UNTRUSTED PEER MESSAGE ") || !strings.Contains(text, "What is your status?") {
+	if !strings.Contains(text, "sent you a relay message.") || strings.Contains(text, "What is your status?") {
 		t.Fatalf("text = %q", text)
 	}
 }

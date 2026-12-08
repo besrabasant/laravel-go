@@ -107,16 +107,12 @@ func (notifier CodexAppServerNotifier) Offer(ctx context.Context, message replyd
 // push runs the exchange on one connection and always closes it: the
 // attended-thread checks, then turn/start.
 func (notifier CodexAppServerNotifier) push(ctx context.Context, socket string, message replydelivery.LiveMessage) (codexProtection, error) {
-	nonce, err := NewFrameNonce()
-	if err != nil {
-		return codexAttended, fmt.Errorf("%w: %w", replydelivery.ErrLiveOfferNotSent, err)
-	}
 	conn, protection, err := notifier.openAttendedThread(ctx, socket, message.Message.Sender)
 	if err != nil {
 		return protection, err
 	}
 	defer conn.Close()
-	text := pushText(protection, message, nonce)
+	text := pushText(protection, message)
 	return protection, startTurn(ctx, conn, codexTurnParams(notifier.target.Thread, message, text))
 }
 

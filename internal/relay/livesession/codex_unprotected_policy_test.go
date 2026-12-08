@@ -32,14 +32,14 @@ func offerUnprotected(t *testing.T, policy UnprotectedPushPolicy) (*fakeAppServe
 }
 
 // TestCodexUnprotectedPushForListedSender checks a listed sender's push is
-// written with the fixed notice first and reported as unprotected.
+// written with the fixed unprotected note last and reported as unprotected.
 func TestCodexUnprotectedPushForListedSender(t *testing.T) {
 	server, offer, err := offerUnprotected(t, allowPeers{12})
 	if err != nil || offer != replydelivery.LiveOfferedUnprotected {
 		t.Fatalf("offer %v, err %v", offer, err)
 	}
-	if text := turnStartText(t, server); !strings.HasPrefix(text, unprotectedPushNotice) {
-		t.Fatalf("push text does not start with the notice: %.80q", text)
+	if text := turnStartText(t, server); !strings.HasSuffix(text, unprotectedPushNote) {
+		t.Fatalf("push text does not end with the note: %q", text)
 	}
 }
 

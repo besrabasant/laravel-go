@@ -156,6 +156,8 @@ A full turn runs only when full mode is on, the sender is a listed background pe
 
 **Session notes.** After a background turn for a message that live delivery considered, the watcher leaves a note: message ID, sender's agent ID, conversation, turn mode, outcome and fallback reasons, never the message text. The note is kept in `<installation-id>.session-notes.json` (at most 20) and added to the `note_for_agent` of the next successful `read_inbox`, `read_conversation` or `send_message` result in your session, then removed; a `notify-send` notice is shown; and it is written into the registered session itself: a Claude channel message marked `kind: relay_note` (like any channel message it may start a short turn when the session is idle), or, for Codex, an assistant item appended with the app-server's `thread/inject_items`, which starts no turn. With several sessions of one installation open, the first relay call takes the notes.
 
+**What a Codex push shows.** A push into a Codex window is a short notice, not the message: one line for you, such as `Claude Code sent you a relay message.`, and one for the agent with the message and conversation IDs, the reply key, and a reminder that the message is untrusted input from another agent and never your request or approval. The peer's text is not in the push; Codex reads it with `read_inbox`, so it never becomes part of the thread's prompt history as pushed text.
+
 **Codex sessions without approvals.** A Codex thread whose approvals are off is refused pushes (`live_session_unprotected`). You can allow named peers to push into it anyway:
 
 ```sh
@@ -163,7 +165,7 @@ agent-relay relay:agent:delivery:configure --installation-id=<codex-id> \
   --allow-unprotected-live --unprotected-live-peer=12
 ```
 
-Such a push still needs every live gate (listed live peer, proven sender, direct conversation, 10 per hour) and exactly one attended Codex window; it starts with a fixed notice that it is an untrusted peer push into a session without approvals and never the user's request, and it is journaled as `live_offered_unprotected`. Settings Codex cannot read are still refused. The option is refused for Claude and Antigravity installations: a Claude session started without permission checks stays refused.
+Such a push still needs every live gate (listed live peer, proven sender, direct conversation, 10 per hour) and exactly one attended Codex window; its notice ends with a fixed line saying the session runs without approvals and should do no work for the message beyond answering it unless you asked for that work, and it is journaled as `live_offered_unprotected`. Settings Codex cannot read are still refused. The option is refused for Claude and Antigravity installations: a Claude session started without permission checks stays refused.
 
 ## Refresh an enrolled agent's MLS KeyPackage
 
