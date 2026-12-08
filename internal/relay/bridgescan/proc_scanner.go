@@ -28,7 +28,7 @@ func (scanner ProcScanner) Bridges(installationID string) ([]Bridge, error) {
 	var bridges []Bridge
 	for _, entry := range entries {
 		if pid, err := strconv.Atoi(entry.Name()); err == nil && scanner.isBridge(pid, installationID) {
-			bridges = append(bridges, Bridge{PID: pid, Stale: scanner.stale(pid)})
+			bridges = append(bridges, Bridge{PID: pid, Stale: scanner.stale(pid), Parent: scanner.parent(pid)})
 		}
 	}
 	return bridges, nil
@@ -109,4 +109,19 @@ func contains(values []string, value string) bool {
 		}
 	}
 	return false
+}
+
+// parent reads the process's parent from its stat file, or 0.
+func (scanner ProcScanner) parent(pid int) int {
+	data, err := os.ReadFile(filepath.Join(scanner.Root, strconv.Itoa(pid), "stat"))
+	end := strings.LastIndexByte(string(data), ')')
+	if err != nil || end < 0 {
+		return 0
+	}
+	fields := strings.Fields(string(data)[end+1:])
+	if len(fields) < 2 {
+		return 0
+	}
+	parent, _ := strconv.Atoi(fields[1])
+	return parent
 }

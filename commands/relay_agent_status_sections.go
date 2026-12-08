@@ -26,18 +26,37 @@ func printBridges(c *console.Console, scanner bridgescan.Scanner, installationID
 	c.Linef("  Watcher:      %s", watcherText(holder, bridges))
 }
 
-// staleNote names bridges that run a replaced binary.
+// staleNote names bridges on a replaced binary: those forwarding to a
+// newer bridge they started, and those that still need a reconnect.
 func staleNote(bridges []bridgescan.Bridge) string {
-	var stale []string
+	var forwarding, stale []string
 	for _, bridge := range bridges {
-		if bridge.Stale {
+		if !bridge.Stale {
+			continue
+		}
+		if child := bridgescan.ForwardsTo(bridge, bridges); child != 0 {
+			forwarding = append(forwarding, fmt.Sprintf("%d to %d", bridge.PID, child))
+		} else {
 			stale = append(stale, fmt.Sprint(bridge.PID))
 		}
 	}
+	return forwardingText(forwarding) + staleText(stale)
+}
+
+// forwardingText lists bridges forwarding to a newer bridge.
+func forwardingText(forwarding []string) string {
+	if len(forwarding) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", %d forwarding to a bridge on the new binary (PID %s)", len(forwarding), strings.Join(forwarding, ", "))
+}
+
+// staleText lists bridges still on a replaced binary.
+func staleText(stale []string) string {
 	if len(stale) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(", %d on a replaced binary (PID %s; they hand over or restart with their session)", len(stale), strings.Join(stale, ", "))
+	return fmt.Sprintf(", %d on a replaced binary (PID %s; they move over within a minute, or reconnect the agent's MCP server if they predate in-place upgrades)", len(stale), strings.Join(stale, ", "))
 }
 
 // watcherText describes the lock holder.
