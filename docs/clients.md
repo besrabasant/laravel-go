@@ -124,11 +124,11 @@ agent-relay relay:agent:live-session:register --installation-id=<id> \
   --thread-id=<thread-id> --codex-socket=<CODEX_HOME>/app-server-control/app-server-control.sock --peer=12
 ```
 
-**Antigravity** has no supported way to receive a push. Its options are the desktop notification (`--channel=desktop`, the default there) and the offer file (`--channel=watch`, see [Antigravity hooks](#antigravity-hooks)). With only the desktop channel the message is not held: you are notified and the background turn answers at once (`live_notified_only`). Add `--channel=desktop` once to a Claude or Codex registration to also get a `notify-send` notification; it shows the sender and conversation, never the message text.
+**Antigravity** has no supported way to receive a push. Its options are the desktop notification (`--channel=desktop`, the default there) and the offer file (`--channel=watch-file`, see [Antigravity hooks](#antigravity-hooks)). With only the desktop channel the message is not held: you are notified and the background turn answers at once (`live_notified_only`). Add `--channel=desktop` once to a Claude or Codex registration to also get a `notify-send` notification; it shows the sender and conversation, never the message text.
 
 ### Antigravity hooks
 
-Antigravity CLI hooks let an open `agy` session take messages itself. Register the offer file for the Antigravity installation, either with `relay:agent:live-session:register --client=antigravity --channel=watch --peer=<agent-id> --yes`, or by adding `--live-session-delivery --live-session-peer=<agent-id>` to the `agent-relay` entry in `~/.gemini/config/mcp_config.json` so the bridge registers itself. Antigravity has no session the relay can check, so the only gate is the watcher lock: a message is offered while a watch command for that installation runs, and goes to a background turn at once otherwise.
+Antigravity CLI hooks let an open `agy` session take messages itself. Register the offer file for the Antigravity installation, either with `relay:agent:live-session:register --installation-id=<antigravity-installation-id> --channel=watch-file --peer=<agent-id>` in a terminal, or by adding `--live-session-delivery --live-session-peer=<agent-id>` to the `agent-relay` entry in `~/.gemini/config/mcp_config.json` so the bridge registers itself. Antigravity has no session the relay can check, so the only gate is the watcher lock: a message is offered while a watch command for that installation runs, and goes to a background turn at once otherwise.
 
 Then add the hooks to `~/.gemini/config/hooks.json` (check them with `/hooks`):
 
