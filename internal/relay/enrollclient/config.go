@@ -132,9 +132,10 @@ func applyClientConfiguration(configuration clientConfiguration) (string, error)
 	return configuration.installationID, retirePreviousCredential(configuration)
 }
 
-// configureMCPClient writes the local MCP server entry for the selected agent application.
+// configureMCPClient writes the local MCP server entry for the selected
+// agent application, keeping the live-session options of the current entry.
 func configureMCPClient(configuration clientConfiguration) error {
-	args := bridgeArguments(configuration)
+	args := append(bridgeArguments(configuration), preservedLiveSessionOptions(configuration)...)
 	switch configuration.client {
 	case relay.ClientCodex:
 		return configureCodex(codexConfigurationPath(configuration.home), configuration.bridgePath, args)
