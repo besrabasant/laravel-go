@@ -66,7 +66,7 @@ func printOffersFile(c *console.Console, installationID string, registration mcp
 	}
 	path, err := mcpproxy.LiveOffersPath(installationID)
 	if err == nil {
-		c.Linef("Watch:      tail -n0 -F %s", path)
+		c.Linef("Watch:      agent-relay relay:agent:live-session:watch --installation-id=%s  (file: %s)", installationID, path)
 	}
 	return err
 }
