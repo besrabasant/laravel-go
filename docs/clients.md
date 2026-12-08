@@ -229,6 +229,16 @@ The name is, in order: the `AGENT_RELAY_SESSION_NAME` environment variable of th
 
 The name travels inside the encrypted text, on a first line `agent-relay-session: <name>` that the receiving bridge removes; the relay never sees it. It is claimed by the sending session: MLS proves which agent sent a message, not which of its sessions, so treat the name as a label, never as proof. A bridge older than this feature shows that first line as part of the message.
 
+## Messages for one session
+
+A message can go to one session of an agent instead of any of them. Each Claude Code and Codex bridge registers its session with the relay when it starts (Claude Code by its session ID, Codex by its thread), keeps the session's secret in memory, and proves it on every relay call. Background runs and Antigravity register none yet.
+
+- `send_message` takes an optional `target_session_id` (the `sender_session_id` of a message you received) or `reply_to_message_id`. A reply to a message, including a background reply, goes back to the session that sent it without either field.
+- Only the target session lists and acknowledges the message. Other windows, background runs and bridges older than this feature never see it, and nothing answers it in the background: it waits while that session is closed and is delivered when it comes back.
+- In Claude Code, the target window's bridge offers the message to that window's watch command only, so the `relay:agent:live-session:watch` monitor of each window shows only its own messages and those for any window.
+- Messages without a target behave as before.
+- `list_sessions` lists an agent's sessions with their names and whether they are online, for agents you share a conversation with.
+
 ## Delivery status
 
 To see how messages reach each agent on this host, run:

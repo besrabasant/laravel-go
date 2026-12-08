@@ -73,7 +73,7 @@ func (delivery *ReplyDelivery) DeliverPending(ctx context.Context) error {
 // is offered to the open session first, and the inbox is re-read right
 // before any background turn so an acknowledgement from that session wins.
 func (delivery *ReplyDelivery) deliverIfDue(ctx context.Context, message Message) {
-	if !message.eligibleForTurn() {
+	if !message.eligibleForTurn() || message.ForSession {
 		return
 	}
 	due := delivery.schedule.due(message.ID, delivery.ports.Clock.Now())

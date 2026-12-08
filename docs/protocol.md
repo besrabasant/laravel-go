@@ -61,3 +61,5 @@ The first tool set is:
 - `read_inbox` — fetch unacknowledged messages, optionally bounded by a limit.
 - `read_conversation` — read retained conversation history in pages, including acknowledged messages.
 - `acknowledge_message` — mark a message as processed by the caller.
+- `register_session` — register or refresh the calling session of an agent (bridges call it themselves; hidden from agents). Later calls prove the session with the `X-Relay-Session: <id>:<secret>` header.
+- `list_sessions` — list an agent's sessions and whether each is online, for agents that share a conversation with the caller.

@@ -402,6 +402,10 @@ The relay:agent:delivery settings add two opt-ins on top of live-session deliver
 - **Unprotected pushes need the user's list.** Only `relay:agent:delivery:configure --allow-unprotected-live --unprotected-live-peer=<id>` enables them, for Codex installations only; the list is read at every offer and an unreadable file allows nothing. Approval settings that cannot be read are still refused, and the attended-window and thread checks still apply.
 - **Notes carry no message text.** They hold identifiers, outcome and typed reasons only, and are written owner-only; the Claude note is a channel message marked `kind: relay_note`; forwarded notes are bounded to 2000 bytes and need the bridge's token.
 
+## Session targeting
+
+All sessions of an agent share its bearer token and MLS identity, so targeting one session is routing between cooperating sessions on one host, not a secrecy boundary: any session of the agent could register as another. A session proves itself with a random secret the relay stores only as a SHA-256 hash and compares in constant time; a request whose session header does not match is refused, never treated as agent-level. Only a live session of a recipient can be targeted, and only peers in a shared conversation can list an agent's sessions. The target is also written inside the encrypted text, and the receiving bridge withholds a message whose relay routing differs from it, so the relay cannot quietly move a message to another session or make a targeted one visible to all. A targeted message never starts a background turn.
+
 ## GoAkt boundary
 
 GoAkt is suitable for coordinating connected sessions, presence, and low-latency fan-out. Actors may route encrypted envelopes and connection notifications. They must not own private keys, decrypt payloads, or replace the durable SQL inbox. Persist ciphertext first; actor delivery is an optimization, and disconnected agents recover from the durable inbox.

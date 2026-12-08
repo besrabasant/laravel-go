@@ -29,6 +29,9 @@ func (transport bearerTransport) RoundTrip(request *http.Request) (*http.Respons
 		clone.Header = make(http.Header)
 	}
 	clone.Header.Set("Authorization", "Bearer "+transport.token)
+	if credential := ownSession.Load(); credential != nil {
+		clone.Header.Set(relaySessionHeader, credential.header())
+	}
 	return transport.base.RoundTrip(clone)
 }
 
@@ -103,6 +106,9 @@ func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, r
 	defer stopWorkers()
 	stopKeyPackageRefresh := startKeyPackageRefresh(workers, remote, crypto)
 	defer stopKeyPackageRefresh()
+	useSendRoutes(crypto.InstallationID)
+	startOwnSession(workers, remote, client)
+	startSessionOfferPoller(workers, remote, client, crypto.InstallationID, crypto)
 	bridge := newWatcherBridge(relayURL, token, client, crypto, options)
 	if err := startOptionalAutonomousInbox(workers, prepared.server, bridge, options.Autonomous); err != nil {
 		return err

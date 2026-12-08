@@ -94,6 +94,9 @@ type relayWatch struct {
 	console  *console.Console
 	err      error
 	printed  bool // At least one line was printed.
+	// session is this window's provider key; an offer meant for one
+	// window is printed only by that window's watch.
+	session string
 }
 
 // newRelayWatch opens the followers of installationID.
@@ -110,14 +113,19 @@ func newRelayWatch(installationID string, c *console.Console) (*relayWatch, erro
 	if err != nil {
 		return nil, err
 	}
-	return &relayWatch{offers: livesession.NewWatchFileFollower(offersPath, 0), turns: turns, lockPath: lockPath, console: c}, nil
+	return &relayWatch{
+		offers: livesession.NewWatchFileFollower(offersPath, 0), turns: turns, lockPath: lockPath, console: c,
+		session: mcpproxy.WatchingClaudeSessionKey(),
+	}, nil
 }
 
 // poll takes the watcher lock if it is not held yet and prints new lines.
 func (watch *relayWatch) poll() error {
 	watch.holdLock()
 	watch.err = watch.offers.Poll(func(offer livesession.WatchFileOffer) {
-		watch.print(offer.SenderName() + " sent you a relay message.")
+		if offer.For == "" || offer.For == watch.session {
+			watch.print(offer.SenderName() + " sent you a relay message.")
+		}
 	})
 	for _, turn := range watch.turns.Poll() {
 		watch.print(backgroundTurnLine(turn))

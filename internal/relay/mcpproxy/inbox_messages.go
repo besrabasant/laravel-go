@@ -127,11 +127,15 @@ const (
 // decryptedApplicationMessage removes ciphertext after local MLS
 // authentication succeeds and records the proven sender, empty when unknown.
 func decryptedApplicationMessage(message map[string]any, decrypted DecryptedMessage) map[string]any {
-	session, body := splitSessionLabel(string(decrypted.Plaintext))
-	message["body"] = body
-	if session != "" {
-		message[senderSessionField] = session
+	header, body := readPlaintextHeader(string(decrypted.Plaintext))
+	if !routedAsEncrypted(message, header.target) {
+		return refusedRerouted(message, decrypted)
 	}
+	message["body"] = body
+	if header.session != "" {
+		message[senderSessionField] = header.session
+	}
+	rememberReplyTarget(message)
 	message[mlsSenderIdentityField] = decrypted.Sender.Identity
 	message[mlsSenderFingerprintField] = decrypted.Sender.Fingerprint
 	delete(message, "ciphertext")

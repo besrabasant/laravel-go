@@ -28,6 +28,16 @@ type watchFileOffer struct {
 	From           string    `json:"from"`
 	// Session is the session label the sender claims, safe to show.
 	Session string `json:"session,omitempty"`
+	// For is the provider session key (such as "claude:<session-id>") of
+	// the one window the relay routed the message to; empty for messages
+	// any window of the agent may take.
+	For string `json:"for,omitempty"`
+}
+
+// SessionOfferLine is the offer line for a message the relay routed to the
+// window forKey: metadata only, like every offer line.
+func SessionOfferLine(messageID, conversationID int64, from, forKey string, now time.Time) ([]byte, error) {
+	return json.Marshal(watchFileOffer{OfferedAt: now.UTC(), ConversationID: conversationID, MessageID: messageID, From: from, For: forKey})
 }
 
 // WatchedSession checks the session the offer file is for before an offer.

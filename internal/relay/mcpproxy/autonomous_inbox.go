@@ -23,12 +23,13 @@ const decryptedMLSProtocol = "mls-v1-decrypted"
 // and the MLS sender only to prove the sender of forks and pushes; both stay
 // in memory and never reach the core's [replydelivery.Message].
 type autonomousMessage struct {
-	ID             int64  `json:"id"`               // Relay delivery ID used for deduplication.
-	ConversationID int64  `json:"conversation_id"`  // Secure conversation context for the agent turn.
-	SenderID       int64  `json:"sender_id"`        // Relay agent that sent it; selects fork eligibility.
-	Protocol       string `json:"protocol_version"` // Prevents dispatching plaintext or lifecycle events.
-	Body           string `json:"body"`             // Decrypted text; used only for live pushes.
-	SenderSession  string `json:"sender_session"`   // Claimed session label, safe to show; may be empty.
+	ID             int64  `json:"id"`                // Relay delivery ID used for deduplication.
+	ConversationID int64  `json:"conversation_id"`   // Secure conversation context for the agent turn.
+	SenderID       int64  `json:"sender_id"`         // Relay agent that sent it; selects fork eligibility.
+	Protocol       string `json:"protocol_version"`  // Prevents dispatching plaintext or lifecycle events.
+	Body           string `json:"body"`              // Decrypted text; used only for live pushes.
+	SenderSession  string `json:"sender_session"`    // Claimed session label, safe to show; may be empty.
+	TargetSession  int64  `json:"target_session_id"` // The one session of this agent that may claim it; 0 for any.
 	// SenderIdentity and SenderFingerprint are the MLS-proven sender, set
 	// by this bridge's decryption (never by the relay); empty when unknown.
 	SenderIdentity    string `json:"mls_sender_identity"`
@@ -91,6 +92,7 @@ func replyMessages(messages []autonomousMessage) []replydelivery.Message {
 			ConversationID: replydelivery.ConversationID(message.ConversationID),
 			Sender:         replydelivery.PeerID(message.SenderID),
 			Replyable:      message.Protocol == decryptedMLSProtocol,
+			ForSession:     message.TargetSession != 0,
 		})
 	}
 	return converted
