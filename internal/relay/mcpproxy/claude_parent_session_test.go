@@ -39,3 +39,17 @@ func TestClaudeLocatorRefusesAPrintModeParent(t *testing.T) {
 		t.Fatalf("interactive parent: %+v, %v", own, err)
 	}
 }
+
+// TestClaudeLocatorPicksTheWatchFileWithoutChannels registers the offer
+// file for a session started without development channels, and the channel
+// push for one started with them.
+func TestClaudeLocatorPicksTheWatchFileWithoutChannels(t *testing.T) {
+	plain := claudeParentSession{registry: fixedSession{}, launch: fixedLaunch{}, parentPID: 100}
+	if own, _ := plain.LocateOwnSession(t.Context()); len(own.Channels) != 1 || own.Channels[0] != LiveChannelWatch {
+		t.Fatalf("plain session channels = %v", own.Channels)
+	}
+	channels := claudeParentSession{registry: fixedSession{}, launch: fixedLaunch{DevelopmentChannels: true}, parentPID: 100}
+	if own, _ := channels.LocateOwnSession(t.Context()); len(own.Channels) != 1 || own.Channels[0] != LiveChannelClaude {
+		t.Fatalf("channel session channels = %v", own.Channels)
+	}
+}

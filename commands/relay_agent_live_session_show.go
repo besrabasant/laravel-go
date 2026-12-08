@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -55,7 +56,19 @@ func (command *RelayAgentLiveSessionShow) Run(_ context.Context, c *console.Cons
 		return fmt.Errorf("the registration is unusable, so messages go to background turns; register again: %w", err)
 	}
 	printLiveSession(c, registration)
-	return nil
+	return printOffersFile(c, command.target.installationID, registration)
+}
+
+// printOffersFile names the file a watch-file session follows.
+func printOffersFile(c *console.Console, installationID string, registration mcpproxy.LiveSessionRegistration) error {
+	if !slices.Contains(registration.Channels, mcpproxy.LiveChannelWatch) {
+		return nil
+	}
+	path, err := mcpproxy.LiveOffersPath(installationID)
+	if err == nil {
+		c.Linef("Watch:      tail -n0 -F %s", path)
+	}
+	return err
 }
 
 // printLiveSession prints one registration; empty targets are omitted.

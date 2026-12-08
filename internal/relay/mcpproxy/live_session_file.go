@@ -246,7 +246,7 @@ func validLiveSource(registration LiveSessionRegistration) bool {
 // validateLiveTarget re-parses the provider target, so only values the
 // registration command would accept are ever used.
 func validateLiveTarget(registration LiveSessionRegistration) error {
-	if slices.Contains(registration.Channels, LiveChannelClaude) {
+	if slices.ContainsFunc(registration.Channels, isClaudeSessionChannel) {
 		if _, err := replydelivery.ParseWorkingSessionID(string(registration.ClaudeSessionID)); err != nil {
 			return fmt.Errorf("Claude session ID: %w", err)
 		}

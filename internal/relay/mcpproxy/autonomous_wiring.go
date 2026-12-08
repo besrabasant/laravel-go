@@ -30,6 +30,9 @@ type autonomousWatcherFiles struct {
 	// liveSessionPath is the registered live session (JSON, owner-only),
 	// written only by the user's relay:agent:live-session commands.
 	liveSessionPath string
+	// liveOffersPath is the offer file a Claude session registered with the
+	// watch-file channel follows (JSON lines, owner-only, no message text).
+	liveOffersPath string
 	// deliverySettingsPath holds the open-session-first settings (JSON,
 	// owner-only), written only by the relay:agent:delivery commands.
 	deliverySettingsPath string
@@ -67,7 +70,7 @@ func (files autonomousWatcherFiles) conversationLockPath(conversation replydeliv
 //
 // Example: <cache>/agent-relay/watcher/<id>.lock, <id>.lock.json,
 // <id>.lock.json.sessions.json, <id>.turns.json, <id>.working-session.json,
-// <id>.live-session.json, <id>.delivery.json, <id>.session-notes.json,
+// <id>.live-session.json, <id>.live-offers.jsonl, <id>.delivery.json, <id>.session-notes.json,
 // <id>.full-sessions.json
 func newAutonomousWatcherFiles(directory, installationID string) autonomousWatcherFiles {
 	lockPath := filepath.Join(directory, installationID+".lock")
@@ -78,6 +81,7 @@ func newAutonomousWatcherFiles(directory, installationID string) autonomousWatch
 		journalPath:          filepath.Join(directory, installationID+".turns.json"),
 		workingSessionPath:   filepath.Join(directory, installationID+".working-session.json"),
 		liveSessionPath:      filepath.Join(directory, installationID+".live-session.json"),
+		liveOffersPath:       filepath.Join(directory, installationID+".live-offers.jsonl"),
 		deliverySettingsPath: filepath.Join(directory, installationID+".delivery.json"),
 		sessionNotesPath:     filepath.Join(directory, installationID+".session-notes.json"),
 		fullSessionPath:      filepath.Join(directory, installationID+".full-sessions.json"),
@@ -140,4 +144,11 @@ func withWorkingSessionPorts(ports replydelivery.ReplyDeliveryPorts, bridge auto
 		ports.Forker = forker
 	}
 	return ports
+}
+
+// LiveOffersPath returns the offer file a Claude session registered with
+// the watch-file channel follows, for example with tail -n0 -F.
+func LiveOffersPath(installationID string) (string, error) {
+	files, err := prepareAutonomousWatcherFiles(installationID)
+	return files.liveOffersPath, err
 }
