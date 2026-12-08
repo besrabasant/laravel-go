@@ -30,6 +30,8 @@ type sendEncryptedMessageInput struct {
 	ConversationID int64  `json:"conversation_id" jsonschema:"Conversation to send the encrypted message to"`
 	IdempotencyKey string `json:"idempotency_key" jsonschema:"Stable key reused when retrying this send"`
 	Ciphertext     string `json:"ciphertext" jsonschema:"Canonical base64 encoded MLS 1.0 application message; relay stores it without decoding"`
+	// TargetSessionID routes the message to one session of the recipient.
+	TargetSessionID int64 `json:"target_session_id,omitempty" jsonschema:"Optional session of the recipient that alone may claim this message; it stays pending while that session is offline"`
 }
 
 // removeMemberInput contains the MLS removal Commit and target member.

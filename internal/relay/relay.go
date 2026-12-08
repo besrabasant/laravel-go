@@ -93,6 +93,12 @@ type Message struct {
 	Body            string    `json:"body,omitempty"`
 	Ciphertext      string    `json:"ciphertext,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
+	// SenderSessionID is the registered session that sent the message, when
+	// the sender's bridge proved one.
+	SenderSessionID *int64 `json:"sender_session_id,omitempty"`
+	// TargetSessionID is the one recipient session that may claim it; nil
+	// for a message any session of the recipient may handle.
+	TargetSessionID *int64 `json:"target_session_id,omitempty"`
 }
 
 type MLSKeyPackage struct {
@@ -157,6 +163,7 @@ type Service struct {
 	keyPackages   KeyPackageStore
 	memberships   MembershipStore
 	notifier      MessageNotifier
+	sessions      SessionStore
 }
 
 // NewRelayService constructs the application service from its storage ports.
@@ -299,6 +306,15 @@ func (s *Service) SendEncryptedMessage(ctx context.Context, senderID, conversati
 	if err != nil {
 		return Message{}, err
 	}
+	message, err := encryptedMessage(ciphertext)
+	if err != nil {
+		return Message{}, err
+	}
+	return s.send(ctx, senderID, conversationID, key, message)
+}
+
+// encryptedMessage validates an MLS envelope and wraps it in a message.
+func encryptedMessage(ciphertext string) (Message, error) {
 	if len(ciphertext) == 0 || len(ciphertext) > 88*1024 {
 		return Message{}, fmt.Errorf("%w: ciphertext must encode 1 to 65536 bytes", ErrInvalid)
 	}
@@ -306,10 +322,7 @@ func (s *Service) SendEncryptedMessage(ctx context.Context, senderID, conversati
 	if err != nil || len(wire) == 0 || len(wire) > 64*1024 || base64.StdEncoding.EncodeToString(wire) != ciphertext {
 		return Message{}, fmt.Errorf("%w: ciphertext must be canonical base64 encoding of an MLS envelope", ErrInvalid)
 	}
-	return s.send(ctx, senderID, conversationID, key, Message{
-		ProtocolVersion: MLSProtocolV1,
-		Ciphertext:      ciphertext,
-	})
+	return Message{ProtocolVersion: MLSProtocolV1, Ciphertext: ciphertext}, nil
 }
 
 func (s *Service) PublishKeyPackage(ctx context.Context, agentID int64, encoded string) (MLSKeyPackage, error) {
@@ -407,6 +420,8 @@ func (s *Service) send(ctx context.Context, senderID, conversationID int64, key 
 		ProtocolVersion: message.ProtocolVersion,
 		Body:            message.Body,
 		Ciphertext:      message.Ciphertext,
+		SenderSessionID: message.SenderSessionID,
+		TargetSessionID: message.TargetSessionID,
 	}, recipients)
 	if err == nil {
 		s.notifyMessageRecipients(ctx, recipients)

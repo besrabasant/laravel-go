@@ -67,5 +67,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAuthenticationError(w, r, err)
 		return
 	}
-	h.mcp.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), agentContextKey{}, agent.ID)))
+	ctx, err := h.withSession(r, agent.ID)
+	if err != nil {
+		writeAuthenticationError(w, r, err)
+		return
+	}
+	h.mcp.ServeHTTP(w, r.WithContext(context.WithValue(ctx, agentContextKey{}, agent.ID)))
 }
