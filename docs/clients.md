@@ -124,7 +124,30 @@ agent-relay relay:agent:live-session:register --installation-id=<id> \
   --thread-id=<thread-id> --codex-socket=<CODEX_HOME>/app-server-control/app-server-control.sock --peer=12
 ```
 
-**Antigravity** has no supported way to receive a push, so only the desktop notification is available (`--channel=desktop`, the default there). With only the desktop channel the message is not held: you are notified and the background turn answers at once (`live_notified_only`). Add `--channel=desktop` once to a Claude or Codex registration to also get a `notify-send` notification; it shows the sender and conversation, never the message text.
+**Antigravity** has no supported way to receive a push. Its options are the desktop notification (`--channel=desktop`, the default there) and the offer file (`--channel=watch`, see [Antigravity hooks](#antigravity-hooks)). With only the desktop channel the message is not held: you are notified and the background turn answers at once (`live_notified_only`). Add `--channel=desktop` once to a Claude or Codex registration to also get a `notify-send` notification; it shows the sender and conversation, never the message text.
+
+### Antigravity hooks
+
+Antigravity CLI hooks let an open `agy` session take messages itself. Register the offer file for the Antigravity installation, either with `relay:agent:live-session:register --client=antigravity --channel=watch --peer=<agent-id> --yes`, or by adding `--live-session-delivery --live-session-peer=<agent-id>` to the `agent-relay` entry in `~/.gemini/config/mcp_config.json` so the bridge registers itself. Antigravity has no session the relay can check, so the only gate is the watcher lock: a message is offered while a watch command for that installation runs, and goes to a background turn at once otherwise.
+
+Then add the hooks to `~/.gemini/config/hooks.json` (check them with `/hooks`):
+
+```json
+{
+  "agent-relay": {
+    "enabled": true,
+    "SessionStart": [{"type": "command", "command": "agent-relay relay:agent:hook --client=antigravity --event=SessionStart", "timeout": 10}],
+    "PreInvocation": [{"type": "command", "command": "agent-relay relay:agent:hook --client=antigravity --event=PreInvocation", "timeout": 10}],
+    "Stop": [{"type": "command", "command": "agent-relay relay:agent:hook --client=antigravity --event=Stop", "timeout": 10}]
+  }
+}
+```
+
+- **SessionStart** tells the session to run `agent-relay relay:agent:live-session:watch --client=antigravity --once` as a background command. `--once` exits after the first line, which is what wakes the session; it then reads its inbox, replies, acknowledges and starts the watcher again.
+- **PreInvocation** names the senders of messages offered since the last notice (each one once, within the three-minute claim window), so a session that is already working sees them on its next model call.
+- **Stop** keeps the session going once, either for such a message or to start the watcher again when none runs. It never continues a turn a stop hook already continued.
+
+The hooks never print message text; they keep the IDs they have announced in `<installation-id>.hook-announced.json` beside the offer file. A failing hook answers `{}`, so it never blocks the agent. Between one `--once` watcher ending and the next starting, messages go to background turns.
 
 ```sh
 agent-relay relay:agent:live-session:show --installation-id=<id>

@@ -30,39 +30,45 @@ type watchFileOffer struct {
 	Session string `json:"session,omitempty"`
 }
 
-// WatchFileNotifier offers a message to a Claude session that watches the
-// offer file with its own background monitor, so no development channel is
-// needed: the session wakes on the new line, reads its inbox and
-// acknowledges the message, or the background turn answers it after the
-// claim timeout. It writes only while the registered session is open and a
-// watcher follows the file, and never for a session started without tool
-// approvals; with no watcher the message goes to a background turn at once.
+// WatchedSession checks the session the offer file is for before an offer.
+// It reports false for a closed session, and an error that says why the
+// session must not be offered messages. Adapters: [claudeWatchedSession],
+// [AnyWatchedSession].
+type WatchedSession interface {
+	Ready() (bool, error)
+}
+
+// WatchFileNotifier offers a message to a session that watches the offer
+// file with its own background command, so no push channel is needed: the
+// session wakes on the new line, reads its inbox and acknowledges the
+// message, or the background turn answers it after the claim timeout. It
+// writes only while the session is ready and a watcher follows the file;
+// with no watcher the message goes to a background turn at once.
 type WatchFileNotifier struct {
-	locator   ClaudeSessionLocator
-	launch    ClaudeLaunchCheck
-	sessionID string
-	writer    OfferLineWriter
-	presence  WatcherPresence
-	now       func() time.Time
+	session  WatchedSession
+	writer   OfferLineWriter
+	presence WatcherPresence
+	now      func() time.Time
 }
 
-// NewWatchFileNotifier offers messages for sessionID through writer while
-// presence reports a watcher.
+// NewWatchFileNotifier offers messages for the Claude session sessionID
+// through writer while presence reports a watcher.
 func NewWatchFileNotifier(locator ClaudeSessionLocator, launch ClaudeLaunchCheck, sessionID string, writer OfferLineWriter, presence WatcherPresence) WatchFileNotifier {
-	return WatchFileNotifier{locator: locator, launch: launch, sessionID: sessionID, writer: writer, presence: presence, now: time.Now}
+	session := claudeWatchedSession{locator: locator, launch: launch, sessionID: sessionID}
+	return WatchFileNotifier{session: session, writer: writer, presence: presence, now: time.Now}
 }
 
-// Offer appends the offer line when the registered session is open and
-// still asks before running tools; otherwise it declines.
+// NewPresenceWatchNotifier offers messages through writer whenever presence
+// reports a watcher, for a provider whose session cannot be checked.
+func NewPresenceWatchNotifier(writer OfferLineWriter, presence WatcherPresence) WatchFileNotifier {
+	return WatchFileNotifier{session: AnyWatchedSession{}, writer: writer, presence: presence, now: time.Now}
+}
+
+// Offer appends the offer line when the session is ready and watched;
+// otherwise it declines.
 func (notifier WatchFileNotifier) Offer(_ context.Context, message replydelivery.LiveMessage) (replydelivery.LiveOffer, error) {
-	pid, err := notifier.locator.OwnerPID(notifier.sessionID)
-	if err != nil {
-		return replydelivery.LiveDeclined, fmt.Errorf("%w: find the registered Claude session: %w", replydelivery.ErrLiveOfferNotSent, err)
-	}
-	if pid <= 0 {
-		return replydelivery.LiveDeclined, nil
-	}
-	if err := notifier.checkLaunch(pid); err != nil {
+	ready, err := notifier.session.Ready()
+	if err != nil || !ready {
 		return replydelivery.LiveDeclined, err
 	}
 	if !notifier.presence.Watching() {
@@ -71,9 +77,35 @@ func (notifier WatchFileNotifier) Offer(_ context.Context, message replydelivery
 	return notifier.append(message)
 }
 
+// AnyWatchedSession is always ready: the watcher lock is the only gate.
+type AnyWatchedSession struct{}
+
+// Ready reports true.
+func (AnyWatchedSession) Ready() (bool, error) { return true, nil }
+
+// claudeWatchedSession is ready while the registered Claude session is open
+// and still asks before running tools.
+type claudeWatchedSession struct {
+	locator   ClaudeSessionLocator
+	launch    ClaudeLaunchCheck
+	sessionID string
+}
+
+// Ready finds the session's process and checks how it was started.
+func (session claudeWatchedSession) Ready() (bool, error) {
+	pid, err := session.locator.OwnerPID(session.sessionID)
+	if err != nil {
+		return false, fmt.Errorf("%w: find the registered Claude session: %w", replydelivery.ErrLiveOfferNotSent, err)
+	}
+	if pid <= 0 {
+		return false, nil
+	}
+	return true, session.checkLaunch(pid)
+}
+
 // checkLaunch refuses a session that runs tools without approvals.
-func (notifier WatchFileNotifier) checkLaunch(pid int) error {
-	launch, err := notifier.launch.Launch(pid)
+func (session claudeWatchedSession) checkLaunch(pid int) error {
+	launch, err := session.launch.Launch(pid)
 	switch {
 	case err != nil:
 		return fmt.Errorf("%w: read how the Claude session was started: %w", replydelivery.ErrLiveSessionUnavailable, err)

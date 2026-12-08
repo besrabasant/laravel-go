@@ -25,6 +25,7 @@ var All = []laravel.Command{
 	&RelayAgentLiveSessionShow{},
 	&RelayAgentLiveSessionWatch{},
 	&RelayAgentStatus{},
+	&RelayAgentHook{},
 	&RelayAgentLiveSessionClear{},
 	&RelayAgentDeliveryConfigure{},
 	&RelayAgentDeliveryShow{},

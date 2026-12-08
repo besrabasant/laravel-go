@@ -44,8 +44,9 @@ func ParseLiveChannel(raw string) (LiveChannel, error) {
 }
 
 // liveChannelsFor lists the channels a provider supports: its own push, if
-// it has one, the offer file for Claude, and the desktop notification. Antigravity has no supported
-// push, so only the desktop notification is available for it.
+// it has one, the offer file for Claude and Antigravity, and the desktop
+// notification. Antigravity has no supported push, so its default is the
+// desktop notification.
 func liveChannelsFor(provider relay.AgentClient) []LiveChannel {
 	switch provider {
 	case relay.ClientClaude:
@@ -53,7 +54,7 @@ func liveChannelsFor(provider relay.AgentClient) []LiveChannel {
 	case relay.ClientCodex:
 		return []LiveChannel{LiveChannelCodex, LiveChannelDesktop}
 	}
-	return []LiveChannel{LiveChannelDesktop}
+	return []LiveChannel{LiveChannelDesktop, LiveChannelWatch}
 }
 
 // defaultLiveChannels is the provider's own push, or desktop for Antigravity.
@@ -79,7 +80,7 @@ func hasDuplicateChannel(channels []LiveChannel) bool {
 }
 
 // isClaudeSessionChannel reports whether the channel targets a Claude
-// session by its session ID.
+// session by its session ID when the provider is Claude.
 func isClaudeSessionChannel(channel LiveChannel) bool {
 	return channel == LiveChannelClaude || channel == LiveChannelWatch
 }

@@ -32,6 +32,7 @@ type RelayAgentLiveSessionWatch struct {
 	installationID string
 	client         string
 	interval       time.Duration
+	once           bool
 }
 
 // Name returns the command name for following offers.
@@ -47,6 +48,7 @@ func (command *RelayAgentLiveSessionWatch) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&command.installationID, "installation-id", "", "Installation ID from the agent-relay entry of the client's MCP configuration")
 	flags.StringVar(&command.client, "client", "", "Enrolled client (claude, codex or antigravity) whose installation to watch, instead of --installation-id")
 	flags.DurationVar(&command.interval, "interval", time.Second, "How often to check for new offers")
+	flags.BoolVar(&command.once, "once", false, "Exit after the first line, for agents woken when a background command finishes (Antigravity); start it again afterwards")
 }
 
 // Run follows the offer file and the turn journal until it is stopped.
@@ -60,7 +62,7 @@ func (command *RelayAgentLiveSessionWatch) Run(ctx context.Context, c *console.C
 		return err
 	}
 	defer watch.release()
-	for watch.poll() == nil && waitInterval(ctx, command.interval) {
+	for watch.poll() == nil && !(command.once && watch.printed) && waitInterval(ctx, command.interval) {
 	}
 	return watch.err
 }
@@ -91,6 +93,7 @@ type relayWatch struct {
 	lock     *flock.Flock
 	console  *console.Console
 	err      error
+	printed  bool // At least one line was printed.
 }
 
 // newRelayWatch opens the followers of installationID.
@@ -114,12 +117,18 @@ func newRelayWatch(installationID string, c *console.Console) (*relayWatch, erro
 func (watch *relayWatch) poll() error {
 	watch.holdLock()
 	watch.err = watch.offers.Poll(func(offer livesession.WatchFileOffer) {
-		watch.console.Linef("%s sent you a relay message.", offer.SenderName())
+		watch.print(offer.SenderName() + " sent you a relay message.")
 	})
 	for _, turn := range watch.turns.Poll() {
-		watch.console.Line(backgroundTurnLine(turn))
+		watch.print(backgroundTurnLine(turn))
 	}
 	return watch.err
+}
+
+// print writes one line and remembers that something was printed.
+func (watch *relayWatch) print(line string) {
+	watch.console.Line(line)
+	watch.printed = true
 }
 
 // holdLock takes the shared watcher lock; a moment's exclusive check by the

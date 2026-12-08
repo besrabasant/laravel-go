@@ -8,8 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"regexp"
+	"strconv"
 )
 
 // maxClaudeRegistryEntry bounds how much of one registry file is read.

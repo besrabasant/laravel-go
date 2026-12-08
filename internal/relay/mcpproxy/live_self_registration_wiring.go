@@ -58,15 +58,18 @@ func newLiveSelfRegistration(client relay.AgentClient, installationID string, op
 }
 
 // ownSessionLocator selects the locator for the provider that started this
-// bridge; Antigravity has no session to push into.
+// bridge. Antigravity has no session to push into; it is offered messages
+// through the watch file while its own watcher runs.
 func ownSessionLocator(client relay.AgentClient) (liveTargetLocator, error) {
 	switch client {
 	case relay.ClientClaude:
 		return newClaudeParentSession()
 	case relay.ClientCodex:
 		return newCodexServedThread()
+	case relay.ClientAntigravity:
+		return antigravityWatchSession{}, nil
 	}
-	return nil, errors.New("live self-registration supports Claude and Codex only")
+	return nil, errors.New("live self-registration supports Claude, Codex and Antigravity only")
 }
 
 // ownSessionPresence returns the presence check for Codex, whose bridge
