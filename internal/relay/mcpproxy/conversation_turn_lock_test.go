@@ -24,9 +24,7 @@ func TestConversationLockContention(t *testing.T) {
 	if err := first.Release(); err != nil {
 		t.Fatal(err)
 	}
-	if again, acquired, _ := locks.TryLockConversation(9); !acquired {
+	if _, acquired, _ := locks.TryLockConversation(9); !acquired {
 		t.Fatal("released lock not available")
-	} else {
-		_ = again.Release()
 	}
 }
