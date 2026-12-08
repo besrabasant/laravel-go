@@ -93,6 +93,7 @@ func newAutonomousWatcherFiles(directory, installationID string) autonomousWatch
 // prepareAutonomousWatcherFiles derives the installation's watcher files in
 // the user cache directory, creates their directory, and refuses it unless
 // it is the current user's own 0700 directory (a looser one is tightened).
+// The delivery settings live in the user config directory instead.
 func prepareAutonomousWatcherFiles(installationID string) (autonomousWatcherFiles, error) {
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
@@ -102,7 +103,10 @@ func prepareAutonomousWatcherFiles(installationID string) (autonomousWatcherFile
 	if err := os.MkdirAll(filepath.Dir(files.lockPath), 0700); err != nil {
 		return files, fmt.Errorf("create autonomous watcher directory: %w", err)
 	}
-	return files, secureWatcherDirectory(filepath.Dir(files.lockPath))
+	if err := secureWatcherDirectory(filepath.Dir(files.lockPath)); err != nil {
+		return files, err
+	}
+	return placeDeliverySettings(files)
 }
 
 // systemClock is the production [replydelivery.Clock].
