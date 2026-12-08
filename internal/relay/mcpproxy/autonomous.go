@@ -60,8 +60,11 @@ type autonomousBridge struct {
 }
 
 // startAutonomousInbox attempts one worker start and returns its completion channel and ownership result.
+// A bridge whose binary was replaced on disk does not start a watcher, and
+// a running watcher stops once that happens, so a bridge started from the
+// new binary takes over without the user stopping old processes.
 func startAutonomousInbox(ctx context.Context, server *mcp.Server, bridge autonomousBridge) (<-chan error, bool, error) {
-	if autonomousWorkerDisabled() {
+	if autonomousWorkerDisabled() || runningBinary.Replaced() {
 		return nil, false, nil
 	}
 	lock, files, sessions, err := prepareAutonomousWorker(bridge.installationID)
@@ -69,8 +72,23 @@ func startAutonomousInbox(ctx context.Context, server *mcp.Server, bridge autono
 		return nil, false, err
 	}
 	bridge.sessions, bridge.sessionPath = sessions, files.sessionPath
-	done, err := connectAutonomousWorker(ctx, server, bridge, files, lock)
-	return done, err == nil, err
+	return startReplaceableWorker(ctx, server, bridge, files, lock)
+}
+
+// runningBinary detects a replaced agent-relay binary.
+var runningBinary binaryReplacement = procBinaryReplacement{}
+
+// startReplaceableWorker runs the worker under a context the binary
+// replacement check cancels.
+func startReplaceableWorker(ctx context.Context, server *mcp.Server, bridge autonomousBridge, files autonomousWatcherFiles, lock *flock.Flock) (<-chan error, bool, error) {
+	workerCtx, cancel := context.WithCancel(ctx)
+	done, err := connectAutonomousWorker(workerCtx, server, bridge, files, lock)
+	if err != nil {
+		cancel()
+		return nil, false, err
+	}
+	go stopOnBinaryReplacement(workerCtx, cancel, runningBinary, binaryHandoverInterval)
+	return cancelWhenDone(done, cancel), true, nil
 }
 
 // prepareAutonomousWorker acquires the per-installation lock and restores
