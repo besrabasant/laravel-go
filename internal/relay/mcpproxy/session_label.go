@@ -64,7 +64,7 @@ func parentClaudeSessionName() string {
 	if err != nil {
 		return ""
 	}
-	name := providersession.NewClaudeSessionRegistryProbe(directory).NameOfProcess(os.Getppid())
+	name := providersession.NewClaudeSessionRegistryProbe(directory).NameOfProcess(sessionProcess())
 	return livesession.SafePeerName(name)
 }
 

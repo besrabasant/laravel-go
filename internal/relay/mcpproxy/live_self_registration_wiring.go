@@ -91,7 +91,7 @@ func newClaudeParentSession() (liveTargetLocator, error) {
 	}
 	directory, err := providersession.ClaudeSessionRegistryDirectory()
 	registry := providersession.NewClaudeSessionRegistryProbe(directory)
-	return claudeParentSession{registry: registry, launch: livesession.ProcClaudeLaunchCheck{}, parentPID: os.Getppid()}, err
+	return claudeParentSession{registry: registry, launch: livesession.ProcClaudeLaunchCheck{}, parentPID: sessionProcess()}, err
 }
 
 // newCodexServedThread locates the thread from the daemon's stable socket

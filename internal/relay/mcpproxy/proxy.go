@@ -96,16 +96,22 @@ func runPreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, rel
 
 // servePreparedSecureBridge runs key maintenance, inbox polling, and the
 // live-session listener until MCP stdio closes.
+// Its workers run on their own context, so an in-place upgrade can stop
+// them while the connection keeps being served.
 func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions, prepared preparedBridge) error {
-	stopKeyPackageRefresh := startKeyPackageRefresh(ctx, remote, crypto)
+	workers, stopWorkers := context.WithCancel(ctx)
+	defer stopWorkers()
+	stopKeyPackageRefresh := startKeyPackageRefresh(workers, remote, crypto)
 	defer stopKeyPackageRefresh()
 	bridge := newWatcherBridge(relayURL, token, client, crypto, options)
-	if err := startOptionalAutonomousInbox(ctx, prepared.server, bridge, options.Autonomous); err != nil {
+	if err := startOptionalAutonomousInbox(workers, prepared.server, bridge, options.Autonomous); err != nil {
 		return err
 	}
-	prepared.stdio.startLiveListener(ctx, crypto.InstallationID)
-	stopSelfRegistration := startLiveSelfRegistration(ctx, client, crypto.InstallationID, options)
+	prepared.stdio.startLiveListener(workers, crypto.InstallationID)
+	stopSelfRegistration := startLiveSelfRegistration(workers, client, crypto.InstallationID, options)
 	defer stopSelfRegistration()
+	upgrade := newBridgeUpgrade(&prepared.stdio)
+	go upgrade.watch(ctx, func() { stopWorkers(); stopSelfRegistration() })
 	return serveSecureBridge(ctx, prepared)
 }
 

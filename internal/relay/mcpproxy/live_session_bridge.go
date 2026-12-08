@@ -87,7 +87,7 @@ func prepareLiveSocketPath(installationID string) (string, error) {
 	if err := prepareLiveSocketDirectory(files.socketDirectory); err != nil {
 		return "", err
 	}
-	return files.liveSocketPath(os.Getppid()), nil
+	return files.liveSocketPath(sessionProcess()), nil
 }
 
 // startTokenFile writes this start's token beside the socket it already
