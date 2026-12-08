@@ -68,7 +68,7 @@ func prepareApplicationMessage(ctx context.Context, remote *mcp.ClientSession, c
 	if err := flushApplicationOutbox(ctx, remote, crypto); err != nil {
 		return EncryptedApplicationMessage{}, fmt.Errorf("deliver pending encrypted messages before sending: %w", err)
 	}
-	message, err := crypto.EncryptApplicationMessage(ctx, input.ConversationID, input.IdempotencyKey, []byte(input.Body))
+	message, err := crypto.EncryptApplicationMessage(ctx, input.ConversationID, input.IdempotencyKey, labelledPlaintext(sendingSession.SessionLabel(), input.Body))
 	if err != nil {
 		return EncryptedApplicationMessage{}, fmt.Errorf("encrypt message locally: %w", err)
 	}

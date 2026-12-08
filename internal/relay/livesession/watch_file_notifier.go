@@ -26,6 +26,8 @@ type watchFileOffer struct {
 	ConversationID int64     `json:"conversation_id"`
 	MessageID      int64     `json:"message_id"`
 	From           string    `json:"from"`
+	// Session is the session label the sender claims, safe to show.
+	Session string `json:"session,omitempty"`
 }
 
 // WatchFileNotifier offers a message to a Claude session that watches the
@@ -85,7 +87,7 @@ func (notifier WatchFileNotifier) checkLaunch(pid int) error {
 func (notifier WatchFileNotifier) append(message replydelivery.LiveMessage) (replydelivery.LiveOffer, error) {
 	line, err := json.Marshal(watchFileOffer{
 		OfferedAt: notifier.now().UTC(), ConversationID: int64(message.Message.ConversationID),
-		MessageID: int64(message.Message.ID), From: peerLabel(message),
+		MessageID: int64(message.Message.ID), From: peerLabel(message), Session: SafePeerName(message.SenderSession),
 	})
 	if err == nil {
 		err = notifier.writer.AppendLine(line)

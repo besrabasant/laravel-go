@@ -198,6 +198,14 @@ Existing agent sessions generally do not reload changed tools automatically. In 
 
 The enrollment flow does not revoke an older token. On the relay host, run `go run . relay:agent:tokens --agent-id AGENT_ID` to identify active token IDs without exposing their secrets. Confirm the new client can connect, then revoke superseded credentials with `go run . relay:agent:revoke-token --id TOKEN_ID`.
 
+## Session names
+
+Several sessions of one agent (for example two Claude Code windows) share one relay identity, so every message also carries the name of the session that sent it. Transcripts show it after the agent name, such as `From Claude Code (orchestrator): "..."`, and so do pushes and watch lines.
+
+The name is, in order: the `AGENT_RELAY_SESSION_NAME` environment variable of the agent process (for example `AGENT_RELAY_SESSION_NAME=docs claude`); `background run` for a relay background turn; the Claude Code session's own name (set with `/rename`); otherwise the name of the agent's working directory. Only names made of letters, digits, `.`, `_` and `-`, with single spaces, up to 80 characters, are shown.
+
+The name travels inside the encrypted text, on a first line `agent-relay-session: <name>` that the receiving bridge removes; the relay never sees it. It is claimed by the sending session: MLS proves which agent sent a message, not which of its sessions, so treat the name as a label, never as proof. A bridge older than this feature shows that first line as part of the message.
+
 ## Delivery status
 
 To see how messages reach each agent on this host, run:

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"regexp"
 )
 
@@ -46,6 +47,8 @@ type claudeRegistryEntry struct {
 	// Kind is "interactive" for a terminal session; print-mode and SDK
 	// processes also write entries.
 	Kind string `json:"kind"`
+	// Name is the session's name, as /rename sets it; may be empty.
+	Name string `json:"name"`
 }
 
 // SessionOpen reports whether a live Claude Code process has id open.
@@ -123,4 +126,18 @@ func claudeProbeForUser() OpenSessionProbe {
 		return nil
 	}
 	return NewClaudeSessionRegistryProbe(directory)
+}
+
+// NameOfProcess returns the name of the session the live Claude Code
+// process pid has open, or "" when it has no entry, no name, or the entry
+// belongs to an earlier process with the same PID.
+func (probe ClaudeSessionRegistryProbe) NameOfProcess(pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	entry, err := readClaudeRegistryEntry(filepath.Join(probe.directory, strconv.Itoa(pid)+".json"))
+	if err != nil || entry.PID != pid || !probe.liveness.Running(entry.PID, entry.ProcStart) {
+		return ""
+	}
+	return entry.Name
 }

@@ -29,7 +29,7 @@ func (reader inboxLiveMessages) ReadLiveMessage(ctx context.Context, message rep
 	if !found {
 		return replydelivery.LiveMessage{}, errLiveBodyMissing
 	}
-	live := replydelivery.LiveMessage{Message: message, Body: listed.body}
+	live := replydelivery.LiveMessage{Message: message, Body: listed.body, SenderSession: listed.session}
 	if pin, err := reader.pins.PinnedPeerIdentity(ctx, int64(message.Sender)); err == nil {
 		live.SenderIdentity = pin.AgentName
 	}

@@ -13,8 +13,9 @@ import (
 // message of the latest inbox listing: its MLS-proven sender and, only with
 // live-session delivery, its text.
 type listedMessage struct {
-	sender MLSSender
-	body   string
+	sender  MLSSender
+	session string
+	body    string
 }
 
 // inboxListing holds the latest secure inbox listing in memory only, for the
@@ -52,7 +53,7 @@ func (listing *inboxListing) remember(messages []autonomousMessage) {
 
 // entry keeps the sender, and the text only when live pushes need it.
 func (listing *inboxListing) entry(message autonomousMessage) listedMessage {
-	entry := listedMessage{sender: MLSSender{Identity: message.SenderIdentity, Fingerprint: message.SenderFingerprint}}
+	entry := listedMessage{sender: MLSSender{Identity: message.SenderIdentity, Fingerprint: message.SenderFingerprint}, session: message.SenderSession}
 	if listing.keepBodies {
 		entry.body = message.Body
 	}

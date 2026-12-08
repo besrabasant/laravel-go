@@ -16,7 +16,7 @@ func withReadTranscripts(ctx context.Context, remote *mcp.ClientSession, output 
 	for _, raw := range visible {
 		if message, ok := raw.(map[string]any); ok {
 			body, _ := message["body"].(string)
-			message["transcript_for_user"] = receivedTranscript(names.of(message), body)
+			message["transcript_for_user"] = receivedTranscript(withSession(names.of(message), message), body)
 		}
 	}
 	output["note_for_agent"] = readNote
@@ -50,4 +50,18 @@ func (names *senderNames) relayDirectory() map[int64]string {
 		names.directory, _ = relayAgentNames(names.ctx, names.remote)
 	}
 	return names.directory
+}
+
+// withSession adds the sender's claimed session label to its name.
+//
+// Example: ("Claude Code", {"sender_session": "orchestrator"}) gives "Claude Code (orchestrator)".
+func withSession(name string, message map[string]any) string {
+	session, _ := message[senderSessionField].(string)
+	if session == "" {
+		return name
+	}
+	if name == "" {
+		name = otherAgentName
+	}
+	return name + " (" + session + ")"
 }

@@ -18,6 +18,9 @@ type LiveMessage struct {
 	// Adapters show it only when it is a safe label (see the livesession
 	// package) and only inside the untrusted part of a push.
 	SenderIdentity string
+	// SenderSession is the session label the sender claims, already checked
+	// to be safe to show; empty when the message carries none.
+	SenderSession string
 	// Body is the decrypted message text.
 	Body string
 }

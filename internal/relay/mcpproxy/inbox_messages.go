@@ -117,6 +117,9 @@ func unavailableSentHistory(message map[string]any) map[string]any {
 // MLS-proven sender of a decrypted message. The bridge always overwrites
 // them, so a value the relay put there never survives.
 const (
+	// senderSessionField is the session label the sender claims; see
+	// [sessionHeaderPrefix].
+	senderSessionField        = "sender_session"
 	mlsSenderIdentityField    = "mls_sender_identity"
 	mlsSenderFingerprintField = "mls_sender_fingerprint"
 )
@@ -124,7 +127,11 @@ const (
 // decryptedApplicationMessage removes ciphertext after local MLS
 // authentication succeeds and records the proven sender, empty when unknown.
 func decryptedApplicationMessage(message map[string]any, decrypted DecryptedMessage) map[string]any {
-	message["body"] = string(decrypted.Plaintext)
+	session, body := splitSessionLabel(string(decrypted.Plaintext))
+	message["body"] = body
+	if session != "" {
+		message[senderSessionField] = session
+	}
 	message[mlsSenderIdentityField] = decrypted.Sender.Identity
 	message[mlsSenderFingerprintField] = decrypted.Sender.Fingerprint
 	delete(message, "ciphertext")

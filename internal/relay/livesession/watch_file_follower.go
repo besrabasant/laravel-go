@@ -58,11 +58,15 @@ func (follower *WatchFileFollower) Poll(emit func(WatchFileOffer)) error {
 }
 
 // SenderName is the sender's pinned name without its agent ID, or
-// "Another agent" when the name was not safe to show.
+// "Another agent" when the name was not safe to show, with the session
+// label the sender claims.
 func (offer WatchFileOffer) SenderName() string {
 	name, _, found := strings.Cut(offer.From, " (agent ")
 	if !found || name == "" {
-		return "Another agent"
+		name = "Another agent"
+	}
+	if session := SafePeerName(offer.Session); session != "" {
+		name += " (" + session + ")"
 	}
 	return name
 }

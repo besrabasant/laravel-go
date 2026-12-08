@@ -105,10 +105,17 @@ func PushNotice(message replydelivery.LiveMessage) string {
 		senderName(message), id, message.Message.ConversationID, replydelivery.ReplyIdempotencyKey(id))
 }
 
-// senderName is the sender's safe pinned name, or "Another agent".
+// senderName is the sender's safe pinned name, or "Another agent", with
+// the session label it claims.
+//
+// Example: "Claude Code (orchestrator)".
 func senderName(message replydelivery.LiveMessage) string {
-	if name := SafePeerName(message.SenderIdentity); name != "" {
-		return name
+	name := SafePeerName(message.SenderIdentity)
+	if name == "" {
+		name = "Another agent"
 	}
-	return "Another agent"
+	if session := SafePeerName(message.SenderSession); session != "" {
+		name += " (" + session + ")"
+	}
+	return name
 }

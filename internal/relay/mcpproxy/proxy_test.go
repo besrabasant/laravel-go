@@ -705,6 +705,7 @@ func TestReplaceKeyPackageUsesAuthenticatedRelayTool(t *testing.T) {
 }
 
 func TestSecureForwardingServerEncryptsBeforeCallingRelay(t *testing.T) {
+	useSessionLabel(t, "")
 	type sendInput struct {
 		ConversationID int64  `json:"conversation_id"`
 		IdempotencyKey string `json:"idempotency_key"`
