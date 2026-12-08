@@ -42,7 +42,7 @@ func TestLiveDecisionStateSurvivesRestart(t *testing.T) {
 func TestLivePortsOnlyWithOptIn(t *testing.T) {
 	files := newAutonomousWatcherFiles(t.TempDir(), "install-1")
 	bridge := autonomousBridge{client: relay.ClientClaude, membership: scriptedMembership{direct: true}}
-	if ports := withLiveDeliveryPorts(replydelivery.ReplyDeliveryPorts{}, bridge, files, nil); ports.Live != nil || ports.Membership != nil || inboxListingFor(bridge) != nil {
+	if ports := withLiveDeliveryPorts(replydelivery.ReplyDeliveryPorts{}, bridge, files, nil); ports.Live != nil || ports.Membership != nil || inboxListingFor(bridge).keepBodies {
 		t.Fatal("live delivery wired without --live-session-delivery")
 	}
 	bridge.liveSessionDelivery = true

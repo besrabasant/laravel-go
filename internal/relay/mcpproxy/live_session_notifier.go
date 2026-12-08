@@ -23,6 +23,9 @@ import (
 type registeredLiveNotifier struct {
 	store LiveSessionFile
 	files autonomousWatcherFiles
+	// unprotected decides which senders may push into a Codex thread that
+	// runs without approvals; the user's delivery settings, read per offer.
+	unprotected livesession.UnprotectedPushPolicy
 }
 
 // Offer routes the message through the current registration.
@@ -57,7 +60,8 @@ func (notifier registeredLiveNotifier) channel(channel LiveChannel, registration
 	case LiveChannelClaude:
 		return livesession.NewClaudeSessionRouter(claudeRegistryLocator{}, livesession.ProcClaudeLaunchCheck{}, string(registration.ClaudeSessionID), notifier.files.liveSocketPath, livesession.OwnerOnlySocket{})
 	case LiveChannelCodex:
-		return livesession.NewCodexAppServerNotifier(livesession.WebSocketAppServerDialer{}, registration.Codex, livesession.LinkedOwnerOnlySocket{}, livesession.NewProcCodexAttendance())
+		return livesession.NewCodexAppServerNotifierWithPolicy(livesession.WebSocketAppServerDialer{}, registration.Codex,
+			livesession.LinkedOwnerOnlySocket{}, livesession.NewProcCodexAttendance(), notifier.unprotected)
 	}
 	return livesession.NewDesktopNotifier(livesession.ExecCommandRunner{})
 }

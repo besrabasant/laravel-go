@@ -34,7 +34,7 @@ func (delivery *ReplyDelivery) decideLive(ctx context.Context, message Message) 
 	case record.liveDecided():
 		return delivery.earlierLiveDecision(record)
 	case record.hadBackgroundTurn():
-		return delivery.saveLiveDecision(message, LiveFallbackPreviouslyParked)
+		return delivery.saveLiveDecision(message, notOffered(LiveFallbackPreviouslyParked))
 	}
 	return delivery.saveLiveDecision(message, delivery.offer(ctx, message))
 }
@@ -57,10 +57,11 @@ func (delivery *ReplyDelivery) earlierLiveDecision(record DeliveryRecord) liveDe
 // before it; any other reason clears it. NextAttempt is set to now when still
 // empty, because every persisted record must carry one; the claim deadline,
 // not NextAttempt, is what holds an offered message.
-func (delivery *ReplyDelivery) saveLiveDecision(message Message, reason LiveFallbackReason) liveDecision {
+func (delivery *ReplyDelivery) saveLiveDecision(message Message, verdict liveVerdict) liveDecision {
+	reason := verdict.fallback
 	record := delivery.schedule[message.ID]
 	if reason == LiveFallbackNone {
-		delivery.journalLiveOffer(message)
+		delivery.journalLiveOffer(message, verdict.outcome)
 	} else {
 		record.LiveClaimDeadline = time.Time{}
 	}
@@ -74,22 +75,22 @@ func (delivery *ReplyDelivery) saveLiveDecision(message Message, reason LiveFall
 }
 
 // offer applies the gates, records the claim window, then hands the message
-// to the notifier. It returns [LiveFallbackNone] when the message was, or may
-// have been, offered.
-func (delivery *ReplyDelivery) offer(ctx context.Context, message Message) LiveFallbackReason {
+// to the notifier. Its verdict has no fallback reason when the message was,
+// or may have been, offered.
+func (delivery *ReplyDelivery) offer(ctx context.Context, message Message) liveVerdict {
 	if reason := delivery.liveGate(ctx, message); reason != LiveFallbackNone {
-		return reason
+		return notOffered(reason)
 	}
 	live, err := delivery.ports.Live.Reader.ReadLiveMessage(ctx, message)
 	if err != nil {
 		slog.Warn("read relay message for live delivery", "message_id", message.ID, "error", err)
-		return LiveFallbackFailed
+		return notOffered(LiveFallbackFailed)
 	}
 	if !delivery.reserveLiveOffer(message) {
-		return LiveFallbackStateUnsaved
+		return notOffered(LiveFallbackStateUnsaved)
 	}
 	offer, err := delivery.ports.Live.Notifier.Offer(ctx, live)
-	return offerFallback(offer, err, message.ID)
+	return offerVerdict(offer, err, message.ID)
 }
 
 // liveGate mirrors the fork gates: a registration must exist and name the
@@ -127,53 +128,24 @@ func (delivery *ReplyDelivery) liveRegistration() (LiveSession, LiveFallbackReas
 	return session, LiveFallbackNone
 }
 
-// offerFallback maps the notifier's answer to a fallback reason. Only an
-// error that proves nothing was sent lets the background turn run now; any
-// other error may follow a delivered offer, so it keeps the claim window.
-// Errors are logged by message ID only.
-func offerFallback(offer LiveOffer, err error, id MessageID) LiveFallbackReason {
-	switch {
-	case errors.Is(err, ErrLiveSessionUnavailable):
-		return LiveFallbackUnavailable
-	case errors.Is(err, ErrLiveSessionUnprotected):
-		return LiveFallbackUnprotected
-	case errors.Is(err, ErrLiveOfferNotSent):
-		slog.Warn("offer relay message to live session", "message_id", id, "error", err)
-		return LiveFallbackFailed
-	case err != nil:
-		slog.Warn("live offer outcome unknown; treated as offered", "message_id", id, "error", err)
-		return LiveFallbackNone
-	}
-	return offeredFallback(offer)
-}
-
-// offeredFallback maps a successful notifier answer.
-func offeredFallback(offer LiveOffer) LiveFallbackReason {
-	switch offer {
-	case LiveOffered:
-		return LiveFallbackNone
-	case LiveNotifiedOnly:
-		return LiveFallbackNotifiedOnly
-	}
-	return LiveFallbackDeclined
-}
-
 // journalLiveOffer records the offer itself, metadata only, so the journal
-// shows why no background turn ran right away.
-func (delivery *ReplyDelivery) journalLiveOffer(message Message) {
+// shows why no background turn ran right away and whether the push went to a
+// session without approvals.
+func (delivery *ReplyDelivery) journalLiveOffer(message Message, outcome Outcome) {
 	now := delivery.ports.Clock.Now()
-	record := TurnRecord{StartedAt: now, FinishedAt: now, MessageID: message.ID, ConversationID: message.ConversationID, Outcome: OutcomeLiveOffered, ReplyMode: ReplyModeLive}
+	record := TurnRecord{StartedAt: now, FinishedAt: now, MessageID: message.ID, ConversationID: message.ConversationID, Outcome: outcome, ReplyMode: ReplyModeLive}
 	if err := delivery.ports.Journal.RecordTurn(record); err != nil {
 		slog.Warn("journal live offer", "message_id", message.ID, "error", err)
 	}
 }
 
 // answeredMeanwhile re-reads the inbox immediately before a background turn
-// starts, when live delivery may have raced it, so a message the open session
-// acknowledged in the meantime is never answered twice. An unreadable inbox
-// ends the attempt as [OutcomeBridgeUnavailable], retried soon.
+// starts, when live delivery may have raced it or full turns are configured,
+// so a message the open session acknowledged in the meantime is never
+// answered twice. An unreadable inbox ends the attempt as
+// [OutcomeBridgeUnavailable], retried soon.
 func (delivery *ReplyDelivery) answeredMeanwhile(ctx context.Context, message Message, record *TurnRecord) bool {
-	if delivery.ports.Live == nil {
+	if delivery.ports.Live == nil && !delivery.fullModeConfigured() {
 		return false
 	}
 	acknowledged, err := delivery.acknowledged(ctx, message)

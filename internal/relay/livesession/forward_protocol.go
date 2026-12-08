@@ -38,6 +38,11 @@ type forwardedOffer struct {
 	SenderID       int64  `json:"sender_id"`
 	SenderIdentity string `json:"sender_identity"`
 	Body           string `json:"body"`
+	// Kind is empty for an offer and [forwardKindNote] for a session note,
+	// which carries Note and no message.
+	Kind forwardKind `json:"kind,omitempty"`
+	// Note is the note text, relay-generated and never peer text.
+	Note string `json:"note,omitempty"`
 }
 
 // forwardStatus is the bridge's answer to one offer. The values separate

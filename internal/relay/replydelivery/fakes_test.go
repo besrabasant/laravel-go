@@ -135,6 +135,12 @@ type deliveryHarness struct {
 	senders         *fakeSenders
 	// live stays nil unless a test enables live-session delivery.
 	live *LiveDeliveryPorts
+	// background, full, locks, and notes are the open-session-first
+	// ports; nil keeps them off.
+	background BackgroundPolicies
+	full       FullAgentLauncher
+	locks      ConversationTurnLock
+	notes      SessionNotes
 }
 
 // allowedPeer is the sender of the harness message and the peer named in
@@ -161,6 +167,7 @@ func (harness *deliveryHarness) ports() ReplyDeliveryPorts {
 		Sessions:        harness.sessions,
 		WorkingSessions: harness.workingSessions, Forker: harness.forker, Membership: harness.membershipPort(),
 		Senders: harness.sendersPort(), Live: harness.live,
+		Background: harness.background, FullLauncher: harness.full, ConversationLocks: harness.locks, Notes: harness.notes,
 	}
 }
 

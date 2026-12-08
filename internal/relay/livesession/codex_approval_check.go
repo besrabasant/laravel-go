@@ -65,22 +65,27 @@ type codexResumeParams struct {
 }
 
 // requireAttendedThread checks, before anything is written to the thread,
-// that gate admits it and that it still asks the user for approvals.
-// thread/resume also subscribes this connection, which turn/start needs. An
-// approval setting it cannot read counts as unattended, except a new thread
-// with no rollout yet, which is simply not reachable until its first turn.
-func requireAttendedThread(ctx context.Context, conn AppServerConnection, gate codexThreadGate) error {
+// that gate admits it and that it still asks the user for approvals, or,
+// for a thread without approvals, that the user allow-listed this sender
+// (gate.unprotectedAllowed). thread/resume also subscribes this connection,
+// which turn/start needs. An approval setting it cannot read counts as
+// unattended and is refused even for allow-listed senders, except a new
+// thread with no rollout yet, which is simply not reachable until its first
+// turn.
+func requireAttendedThread(ctx context.Context, conn AppServerConnection, gate codexThreadGate) (codexProtection, error) {
 	if err := gate.requireOpen(ctx, conn); err != nil {
-		return err
+		return codexAttended, err
 	}
 	settings, err := resumeForSettings(ctx, conn, gate.thread)
-	if err != nil {
-		return err
+	switch {
+	case err != nil:
+		return codexAttended, err
+	case settings.attended():
+		return codexAttended, nil
+	case gate.unprotectedAllowed:
+		return codexUnprotectedAllowed, nil
 	}
-	if !settings.attended() {
-		return fmt.Errorf("%w: Codex thread runs without user approvals", replydelivery.ErrLiveSessionUnprotected)
-	}
-	return nil
+	return codexAttended, fmt.Errorf("%w: Codex thread runs without user approvals", replydelivery.ErrLiveSessionUnprotected)
 }
 
 // resumeForSettings runs thread/resume and classifies its failure: no

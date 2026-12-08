@@ -19,13 +19,16 @@ const (
 	// ReplyModeLive marks a journal entry for a message pushed into the
 	// user's open interactive session instead of a background turn.
 	ReplyModeLive ReplyMode = "live"
+	// ReplyModeFull means a full background turn ran: the agent in its
+	// working directory with its normal tools and a scoped relay bridge.
+	ReplyModeFull ReplyMode = "full"
 )
 
 // Valid reports whether the mode is a known wire value. The empty value is
 // accepted for journal entries written before reply modes existed.
 func (mode ReplyMode) Valid() bool {
 	switch mode {
-	case "", ReplyModeFresh, ReplyModeForked, ReplyModeLive:
+	case "", ReplyModeFresh, ReplyModeForked, ReplyModeLive, ReplyModeFull:
 		return true
 	}
 	return false

@@ -46,4 +46,10 @@ const (
 	// open session can claim the message; the core runs the background turn
 	// immediately (journal reason [LiveFallbackNotifiedOnly]).
 	LiveNotifiedOnly
+	// LiveOfferedUnprotected means the message was handed to a session
+	// that runs without user approvals, under the user's allow-list for
+	// such sessions, with the untrusted-peer notice in front of it. The core
+	// treats it like [LiveOffered] and journals
+	// [OutcomeLiveOfferedUnprotected].
+	LiveOfferedUnprotected
 )

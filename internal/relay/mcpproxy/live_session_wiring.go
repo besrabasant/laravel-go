@@ -8,12 +8,10 @@ import (
 )
 
 // inboxListingFor returns the in-memory inbox listing that proves senders
-// for forks and live pushes, keeping message text only with live-session
-// delivery. It is nil when neither is enabled, so nothing is kept then.
+// for forks, live pushes, and full turns, keeping message text only with
+// live-session delivery. Full turns are configured at run time, so the
+// sender identities of the last listing are always kept.
 func inboxListingFor(bridge autonomousBridge) *inboxListing {
-	if !bridge.liveSessionDelivery && !bridge.replyFromWorkingSession {
-		return nil
-	}
 	return newInboxListing(bridge.liveSessionDelivery)
 }
 
@@ -35,7 +33,8 @@ func withLiveDeliveryPorts(ports replydelivery.ReplyDeliveryPorts, bridge autono
 	ports = withSenderProof(ports, bridge, listing)
 	ports.Live = &replydelivery.LiveDeliveryPorts{
 		Sessions: store, Reader: inboxLiveMessages{listing: listing, pins: bridge.roster},
-		Notifier: registeredLiveNotifier{store: store, files: files}, ClaimTimeout: bridge.liveClaimTimeout,
+		Notifier:     registeredLiveNotifier{store: store, files: files, unprotected: DeliverySettingsFile{path: files.deliverySettingsPath}},
+		ClaimTimeout: bridge.liveClaimTimeout,
 	}
 	return ports
 }

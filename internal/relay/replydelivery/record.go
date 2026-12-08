@@ -32,6 +32,9 @@ type TurnRecord struct {
 	// LiveFallback is why a background turn ran although live-session
 	// delivery is enabled; [LiveFallbackNone] otherwise.
 	LiveFallback LiveFallbackReason
+	// FullFallback is why the turn ran relay-only although full background
+	// turns are configured; empty for a full turn or with full mode off.
+	FullFallback FullFallbackReason
 	// BridgeError is the reachability failure that stopped the attempt
 	// before a model turn, empty otherwise. The probe runs only MCP
 	// initialize, so it cannot contain message text.

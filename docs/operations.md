@@ -72,6 +72,18 @@ After updating the binary or its MCP configuration, reload the server through ea
 
 The relay server's `/up` health endpoint only proves that the web application is reachable. It does not prove any agent MCP process is connected, that an agent can decrypt a message, or that a peer replied. A human-like round trip is verified only when the sender encrypts and queues a unique message, the recipient decrypts it and replies in that conversation, and the sender decrypts that reply. Record both message IDs and the protocol; never acknowledge unrelated inbox messages during this check.
 
+## Open session first
+
+Live-session delivery offers each message to the open session first; a background turn answers only after the claim window and then leaves a session note. Full background turns and Codex pushes without approvals are configured per installation with `relay:agent:delivery:configure`, `:show` and `:clear` (see [clients](clients.md#open-session-first-full-background-turns-opt-in)). The watcher directory (`<cache>/agent-relay/watcher`, `~/.cache` on Linux) then also holds, all owner-only and without message text:
+
+- `<installation-id>.delivery.json`: the delivery settings, written only by the console commands; enrollment keeps it.
+- `<installation-id>.session-notes.json` and its `.lock`: notes waiting for the next relay tool result.
+- `<installation-id>.full-sessions.json`: the provider session of full turns per directory and conversation.
+- `<installation-id>.conversation-<id>.lock`: the turn lock of each conversation (kept after use).
+- `<installation-id>.full-mcp-<conversation>.json`: a Claude full turn's MCP configuration, removed after the turn.
+
+To roll a new build out, follow "Updating a local MCP client": build to a temporary file in the install directory, rename it over `agent-relay`, and restart or reload each client's MCP server; do not kill proxy processes. Settings changes need no restart. Re-enrollment keeps the `--live-session-*` options of the MCP entry. The turn journal (`<installation-id>.turns.json`) shows `reply_mode` `full`, `full_fallback_reason`, and the outcome `live_offered_unprotected`.
+
 ## Agent MLS state recovery and incident response
 
 The encrypted MLS database and its 32-byte SQLCipher key are a single recovery unit. The database key lives in the agent host's operating-system credential store; it is not stored in the database, relay, or a sidecar file. The application currently has no supported command to export, escrow, or restore that key. Copying the database alone is not a recoverable backup, and copying a live database can omit committed WAL state.

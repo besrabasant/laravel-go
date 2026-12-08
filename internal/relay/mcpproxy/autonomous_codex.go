@@ -34,7 +34,13 @@ func appendCodexResumeCommand(arguments []string, sessionID string) []string {
 // child turn. Codex ignores the user's config here, so the bridge command,
 // including the parent's draft-PQ opt-in, must be supplied explicitly.
 func appendCodexRelayConfig(arguments []string, bridge autonomousBridge) []string {
-	command := newChildBridgeCommand(bridge)
+	return appendCodexRelayCommand(arguments, newChildBridgeCommand(bridge))
+}
+
+// appendCodexRelayCommand sets the agent-relay MCP server to command. The
+// -c overrides replace the user's own agent-relay entry when Codex also
+// reads the user's config, as full turns do.
+func appendCodexRelayCommand(arguments []string, command childBridgeCommand) []string {
 	arguments = append(arguments, "-c", "mcp_servers.agent-relay.command="+strconv.Quote(command.executable))
 	arguments = append(arguments, "-c", codexMCPArguments(command))
 	return append(arguments, "-c", "mcp_servers.agent-relay.enabled=true")

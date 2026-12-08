@@ -48,6 +48,9 @@ type turnJournalEntry struct {
 	// delivery is enabled; a pushed message is journaled with outcome
 	// live_offered and reply_mode live.
 	LiveFallbackReason replydelivery.LiveFallbackReason `json:"live_fallback_reason,omitempty"`
+	// FullFallbackReason is why the turn ran relay-only although full
+	// background turns are configured.
+	FullFallbackReason replydelivery.FullFallbackReason `json:"full_fallback_reason,omitempty"`
 }
 
 // fileTurnJournal is the [replydelivery.TurnJournal] adapter: an owner-only
@@ -84,6 +87,7 @@ func (journal fileTurnJournal) entry(record replydelivery.TurnRecord) turnJourna
 		Provider: journal.provider, Outcome: record.Outcome, FailureClass: record.FailureClass,
 		Acknowledged: record.Acknowledged(), ExitCode: record.ExitCode, BridgeError: record.BridgeError,
 		ReplyMode: record.ReplyMode, FallbackReason: record.Fallback, LiveFallbackReason: record.LiveFallback,
+		FullFallbackReason: record.FullFallback,
 	}
 }
 
@@ -109,7 +113,8 @@ func (journal fileTurnJournal) load() []turnJournalEntry {
 func validTurnJournalEntries(entries []turnJournalEntry) []turnJournalEntry {
 	valid := entries[:0]
 	for _, entry := range entries {
-		if entry.Outcome.Valid() && entry.FailureClass.Valid() && entry.ReplyMode.Valid() && entry.FallbackReason.Valid() && entry.LiveFallbackReason.Valid() {
+		if entry.Outcome.Valid() && entry.FailureClass.Valid() && entry.ReplyMode.Valid() && entry.FallbackReason.Valid() && entry.LiveFallbackReason.Valid() &&
+			entry.FullFallbackReason.Valid() {
 			valid = append(valid, entry)
 		}
 	}
