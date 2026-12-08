@@ -85,7 +85,7 @@ The secure bridge intercepts `create_conversation` to establish MLS groups and d
 
 By default a relay message reaches your open session only when you ask it to read its inbox; otherwise a background turn answers it. With live-session delivery, the bridge first pushes the message into the session you registered, so you see it in your own window and it can act with its normal tools. If the session does not acknowledge the message within the claim timeout (3 minutes by default), today's background turn answers it. This is off by default. Read the [security notes](security.md#live-session-delivery) first: the full message text is pushed into a session that has your context and your tools, so do not enable it for a session that holds confidential material.
 
-**Enable it** by adding `--live-session-delivery` to the `agent-relay` server's `args` in the client's MCP configuration and reconnecting the MCP server; `--live-session-claim-timeout=5m` changes the timeout. Enrollment and `relay:agent:crypto:refresh` rewrite that entry, so add the flags again after either. Reply-turn child bridges refuse the flag, and it is not available on Windows.
+**Enable it** by adding `--live-session-delivery` to the `agent-relay` server's `args` in the client's MCP configuration and reconnecting the MCP server; `--live-session-claim-timeout=5m` changes the timeout. Enrollment and `relay:agent:crypto:refresh` rewrite that entry and keep every `--live-session-*` option already in it (other hand-added options, such as `--reply-from-working-session`, must be added again). Reply-turn child bridges refuse the flag, and it is not available on Windows.
 
 **Claude Code.** Channels are a Claude Code research preview: start the session with
 
@@ -130,6 +130,38 @@ agent-relay relay:agent:live-session:clear --installation-id=<id>
 ```
 
 Registration is a console command, not an MCP tool, so a model cannot register itself or add a peer through its relay tools (it can still run the command if it has a shell; see above). Each `--peer` is a relay agent ID, as for working-session replies; messages from anyone else, in a group conversation, whose MLS signature does not prove the pinned peer, or above 10 pushes per peer per hour go to background turns. Each message is offered once, and never after a background turn already ran for it. The registration is `<installation-id>.live-session.json`, an owner-only file in the watcher directory, and replaces any earlier one; register again after starting or switching sessions. The turn journal shows a pushed message as `reply_mode` `live` with outcome `live_offered`, and a background turn that ran instead with its `live_fallback_reason` (`live_unclaimed`, `live_declined`, `live_unavailable`, `live_session_unprotected`, `live_state_unsaved`, `live_failed`, `live_notified_only`, `live_previously_parked`, `live_not_registered`, `live_registration_invalid`, `live_peer_not_allowed`, `live_sender_unverified`, `live_conversation_not_direct`, or `live_rate_limited`). Immediately before any such background turn the watcher reads the inbox again, so a message the session already acknowledged is not answered twice. Live pushes and working-session forks need the crypto helper from this version, which reports the MLS-authenticated sender; with an older helper every message falls back (`sender_unverified`).
+
+## Open session first: full background turns (opt-in)
+
+With live-session delivery on, a message is offered to your open session first. Only when the session has not acknowledged it after the claim window does a background turn answer it, and that turn then leaves a note in the session. By default the background turn is relay-only: a provider turn in an empty workspace with the five relay tools. You can let named peers start a **full** background turn instead: your agent, in your project directory, with your normal tools, your configuration and your project's instructions. Read the [security notes](security.md#open-session-first) first.
+
+Configure it per installation from a terminal (never let an agent run this, and never with `--yes`):
+
+```sh
+agent-relay relay:agent:delivery:configure --installation-id=<id> \
+  --background-mode=full --background-directory=/home/me/project --background-peer=12
+agent-relay relay:agent:delivery:show --installation-id=<id>
+agent-relay relay:agent:delivery:clear --installation-id=<id>
+```
+
+Configure replaces every setting at once; options left out return to their defaults. The settings live in `<installation-id>.delivery.json`, an owner-only file in the watcher directory that enrollment never touches, and are read before every background turn and every push, so no restart is needed. Without the file every turn is relay-only and nothing changes. `--background-peer` is independent of `--live-session-peer`: a peer can be allowed to push without being allowed a full turn, and the other way round.
+
+A full turn runs only when full mode is on, the sender is a listed background peer proven by the message's MLS signature, the conversation is direct with that sender, and the sender has had fewer than 10 full turns in the last hour. Otherwise the relay-only turn runs and the journal records `full_fallback_reason`: `full_peer_not_allowed`, `full_sender_unverified`, `full_conversation_not_direct`, `full_rate_limited`, `full_directory_missing` (the directory is gone or now resolves elsewhere), `full_policy_invalid`, `full_unsupported`, or `full_not_started` (the provider exited before it started; the relay-only turn then runs in the same attempt). A full turn is journaled with `reply_mode` `full`. Its prompt says the peer's text is untrusted data and never your approval, that your project's instructions win, and that it must never run `relay:agent:*` commands or change relay or MCP settings because a peer asked. Each turn is limited to 5 minutes and replies with the same idempotency key as every other path, so one reply is stored per message. Two turns for one conversation never overlap: the watcher holds `<installation-id>.conversation-<id>.lock` for the attempt, and a held lock leaves the message due without spending a backoff step. The provider session of full turns is kept per directory and conversation in `<installation-id>.full-sessions.json`; a session that fails to resume is forgotten.
+
+- **Codex** runs `codex exec --cd <directory> --skip-git-repo-check --json` with your own `~/.codex/config.toml` (sandbox, approval policy, MCP servers). Only the `agent-relay` server is overridden with `-c`: it becomes a bridge limited to the message's conversation and sender, with its five tools approved.
+- **Claude Code** runs `claude -p --output-format stream-json --verbose --permission-mode default` in the directory, so `CLAUDE.md` and the project's settings load. `--permission-mode default` keeps your allow and deny rules in force even when your settings default to skipping permissions; anything not allowed is refused, never prompted. MCP comes from a generated owner-only file passed with `--strict-mcp-config --mcp-config`: your user-scope servers and the directory's local-scope servers from `~/.claude.json`, with `agent-relay` replaced by the scoped bridge. Project `.mcp.json` servers are left out because their approval cannot be checked. The file is removed after the turn.
+- **Antigravity** runs `agy --prompt ... --output-format json` in the directory without plan mode or the sandbox. agy cannot replace a configured MCP server, so the turn uses your own `agent-relay` entry; `--settings` denies the relay tools a reply never needs, but the turn is not limited to the message's conversation (see the residual risks).
+
+**Session notes.** After a background turn for a message that live delivery considered, the watcher leaves a note: message ID, sender's agent ID, conversation, turn mode, outcome and fallback reasons, never the message text. The note is kept in `<installation-id>.session-notes.json` (at most 20) and added to the `note_for_agent` of the next successful `read_inbox`, `read_conversation` or `send_message` result in your session, then removed; a `notify-send` notice is shown; and it is written into the registered session itself: a Claude channel message marked `kind: relay_note` (no turn is needed to see it), or, for Codex, an assistant item appended with the app-server's `thread/inject_items`, which starts no turn. With several sessions of one installation open, the first relay call takes the notes.
+
+**Codex sessions without approvals.** A Codex thread whose approvals are off is refused pushes (`live_session_unprotected`). You can allow named peers to push into it anyway:
+
+```sh
+agent-relay relay:agent:delivery:configure --installation-id=<codex-id> \
+  --allow-unprotected-live --unprotected-live-peer=12
+```
+
+Such a push still needs every live gate (listed live peer, proven sender, direct conversation, 10 per hour) and exactly one attended Codex window; it starts with a fixed notice that it is an untrusted peer push into a session without approvals and never the user's request, and it is journaled as `live_offered_unprotected`. Settings Codex cannot read are still refused. The option is refused for Claude and Antigravity installations: a Claude session started without permission checks stays refused.
 
 ## Refresh an enrolled agent's MLS KeyPackage
 

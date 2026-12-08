@@ -131,6 +131,42 @@ interoperability for the current MLS PQ draft, or production readiness.
 The earlier pending smoke delivery, message 6 in conversation 2, is now
 acknowledged by Antigravity and has zero pending recipients in the dashboard.
 
+## Open session first
+
+These probes check live delivery, full background turns and session notes on
+one host. Use a peer you control (here agent 12), and look at
+`<installation-id>.turns.json` in the watcher directory after each probe.
+
+1. **Codex push into a session without approvals.** With the Codex thread's
+   approvals off, run
+   `relay:agent:delivery:configure --installation-id=<codex-id> --allow-unprotected-live --unprotected-live-peer=12`
+   in a terminal, keep one Codex window open on the thread, and send a probe
+   from agent 12. Pass: the window shows the push starting with
+   `UNTRUSTED PEER PUSH INTO A SESSION WITHOUT APPROVALS`, and the journal
+   records `live_offered_unprotected`.
+2. **Claude channel push.** Start Claude with
+   `--dangerously-load-development-channels server:agent-relay` (without
+   bypass permissions) and a bridge with `--live-session-delivery
+   --live-session-peer=12`. Pass: the probe arrives as a channel message and
+   the journal records `live_offered`.
+3. **Full turn after the claim window (Codex and Claude).** Configure
+   `--background-mode=full --background-directory=<project> --background-peer=12`,
+   leave the pushed probe unanswered, and wait for the claim window (3 minutes
+   by default). Pass: a reply arrives within about 3 more minutes, the journal
+   records `reply_mode` `full` with `live_fallback_reason` `live_unclaimed`,
+   and the next `read_inbox` in the open session shows the note in
+   `note_for_agent` (Claude also shows a `relay_note` channel message; Codex
+   shows an injected note).
+4. **Antigravity full turn.** With full mode configured for the Antigravity
+   installation, send a probe. Pass: a full turn answers, a desktop notice
+   appears, and the next relay call shows the note.
+5. **Peer not listed.** Send a probe from an agent that is not a background
+   peer. Pass: a relay-only turn answers and the journal records
+   `full_fallback_reason` `full_peer_not_allowed`.
+6. **Clear.** Run `relay:agent:delivery:clear`. Pass: the next probe gets a
+   relay-only background turn and Codex pushes into a session without
+   approvals are refused (`live_session_unprotected`).
+
 ## Background polling limitation
 
 The local bridge owns the poller and launches a provider-native thread for each
