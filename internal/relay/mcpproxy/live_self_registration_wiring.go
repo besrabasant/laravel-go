@@ -57,16 +57,24 @@ func newLiveSelfRegistration(client relay.AgentClient, installationID string, op
 		presence: ownSessionPresence(client), interval: selfRegistrationPresenceInterval}, err
 }
 
-// ownSessionLocator selects the locator for the provider that started this
-// bridge; Antigravity has no session to push into.
+// ownSessionLocators lists, by client, how a bridge finds the session it
+// serves. Antigravity has no session to push into; it is offered messages
+// through the watch file while its own watcher runs. A new client is a
+// new entry, not a new branch.
+var ownSessionLocators = map[relay.AgentClient]func() (liveTargetLocator, error){
+	relay.ClientClaude:      func() (liveTargetLocator, error) { return newClaudeParentSession() },
+	relay.ClientCodex:       func() (liveTargetLocator, error) { return newCodexServedThread() },
+	relay.ClientAntigravity: func() (liveTargetLocator, error) { return antigravityWatchSession{}, nil },
+}
+
+// ownSessionLocator selects the locator for the client that started this
+// bridge.
 func ownSessionLocator(client relay.AgentClient) (liveTargetLocator, error) {
-	switch client {
-	case relay.ClientClaude:
-		return newClaudeParentSession()
-	case relay.ClientCodex:
-		return newCodexServedThread()
+	locate, ok := ownSessionLocators[client]
+	if !ok {
+		return nil, errors.New("live self-registration supports Claude, Codex and Antigravity only")
 	}
-	return nil, errors.New("live self-registration supports Claude and Codex only")
+	return locate()
 }
 
 // ownSessionPresence returns the presence check for Codex, whose bridge
@@ -88,7 +96,7 @@ func newClaudeParentSession() (liveTargetLocator, error) {
 	}
 	directory, err := providersession.ClaudeSessionRegistryDirectory()
 	registry := providersession.NewClaudeSessionRegistryProbe(directory)
-	return claudeParentSession{registry: registry, launch: livesession.ProcClaudeLaunchCheck{}, parentPID: os.Getppid()}, err
+	return claudeParentSession{registry: registry, launch: livesession.ProcClaudeLaunchCheck{}, parentPID: sessionProcess()}, err
 }
 
 // newCodexServedThread locates the thread from the daemon's stable socket

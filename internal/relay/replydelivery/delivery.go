@@ -42,10 +42,11 @@ func NewReplyDelivery(ports ReplyDeliveryPorts) (*ReplyDelivery, error) {
 	if schedule == nil {
 		schedule = DeliverySchedule{}
 	}
+	limits := ports.RateLimits.effective()
 	return &ReplyDelivery{
 		ports: ports, schedule: schedule,
-		forkBudget: newPeerRateLimiter(MaxForkedTurnsPerPeerPerHour), liveBudget: newPeerRateLimiter(MaxLiveOffersPerPeerPerHour),
-		fullBudget: newPeerRateLimiter(MaxFullTurnsPerPeerPerHour),
+		forkBudget: newPeerRateLimiter(limits.ForkedTurns), liveBudget: newPeerRateLimiter(limits.LiveOffers),
+		fullBudget: newPeerRateLimiter(limits.FullTurns),
 	}, nil
 }
 
@@ -73,7 +74,7 @@ func (delivery *ReplyDelivery) DeliverPending(ctx context.Context) error {
 // is offered to the open session first, and the inbox is re-read right
 // before any background turn so an acknowledgement from that session wins.
 func (delivery *ReplyDelivery) deliverIfDue(ctx context.Context, message Message) {
-	if !message.eligibleForTurn() {
+	if !message.eligibleForTurn() || message.ForSession {
 		return
 	}
 	due := delivery.schedule.due(message.ID, delivery.ports.Clock.Now())
@@ -113,7 +114,7 @@ func (delivery *ReplyDelivery) deliver(ctx context.Context, message Message, liv
 // unreachable relay ends the attempt before any model turn is spent, and a
 // provider thread open elsewhere ends it before the relay is even checked.
 func (delivery *ReplyDelivery) attempt(ctx context.Context, message Message) TurnRecord {
-	record := TurnRecord{StartedAt: delivery.ports.Clock.Now(), MessageID: message.ID, ConversationID: message.ConversationID}
+	record := TurnRecord{StartedAt: delivery.ports.Clock.Now(), MessageID: message.ID, ConversationID: message.ConversationID, Sender: message.Sender}
 	if delivery.sessionBusy(ctx, message, &record) {
 		record.FinishedAt = record.StartedAt
 		return record

@@ -36,6 +36,12 @@ type Message struct {
 	// locally. MLS lifecycle items and legacy plaintext stay pending in the
 	// inbox but must never start a model turn.
 	Replyable bool
+	// ForSession is true when the relay routed the message to this bridge's
+	// own session: only that open session may answer it, so it may be
+	// offered live but never starts a background turn (which has no
+	// session and could not read it). It stays pending until the session
+	// takes it.
+	ForSession bool
 }
 
 // eligibleForTurn rejects lifecycle items and malformed identifiers.

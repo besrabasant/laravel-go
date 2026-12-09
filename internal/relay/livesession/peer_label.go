@@ -57,3 +57,12 @@ func peerDisplayName(message replydelivery.LiveMessage) string {
 	}
 	return `agent "` + message.SenderIdentity + `"`
 }
+
+// SafePeerName returns name when it is safe to show as is (letters, digits,
+// ".", "_" and "-", single spaces between words), and "" otherwise.
+func SafePeerName(name string) string {
+	if !isSafePeerName(name) {
+		return ""
+	}
+	return name
+}

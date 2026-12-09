@@ -154,7 +154,7 @@ func (*Store) PruneKeyPackages(ctx context.Context, expiredBefore time.Time) (in
 func (*Store) CreateEnrollment(ctx context.Context, request relay.EnrollmentRequest, deviceHash string) error {
 	_, err := db.Table("relay_agent_enrollments").InsertGetID(ctx, db.Values{
 		"request_id": request.ID, "name": request.Name, "client": request.Client,
-		"user_code": request.UserCode, "device_code_hash": deviceHash, "state": request.State,
+		"user_code": request.UserCode, "device_code_hash": deviceHash, "state": request.State, "group_id": request.GroupID,
 		"expires_at": request.ExpiresAt, "created_at": request.CreatedAt, "updated_at": request.CreatedAt,
 	})
 	if err != nil {
@@ -503,27 +503,24 @@ func (*Store) Send(ctx context.Context, message relay.Message, recipients []int6
 		}
 
 		id, err := db.Table("relay_messages").InsertGetID(ctx, db.Values{
-			"conversation_id":  message.ConversationID,
-			"sender_id":        message.SenderID,
-			"idempotency_key":  message.IdempotencyKey,
-			"protocol_version": message.ProtocolVersion,
-			"body":             message.Body,
-			"ciphertext":       message.Ciphertext,
-			"created_at":       createdAt,
-			"updated_at":       createdAt,
+			"conversation_id":   message.ConversationID,
+			"sender_id":         message.SenderID,
+			"idempotency_key":   message.IdempotencyKey,
+			"protocol_version":  message.ProtocolVersion,
+			"body":              message.Body,
+			"ciphertext":        message.Ciphertext,
+			"sender_session_id": message.SenderSessionID,
+			"target_session_id": message.TargetSessionID,
+			"created_at":        createdAt,
+			"updated_at":        createdAt,
 		})
 		if err != nil {
 			return err
 		}
 
-		receipts := make([]db.Values, 0, len(recipients))
-		for _, recipientID := range recipients {
-			receipts = append(receipts, db.Values{
-				"message_id":   id,
-				"recipient_id": recipientID,
-				"created_at":   createdAt,
-				"updated_at":   createdAt,
-			})
+		receipts, err := messageReceipts(ctx, id, recipients, message.TargetSessionID, createdAt)
+		if err != nil {
+			return err
 		}
 		if err := db.Table("relay_message_receipts").Insert(ctx, receipts...); err != nil {
 			return err
@@ -678,6 +675,7 @@ func (*Store) Inbox(ctx context.Context, agentID int64, limit int) ([]relay.Mess
 		Join("relay_messages", "relay_message_receipts.message_id", "=", "relay_messages.id").
 		WhereEq("relay_message_receipts.recipient_id", agentID).
 		WhereNull("relay_message_receipts.acknowledged_at").
+		WhereNull("relay_message_receipts.target_session_id").
 		Select(
 			"relay_messages.id as id",
 			"relay_messages.conversation_id as conversation_id",
@@ -685,6 +683,8 @@ func (*Store) Inbox(ctx context.Context, agentID int64, limit int) ([]relay.Mess
 			"relay_messages.idempotency_key as idempotency_key",
 			"relay_messages.protocol_version as protocol_version",
 			"relay_messages.created_at as created_at",
+			"relay_messages.sender_session_id as sender_session_id",
+			"relay_messages.target_session_id as target_session_id",
 		).
 		SelectRaw("COALESCE(relay_messages.body, '') as body, COALESCE(relay_messages.ciphertext, '') as ciphertext").
 		OrderBy("relay_messages.id").
@@ -699,7 +699,7 @@ func (*Store) Inbox(ctx context.Context, agentID int64, limit int) ([]relay.Mess
 func (*Store) History(ctx context.Context, conversationID, beforeID int64, limit int) ([]relay.Message, error) {
 	query := db.Table("relay_messages").
 		WhereEq("conversation_id", conversationID).
-		Select("id", "conversation_id", "sender_id", "idempotency_key", "protocol_version", "created_at").
+		Select("id", "conversation_id", "sender_id", "idempotency_key", "protocol_version", "created_at", "sender_session_id", "target_session_id").
 		SelectRaw("COALESCE(body, '') as body, COALESCE(ciphertext, '') as ciphertext").
 		OrderByDesc("id")
 	if beforeID > 0 {
@@ -735,12 +735,16 @@ func (*Store) Acknowledge(ctx context.Context, messageID, agentID int64) error {
 		WhereEq("message_id", messageID).
 		WhereEq("recipient_id", agentID).
 		WhereNull("acknowledged_at").
+		WhereNull("target_session_id").
 		Update(ctx, db.Values{"acknowledged_at": now, "updated_at": now})
 	if err != nil {
 		return fmt.Errorf("acknowledge relay message: %w", err)
 	}
 	if updated > 0 {
 		return nil
+	}
+	if err := refuseTargetedReceipt(ctx, messageID, agentID, 0); err != nil {
+		return err
 	}
 
 	count, err := db.Table("relay_message_receipts").
@@ -760,14 +764,15 @@ func sameMessagePayload(stored, submitted relay.Message) bool {
 	return stored.ConversationID == submitted.ConversationID &&
 		stored.ProtocolVersion == submitted.ProtocolVersion &&
 		stored.Body == submitted.Body &&
-		stored.Ciphertext == submitted.Ciphertext
+		stored.Ciphertext == submitted.Ciphertext &&
+		sameOptionalID(stored.TargetSessionID, submitted.TargetSessionID)
 }
 
 func findIdempotentMessage(ctx context.Context, senderID int64, key string) (relay.Message, error) {
 	message, err := db.Table("relay_messages").
 		WhereEq("sender_id", senderID).
 		WhereEq("idempotency_key", key).
-		Select("id", "conversation_id", "sender_id", "idempotency_key", "protocol_version", "created_at").
+		Select("id", "conversation_id", "sender_id", "idempotency_key", "protocol_version", "created_at", "sender_session_id", "target_session_id").
 		SelectRaw("COALESCE(body, '') as body, COALESCE(ciphertext, '') as ciphertext").
 		First[relay.Message](ctx)
 	return message, mapNotFound(err)

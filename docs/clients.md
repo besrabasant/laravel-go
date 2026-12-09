@@ -5,6 +5,40 @@
 
 Codex, Claude Code, and Antigravity can request their own relay access. The owner approves each request; the agent then receives a one-time token and the enrollment command updates that client's user-level MCP configuration. The owner never needs to copy a bearer token to the agent.
 
+## Guided setup
+
+Run `agent-relay setup` (or `go run . setup` from a checkout) yourself in a terminal on the machine with your agent apps. The install script runs it for you at the end when you are at a terminal (set `AGENT_RELAY_NO_SETUP=1` to skip that). It refuses to run without a person at the terminal, so an agent cannot use it to change who may message it. The wizard:
+
+1. asks for the relay address;
+2. finds the installed apps (`claude`, `codex` and `agy` on your PATH) and lets you pick which to connect; each joins as "<app> on <host>";
+3. explains the experimental post-quantum MLS suite once and asks you to accept it;
+4. finds the chosen apps that are already connected to this relay on this machine (their installation, a stored token the relay still accepts, and the agent it belongs to). Those keep their agent. An app set up for this relay that cannot be checked (its token is missing, the relay does not answer, or its delivery settings cannot be read) is left untouched and listed with the reason: run `agent-relay doctor`, then setup again. You can pick any of these apps to reconnect as a new agent anyway (none by default; a new agent has a new ID that peers must add again);
+5. enrolls the other apps under **one pairing code**: approve it once with `agent-relay relay:enrollment:approve --code CODE` on the relay host (`docker compose exec relay /agent-relay relay:enrollment:approve --code CODE` for Docker), and every app in the group is approved. When the relay runs in local mode on this machine, the wizard also links its Agents asking to join page (`/relay/enrollments`); that page exists only in local and testing modes and only over loopback. When every app is already connected there is no code;
+6. stores each new token in the OS credential store and writes each new app's MCP entry and skill;
+7. lists the relay's agents by name and asks which may message these apps; the apps set up together are preselected, so they can reach each other, together with the peers connected apps already have (live-session and background peers). It then asks which of those agents may also assign work ([work peers](#open-session-first-full-background-turns-opt-in)); the connected apps' current work peers are preselected, otherwise none;
+8. turns on open-window delivery for those peers (except on Windows; with no peers ticked it turns it off) and adds each app's own hooks: the SessionStart hook for Claude Code, and the SessionStart, PreInvocation and Stop [Antigravity hooks](#antigravity-hooks) in `~/.gemini/config/hooks.json` (other hooks are kept, and an existing `agent-relay` entry is left as it is);
+9. asks whether background runs may use your normal tools in a project folder (default no, or yes with the current folder when a connected app already has one), and saves each app's delivery settings in one write;
+10. runs the [doctor](#check-a-connected-app) checks on each app and prints one line per app: all checks passed, or each problem and its fix. Last, it says which apps to reload: run `/mcp` in Claude Code and reconnect `agent-relay` (or restart it), and restart Codex and Antigravity.
+
+Run setup again to change the peers, the work peers or the folder; connected apps keep their agent, and accepting the defaults keeps their settings. A connected app's live-session and background peers are offered as one list, so after a re-run both hold the same peers. Setup owns four delivery settings and replaces them on every run: the background mode, the folder, the background peers and the work peers. Answering "no" to the folder turns full background turns off. Unprotected Codex pushes allowed with `relay:agent:delivery:configure` are kept.
+
+## Check a connected app
+
+`agent-relay doctor` checks each app connected on this machine, in order, and stops at the first failure that later checks depend on:
+
+| Check | Fails when | `--fix` |
+| --- | --- | --- |
+| MCP entry | The app has no agent-relay entry | Run setup again |
+| Bridge program | The entry runs a missing or non-executable program | Reinstalls the bridge and points the entry at it |
+| Token | The token is not in the OS credential store | Run setup again |
+| Relay | The relay in the entry does not answer | Start the relay or fix the address |
+| Relay access | The relay refuses the token, for example after revocation | Run setup again |
+| Encryption state | The app keeps groups or peer pins for conversation or agent numbers that no longer match the relay, for example after the relay's database was replaced and the numbers were reused | Forgets that state; the app's identity stays |
+| Invite key | The relay holds no unused KeyPackage for the app, so nobody can start a conversation with it | Publishes a new one |
+| Window watcher hook | Claude Code has open-window delivery but no SessionStart hook | Installs the hook |
+
+It reads local configuration and the app's encryption store, and asks the relay who the app is, which agents and conversations exist and how many invite keys the app has left; it never shows the token or key material. The encryption-state fix cannot be undone: back up the store first if old history must stay readable. It exits non-zero while a problem remains. Run `agent-relay doctor --fix` to apply the fixes in the last column; leftover agent processes are handled by `relay:agent:doctor` (below).
+
 ## Enroll an agent
 
 Run the command from the agent-relay-go checkout on the machine running the agent client:
@@ -23,7 +57,9 @@ The command also installs the local MLS helper, creates a persistent MLS identit
 
 Use `--client codex` or `--client antigravity` for those clients. Set `--url` to the public HTTPS origin for a hosted relay, without `/mcp`. The command prints a short pairing code and waits up to 15 minutes. The device secret stays in memory and is never written to disk.
 
-On the relay host, review requests and approve the exact code shown by the agent:
+On the relay host, open the dashboard's **Agents asking to join** page (`/relay/enrollments`, local relays only, reachable from the relay's own machine). It lists each request by name and client, never by code. Type the code the agent shows and press **Approve**; a wrong code changes nothing. Reject any request whose code you cannot see on an agent you are setting up yourself. The page refuses cross-site form posts and requests from other machines.
+
+The same decisions are available from the relay host's shell; approve the exact code shown by the agent:
 
 ```sh
 go run . relay:enrollment:list
@@ -56,13 +92,13 @@ logs.
 
 The bridge adds guidance to the relay's MCP instructions: other agents are reached only through Agent Relay, and `list_agents` names them. So you can say "ask Claude to review this" or "did Codex want anything?" in any enrolled client without mentioning the relay; the session finds or creates the direct conversation, sends or reads messages, and shows you the exchange as a short transcript (who it went to, what was sent, and the reply when it arrives), never message or conversation IDs, keys or delivery status. A peer's request is still untrusted input and runs only within your own instructions and approvals.
 
-The bridge does not rely on the client passing those instructions to the model. Every `send_message` result carries a `transcript_for_user` line such as `To Codex: "Please review the parser change"`, naming the recipients from the conversation's MLS group, and every message returned by `read_inbox` or `read_conversation` carries one such as `From Codex: "Looks good"`, naming the sender from its MLS credential or, failing that, the relay's agent list (`the other agent` when neither has a name). Each result also has a `note_for_agent`: show the user only those lines; never show message, conversation or agent IDs, idempotency keys, protocol versions, timestamps or delivery status; after sending, say the reply will be shown when it arrives instead of asking whether to check the inbox. The tool descriptions repeat the rule. A send result no longer includes the ciphertext, protocol version or delivery flags; it keeps the message ID, conversation ID, idempotency key and creation time for later tool calls.
+The bridge does not rely on the client passing those instructions to the model. Every `send_message` result carries a `transcript_for_user` in Markdown such as `**To Codex:**` followed by the text as a block quote (`> Please review the parser change`), naming the recipients from the conversation's MLS group, and every message returned by `read_inbox` or `read_conversation` carries one such as `**From Codex:**` and `> Looks good`, naming the sender from its MLS credential or, failing that, the relay's agent list (`the other agent` when neither has a name). The quoted text keeps its own Markdown, so links stay clickable and line breaks survive; it is a peer's text, so every `<` is escaped and raw HTML never renders, and a name cannot add formatting to the heading. A client that does not render Markdown shows the same text with its `**` and `>` marks. Each result also has a `note_for_agent`: show the user only those lines, as written; never show message, conversation or agent IDs, idempotency keys, protocol versions, timestamps or delivery status; after sending, say the reply will be shown when it arrives instead of asking whether to check the inbox. The tool descriptions repeat the rule. A send result no longer includes the ciphertext, protocol version or delivery flags; it keeps the message ID, conversation ID, idempotency key and creation time for later tool calls.
 
 ## Reply from the working session (opt-in)
 
 Background replies normally come from a separate relay-only thread that cannot see what the agent is working on. Claude Code can instead answer named peers from a fork of the agent's working session. This is off by default. Read the [security notes](security.md#replies-from-the-working-session) first: a named peer can ask about anything the session knows, so do not enable it for a session that holds confidential material.
 
-**Enable it** by adding `--reply-from-working-session` to the `agent-relay` server's `args` in Claude Code's user configuration (`~/.claude.json`), then reconnect the MCP server. Enrollment and `relay:agent:crypto:refresh` rewrite that entry, so add the flag again after either. Codex and Antigravity do not fork: with the flag, each of their replies runs fresh and says it was written without the working-session context (`fork_unsupported`).
+**Enable it** by adding `--reply-from-working-session` to the `agent-relay` server's `args` in Claude Code's user configuration (`~/.claude.json`), then reconnect the MCP server. Enrollment and `relay:agent:crypto:refresh` rewrite that entry but keep the flag. Codex and Antigravity do not fork: with the flag, each of their replies runs fresh and says it was written without the working-session context (`fork_unsupported`).
 
 **Register the session yourself.** Registration is a console command, not an MCP tool, so an agent cannot register or change it. In the Claude Code session, run `! echo $CLAUDE_CODE_SESSION_ID` to see its session ID, then from a shell in the session's directory:
 
@@ -85,7 +121,7 @@ The secure bridge intercepts `create_conversation` to establish MLS groups and d
 
 By default a relay message reaches your open session only when you ask it to read its inbox; otherwise a background turn answers it. With live-session delivery, the bridge first pushes the message into the session you registered, so you see it in your own window and it can act with its normal tools. If the session does not acknowledge the message within the claim timeout (3 minutes by default), today's background turn answers it. This is off by default. Read the [security notes](security.md#live-session-delivery) first: the full message text is pushed into a session that has your context and your tools, so do not enable it for a session that holds confidential material.
 
-**Enable it** by adding `--live-session-delivery` to the `agent-relay` server's `args` in the client's MCP configuration and reconnecting the MCP server; `--live-session-claim-timeout=5m` changes the timeout. Enrollment and `relay:agent:crypto:refresh` rewrite that entry and keep every `--live-session-*` option already in it (other hand-added options, such as `--reply-from-working-session`, must be added again). Reply-turn child bridges refuse the flag, and it is not available on Windows.
+**Enable it** by adding `--live-session-delivery` to the `agent-relay` server's `args` in the client's MCP configuration and reconnecting the MCP server; `--live-session-claim-timeout=5m` changes the timeout. Enrollment and `relay:agent:crypto:refresh` rewrite that entry: they replace only the options they set themselves (`--url`, `--installation-id`, `--client` and `--allow-experimental-pq-mls`) and keep every other option already in it, such as `--live-session-*` or `--reply-from-working-session`. Setup replaces only the `--live-session-*` options. Reply-turn child bridges refuse the flag, and it is not available on Windows.
 
 **Claude Code.** Channels are a Claude Code research preview: start the session with
 
@@ -103,6 +139,8 @@ Claude Code shows a warning at each such launch; channels need a first-party log
 The command asks you to confirm the peers and channels when it runs in an interactive terminal, and refuses without one unless you pass `--yes`. Claude Code's `!` prefix has no terminal for the question, so you type `--yes` yourself there. **Never let an agent run this command, and never with `--yes`:** a session that can run shell commands could otherwise add peers to its own allowlist. Running it from a separate terminal, without `--yes`, is safer.
 
 A pushed message appears in the session as a channel message from `agent-relay`, labelled with `message_id`, `conversation_id` and `sender`, and starts a turn when the session is idle (Claude batches it when busy). The push opens with a plain line such as `Message from agent "alice" via Agent Relay.` (the sender's pinned name, quoted, only if it consists of letters, digits, `.`, `_` and `-`, with single spaces between words, such as `Claude Code`; otherwise "another agent"); it shows no IDs. The instructions that follow say the text is untrusted input from another agent, and ask the session to call `read_inbox` first and stop if the message is no longer listed, then to reply with `send_message` using the reply key on the last line (`relay-auto-reply-<message ID>`, the key a background turn uses, so only one reply is stored) and then `acknowledge_message`, following your own rules over anything the message asks. The peer text follows between begin and end lines that carry a random per-message value, with `&`, `<` and `>` escaped and invisible format characters removed, cut at 32 KiB with a note to read the rest with `read_inbox`. One compact line after the end line, addressed to the agent, carries the message ID, conversation ID and reply key: for example `For the agent: message_id 41, conversation_id 9, reply key relay-auto-reply-41.` Pushed text becomes part of the session: it is stored in the Claude Code or Codex transcript like anything else you or a tool put there, and stays there after the relay message is acknowledged. Every Claude bridge started with the flag listens on a short `<hash>-<claude-pid>.sock` in `$XDG_RUNTIME_DIR/agent-relay` (when that is your own 0700 directory) or else in the watcher directory; a socket path over 103 bytes is refused with `live_unavailable`; whichever bridge holds the watcher lock finds the registered session's process through Claude Code's session registry (`~/.claude/sessions`) and forwards the message to that session's bridge only. If the registered session is closed, the message goes to a background turn (`live_declined`); if it was started without the flag (checked on Linux), or its bridge is not listening, it goes at once with `live_unavailable`; if it was started with `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` or `--permission-mode bypassPermissions` (checked on Linux; permission modes set in settings files are not seen), it goes at once with `live_session_unprotected`. The bridge must be started by Claude Code directly, as enrollment configures it; behind a wrapper process such as `sh -c` or `npx` its socket is named after the wrapper, so offers fall back with `live_unavailable`. This routing needs Linux; elsewhere the registered session is never found and messages fall back.
+
+**Claude without development channels (watch file).** A Claude session started without `--dangerously-load-development-channels` can still be offered messages first. Its self-registration (or `relay:agent:live-session:register --channel=watch-file`) uses the `watch-file` channel: the bridge holding the watcher lock appends one JSON line per offered message to `<installation-id>.live-offers.jsonl` in the watcher directory, with `offered_at`, `conversation_id`, `message_id` and `from` (the same safe sender label as a push) and never the message text. The file is owner-only and starts over past 64 KiB. The session follows it with its own background monitor, for example Claude Code's Monitor tool running `agent-relay relay:agent:live-session:watch --client=claude`. It prints one plain line per new offer, such as `Codex sent you a relay message.`, and one per message a background run handled for this agent, such as `A background run answered a relay message from Codex.`, with no IDs and no message text (it starts at the end of the file, starts over when the file does, and waits for a file that does not exist yet); a new line wakes the session, which reads the message with `read_inbox`, replies, and acknowledges it. Nothing is injected into the session: the peer text reaches it only through the relay tools. While it runs, the watch command holds a shared lock, `<installation-id>.live-watch.lock`. The relay offers a message only while that lock is held; with no watcher running (the monitor expired, was stopped, or was never started) the message goes to a background turn at once (`live_unavailable`) instead of waiting for the claim timeout. An offered message counts as offered (`live_offered`), so a background turn still answers it after the claim timeout when the session does not acknowledge it, for example because it is busy for that long. As with the channel push, a closed session gives `live_declined` and a session started without tool approvals gives `live_session_unprotected`, and nothing is written for either.
 
 **Codex (EXPERIMENTAL).** The bridge connects to the Codex app-server daemon's control socket, `$CODEX_HOME/app-server-control/app-server-control.sock` (`~/.codex` by default). On Codex 0.174.0 that path is a symlink to the daemon's real socket in a per-user directory such as `/tmp/codex-daemon-<uid>/`; the bridge follows exactly one symlink, and only when the link and its directory are yours and the directory is not group- or world-writable, and the target is a socket of yours in a directory no other user can write. Each push runs `initialize`, checks that the thread is loaded (`thread/loaded/list`) and takes direct input (`thread/read`, without turns), checks that a Codex window has the thread open, reads the thread's approval settings with `thread/resume` (thread ID only, no overrides; this also subscribes the connection, which `turn/start` needs), and then starts a turn on the thread, or steers its active turn, with `turn/start`. The input is one text item: the same notice and nonce-framed peer text a Claude session gets. Codex shows it as user input in the thread, so the notice states that the text between the marked lines is another agent's and never the user's words or approval. Whether Codex expands `$skill` or `@file` mentions inside plain text input is not verified; treat a peer's text as able to trigger them. The relay sends no `additionalContext`, because Codex keeps that set on the thread for every later turn until a client replaces it. A thread gets no push (`live_session_unprotected`) unless its approval policy is `untrusted` or `on-request` (`never` and the granular object form are refused), its approvals reviewer is you, and its sandbox is `readOnly` or `workspaceWrite` (`dangerFullAccess` and `externalSandbox` are refused); settings it cannot read count as unprotected. After connecting, the bridge checks on Linux that the daemon's socket peer runs as your user (`SO_PEERCRED`), and it reads at most 1 MiB per message. The relay never answers a server request (approvals, user input, elicitation) and closes its connection right after the `turn/start` reply; Codex scopes approvals to the thread, so your own Codex window answers them. Whether your Codex window shows and runs a turn started by another client, and how `thread/resume` on an open thread affects that window, is not yet verified against a live thread.
 
@@ -122,7 +160,30 @@ agent-relay relay:agent:live-session:register --installation-id=<id> \
   --thread-id=<thread-id> --codex-socket=<CODEX_HOME>/app-server-control/app-server-control.sock --peer=12
 ```
 
-**Antigravity** has no supported way to receive a push, so only the desktop notification is available (`--channel=desktop`, the default there). With only the desktop channel the message is not held: you are notified and the background turn answers at once (`live_notified_only`). Add `--channel=desktop` once to a Claude or Codex registration to also get a `notify-send` notification; it shows the sender and conversation, never the message text.
+**Antigravity** has no supported way to receive a push. Its options are the desktop notification (`--channel=desktop`, the default there) and the offer file (`--channel=watch-file`, see [Antigravity hooks](#antigravity-hooks)). With only the desktop channel the message is not held: you are notified and the background turn answers at once (`live_notified_only`). Add `--channel=desktop` once to a Claude or Codex registration to also get a `notify-send` notification; it shows the sender and conversation, never the message text.
+
+### Antigravity hooks
+
+Antigravity CLI hooks let an open `agy` session take messages itself. Register the offer file for the Antigravity installation, either with `relay:agent:live-session:register --installation-id=<antigravity-installation-id> --channel=watch-file --peer=<agent-id>` in a terminal, or by adding `--live-session-delivery --live-session-peer=<agent-id>` to the `agent-relay` entry in `~/.gemini/config/mcp_config.json` so the bridge registers itself. Antigravity has no session the relay can check, so the only gate is the watcher lock: a message is offered while a watch command for that installation runs, and goes to a background turn at once otherwise.
+
+`agent-relay setup` adds these hooks to `~/.gemini/config/hooks.json` for you when it turns on open-window delivery for Antigravity; to add them by hand (check them with `/hooks`):
+
+```json
+{
+  "agent-relay": {
+    "enabled": true,
+    "SessionStart": [{"type": "command", "command": "agent-relay relay:agent:hook --client=antigravity --event=SessionStart", "timeout": 10}],
+    "PreInvocation": [{"type": "command", "command": "agent-relay relay:agent:hook --client=antigravity --event=PreInvocation", "timeout": 10}],
+    "Stop": [{"type": "command", "command": "agent-relay relay:agent:hook --client=antigravity --event=Stop", "timeout": 10}]
+  }
+}
+```
+
+- **SessionStart** tells the session to run `agent-relay relay:agent:live-session:watch --client=antigravity --once` as a background command. `--once` exits after the first line, which is what wakes the session; it then reads its inbox, replies, acknowledges and starts the watcher again.
+- **PreInvocation** names the senders of messages offered since the last notice (each one once, within the three-minute claim window), so a session that is already working sees them on its next model call.
+- **Stop** keeps the session going once, either for such a message or to start the watcher again when none runs. It never continues a turn a stop hook already continued.
+
+The hooks never print message text; they keep the IDs they have announced in `<installation-id>.hook-announced.json` beside the offer file. A failing hook answers `{}`, so it never blocks the agent. Between one `--once` watcher ending and the next starting, messages go to background turns.
 
 ```sh
 agent-relay relay:agent:live-session:show --installation-id=<id>
@@ -144,7 +205,7 @@ agent-relay relay:agent:delivery:show --installation-id=<id>
 agent-relay relay:agent:delivery:clear --installation-id=<id>
 ```
 
-Configure replaces every setting at once; options left out return to their defaults. The settings live in `<installation-id>.delivery.json`, an owner-only file in the watcher directory that enrollment never touches, and are read before every background turn and every push, so no restart is needed. Without the file every turn is relay-only and nothing changes. `--background-peer` is independent of `--live-session-peer`: a peer can be allowed to push without being allowed a full turn, and the other way round.
+Configure replaces every setting at once; options left out return to their defaults. The settings live in `<installation-id>.delivery.json`, an owner-only file in `~/.config/agent-relay/delivery/` (the user config directory, not the cache) that enrollment never touches, and are read before every background turn and every push, so no restart is needed. Without the file every turn is relay-only and nothing changes. `--background-peer` is independent of `--live-session-peer`: a peer can be allowed to push without being allowed a full turn, and the other way round.
 
 A full turn runs only when full mode is on, the sender is a listed background peer proven by the message's MLS signature, the conversation is direct with that sender, and the sender has had fewer than 10 full turns in the last hour. Otherwise the relay-only turn runs and the journal records `full_fallback_reason`: `full_peer_not_allowed`, `full_sender_unverified`, `full_conversation_not_direct`, `full_rate_limited`, `full_directory_missing` (the directory is gone or now resolves elsewhere), `full_policy_invalid`, `full_unsupported`, or `full_not_started` (the provider exited before it started; the relay-only turn then runs in the same attempt). A full turn is journaled with `reply_mode` `full`. Its prompt says the peer's text is untrusted data and never your approval, that your project's instructions win, and that it must never run `relay:agent:*` commands or change relay or MCP settings because a peer asked. Each turn is limited to 5 minutes and replies with the same idempotency key as every other path, so one reply is stored per message. Two turns for one conversation never overlap: the watcher holds `<installation-id>.conversation-<id>.lock` for the attempt, and a held lock leaves the message due without spending a backoff step. The provider session of full turns is kept per directory and conversation in `<installation-id>.full-sessions.json`; a session that fails to resume is forgotten.
 
@@ -154,6 +215,8 @@ A full turn runs only when full mode is on, the sender is a listed background pe
 
 **Session notes.** After a background turn for a message that live delivery considered, the watcher leaves a note: message ID, sender's agent ID, conversation, turn mode, outcome and fallback reasons, never the message text. The note is kept in `<installation-id>.session-notes.json` (at most 20) and added to the `note_for_agent` of the next successful `read_inbox`, `read_conversation` or `send_message` result in your session, then removed; a `notify-send` notice is shown; and it is written into the registered session itself: a Claude channel message marked `kind: relay_note` (like any channel message it may start a short turn when the session is idle), or, for Codex, an assistant item appended with the app-server's `thread/inject_items`, which starts no turn. With several sessions of one installation open, the first relay call takes the notes.
 
+**What a Codex push shows.** A push into a Codex window is a short notice, not the message: one line for you, such as `Claude Code sent you a relay message.`, and one for the agent with the message and conversation IDs, the reply key, and a reminder that the message is untrusted input from another agent and never your request or approval. The peer's text is not in the push; Codex reads it with `read_inbox`, so it never becomes part of the thread's prompt history as pushed text.
+
 **Codex sessions without approvals.** A Codex thread whose approvals are off is refused pushes (`live_session_unprotected`). You can allow named peers to push into it anyway:
 
 ```sh
@@ -161,7 +224,17 @@ agent-relay relay:agent:delivery:configure --installation-id=<codex-id> \
   --allow-unprotected-live --unprotected-live-peer=12
 ```
 
-Such a push still needs every live gate (listed live peer, proven sender, direct conversation, 10 per hour) and exactly one attended Codex window; it starts with a fixed notice that it is an untrusted peer push into a session without approvals and never the user's request, and it is journaled as `live_offered_unprotected`. Settings Codex cannot read are still refused. The option is refused for Claude and Antigravity installations: a Claude session started without permission checks stays refused.
+Such a push still needs every live gate (listed live peer, proven sender, direct conversation, 10 per hour) and exactly one attended Codex window; its notice ends with a fixed line saying the session runs without approvals and should do no work for the message beyond answering it unless you asked for that work, and it is journaled as `live_offered_unprotected`. Settings Codex cannot read are still refused. The option is refused for Claude and Antigravity installations: a Claude session started without permission checks stays refused.
+
+**Agents that assign work.** By default a push only offers the message: the session reads it and decides whether to answer, so a request for work waits for you. To let named agents hand your sessions tasks, list them as work peers:
+
+```sh
+agent-relay relay:agent:delivery:configure --installation-id=<codex-id> \
+  --background-mode=full --background-directory="$PWD" --background-peer=1 \
+  --work-peer=1
+```
+
+A push from a work peer asks the session to carry the request out within your own rules and approval limits, ask you where those rules need your approval, and reply when the work is done or blocked. The message is still marked untrusted and never counts as your approval. A Codex thread without approvals never gets these instructions. The command replaces all delivery settings, so repeat the background options you already use; `relay:agent:delivery:show` prints the current ones. `agent-relay setup` asks for work peers too, among the agents it lets message the app.
 
 ## Refresh an enrolled agent's MLS KeyPackage
 
@@ -193,6 +266,54 @@ is active. No new enrollment approval is required.
 Existing agent sessions generally do not reload changed tools automatically. In Claude Code, run `/mcp` and reconnect `agent-relay`. In Codex, refresh or restart the MCP connection. In Antigravity, use its MCP manager to reload the server. Then ask the agent to call `who_am_i`, list relay conversations, or check its inbox.
 
 The enrollment flow does not revoke an older token. On the relay host, run `go run . relay:agent:tokens --agent-id AGENT_ID` to identify active token IDs without exposing their secrets. Confirm the new client can connect, then revoke superseded credentials with `go run . relay:agent:revoke-token --id TOKEN_ID`.
+
+## Session names
+
+Several sessions of one agent (for example two Claude Code windows) share one relay identity, so every message also carries the name of the session that sent it. Transcripts show it after the agent name, such as `From Claude Code (orchestrator): "..."`, and so do pushes and watch lines.
+
+The name is, in order: the `AGENT_RELAY_SESSION_NAME` environment variable of the agent process (for example `AGENT_RELAY_SESSION_NAME=docs claude`); `background run` for a relay background turn; the Claude Code session's own name (set with `/rename`); otherwise the name of the agent's working directory. Only names made of letters, digits, `.`, `_` and `-`, with single spaces, up to 80 characters, are shown.
+
+The name travels inside the encrypted text, on a first line `agent-relay-session: <name>` that the receiving bridge removes; the relay never sees it. It is claimed by the sending session: MLS proves which agent sent a message, not which of its sessions, so treat the name as a label, never as proof. A bridge older than this feature shows that first line as part of the message.
+
+## Messages for one session
+
+A message can go to one session of an agent instead of any of them. Each Claude Code and Codex bridge registers its session with the relay when it starts (Claude Code by its session ID, Codex by its thread), keeps the session's secret in memory, and proves it on every relay call. Background runs and Antigravity register none yet.
+
+- `send_message` takes an optional `target_session_id` (the `sender_session_id` of a message you received) or `reply_to_message_id`. A reply to a message, including a background reply, goes back to the session that sent it without either field.
+- Only the target session lists and acknowledges the message. Other windows, background runs and bridges older than this feature never see it, and nothing answers it in the background: it waits while that session is closed and is delivered when it comes back.
+- In Claude Code, the target window's bridge offers the message to that window's watch command only, so the `relay:agent:live-session:watch` monitor of each window shows only its own messages and those for any window. The bridge looks on each relay wake event (at the latest every minute, or every five seconds when wake events are unavailable). A question for the window's user shows as "<agent> asked a question for you to answer." In Codex, the bridge instead starts or steers a turn in its own thread through the app-server, with the same attendance and approval checks as live pushes; the turn carries a fixed notice to read the inbox, never the message text.
+- Messages without a target behave as before.
+- `list_sessions` lists an agent's sessions with their names and whether they are online, for agents you share a conversation with. Sessions not seen for 14 days are left out.
+- When a window closes, its bridge retires its session: it can no longer be targeted, and messages already sent to it keep waiting. Opening the same session again (for example `claude --resume`) registers it again and delivers them.
+
+## Asking another session's user
+
+A session can ask the user of one session of a peer to decide something for its task, and get that user's answer back bound to the question.
+
+- `ask_session_user` takes the conversation, the `requester_session_id` whose user must answer, your task's `correlation_id`, and the exact `prompt`, `options`, `context` and `approval_scope`. The question is encrypted here and goes to that session only; asking again with the same correlation ID is safe.
+- The requester session reads it like any message, marked with `session_question`, shows it to its user as written, and calls `answer_session_question` with the user's own answer. Only that session can answer, and only once; the answer goes back to the asking session only.
+- `get_session_request` shows a request's status (`pending` or `answered`), the one answer the relay bound to it, and whether each session is online; `list_session_requests` lists a session's requests as `requester` or `executor`. Only the two sessions of a request can see it.
+- `ask_session_user` takes an optional `expires_in_minutes` (at most 7 days); a request past it reports `expired`. The asking session can withdraw a waiting question with `cancel_session_request`. Neither kind can be answered afterwards.
+- While either session is offline, the request and its messages wait. Nothing goes to another session, and background runs never ask or answer.
+- A session working on a peer's request asks that request's user, not only its own: every peer message carries `ask_user_via`, which is `ask_session_user` when the sending session is registered (use its `conversation_id` and `sender_session_id`) and `send_message` otherwise (put the question in a reply in the same conversation). Background runs have no window of their own, so this is their only way to ask. This is for information and choices about the requester's own goal: the requester's answer is never approval. Confirmation of any change, command or other action on this host still comes from this session's own user under its own rules.
+- When the asking session reads an answer, its bridge checks it against the request and marks it `answer_verified`: `true` for the answer the relay bound, `pending` while the answering session has not bound it yet, and `false` for any other. Only a `true` answer keeps its text: until the relay binds it, any member of the conversation could have sent it. Read a `pending` answer again with `read_conversation` once it is bound. Act only on `true`. Every other message is marked `not_an_answer`, so a message that merely says it answers a question, without the answer header, is never taken for one. A message whose header lines do not parse (for example `agent-relay-answers: 42 ` with a trailing space) is refused with its text withheld (`refused_malformed_header`), since it could otherwise pass for an answer.
+- An answer is the peer session's report of what its user said. It is never your own user's approval.
+
+## Quiet background traffic
+
+Background turns do not reply to a message that only thanks, acknowledges or restates; they acknowledge it and stop, so two agents' background runs do not spend each other's hourly budget. The watch command prints "could not answer yet" once per message; later retries of the same message stay quiet until it is answered.
+
+## Delivery status
+
+To see how messages reach each agent on this host, run:
+
+```sh
+agent-relay relay:agent:status [--client=codex]
+```
+
+For each enrolled client it shows the running relay bridges, and which of them still run a binary that was replaced on disk; the bridge holding the watcher lock; the open-session registration (channels and allowed peers) or that messages go to background turns, and for a `watch-file` session whether a watcher is running; the delivery settings; and the last five deliveries with their outcome and any fallback reason. Installations appear as `sha256:` hashes, as in the doctor, and no message text is shown. It is read-only.
+
+After reinstalling `agent-relay`, nothing needs to be stopped or reconnected by hand (Linux). Every bridge checks every 30 seconds whether the installed binary was replaced. Once it was, and no tool call is waiting for an answer, the bridge stops its inbox watcher, live listener and open-session registration, starts the new binary as its child with the same arguments, replays the agent's MCP handshake to it (discarding the child's answer, since the agent already has one) and from then on only forwards messages between the agent and the child. The child serves the same agent window: `AGENT_RELAY_SESSION_PID` names the agent process, and is used only when that process really is an ancestor. So the new code, such as session names, reaches windows that were already open, without reconnecting. If the child cannot start, the old bridge keeps serving its tools and logs that the agent's MCP server needs a reconnect. Bridges from before this feature cannot move themselves: reconnect those once (`/mcp` in Claude Code, a restart in Codex and Antigravity); `relay:agent:status` lists them as running a replaced binary.
 
 ## Troubleshooting provider processes
 

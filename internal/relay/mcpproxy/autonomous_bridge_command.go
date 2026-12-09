@@ -81,3 +81,7 @@ func installedBridgeExecutablePath() string {
 func autonomousChildProcessEnvironment() []string {
 	return append(os.Environ(), autonomousChildEnvironment+"=1")
 }
+
+// InBackgroundRun reports whether this process belongs to a relay
+// background run rather than to the user's own session.
+func InBackgroundRun() bool { return os.Getenv(autonomousChildEnvironment) == "1" }

@@ -13,4 +13,7 @@ var All = []db.Migration{
 	{Name: "2026_12_04_000000_create_relay_key_packages_table", Run: createRelayKeyPackagesTable},
 	{Name: "2026_12_04_100000_add_idempotent_key_package_consumption", Run: addIdempotentKeyPackageConsumption},
 	{Name: "2026_12_04_120000_create_relay_membership_removals", Run: createRelayMembershipRemovals},
+	{Name: "2026_12_08_120000_create_relay_sessions", Run: createRelaySessions},
+	{Name: "2026_12_09_090000_create_relay_session_requests", Run: createRelaySessionRequests},
+	{Name: "2026_12_09_120000_add_enrollment_groups", Run: addEnrollmentGroups},
 }

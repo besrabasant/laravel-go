@@ -17,8 +17,9 @@ var errLiveBodyMissing = errors.New("message text is not in the last inbox listi
 // text comes from the watcher's latest secure inbox listing and the sender
 // name from the local, owner-verified identity pin.
 type inboxLiveMessages struct {
-	listing *inboxListing
-	pins    groupRoster
+	listing   *inboxListing
+	pins      groupRoster
+	assigners workAssigners
 }
 
 // ReadLiveMessage attaches the text and, when the sender is pinned, its
@@ -29,7 +30,8 @@ func (reader inboxLiveMessages) ReadLiveMessage(ctx context.Context, message rep
 	if !found {
 		return replydelivery.LiveMessage{}, errLiveBodyMissing
 	}
-	live := replydelivery.LiveMessage{Message: message, Body: listed.body}
+	live := replydelivery.LiveMessage{Message: message, Body: listed.body, SenderSession: listed.session,
+		AssignsWork: reader.assigners.AssignsWork(message.Sender)}
 	if pin, err := reader.pins.PinnedPeerIdentity(ctx, int64(message.Sender)); err == nil {
 		live.SenderIdentity = pin.AgentName
 	}

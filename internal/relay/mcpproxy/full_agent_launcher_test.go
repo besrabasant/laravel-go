@@ -37,7 +37,8 @@ func TestCodexFullTurnUsesUserConfigWithScopedRelay(t *testing.T) {
 			t.Fatalf("full turn keeps relay-only lockdown %q: %s", forbidden, joined)
 		}
 	}
-	if !strings.Contains(joined, `"--only-conversation=9"`) || !strings.Contains(joined, "resume thread-7 prompt") || process.directory != "/home/me/project" {
+	if !strings.Contains(joined, `"--only-conversation=9"`) || !strings.Contains(joined, "resume thread-7 prompt") || process.directory != "/home/me/project" ||
+		!strings.Contains(joined, `mcp_servers.agent-relay.env={AGENT_RELAY_AUTONOMOUS_CHILD="1"}`) {
 		t.Fatalf("arguments = %s", joined)
 	}
 }

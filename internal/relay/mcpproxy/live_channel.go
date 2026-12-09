@@ -24,6 +24,10 @@ const (
 	LiveChannelCodex LiveChannel = "codex-app-server"
 	// LiveChannelDesktop shows a desktop notification with metadata only.
 	LiveChannelDesktop LiveChannel = "desktop"
+	// LiveChannelWatch appends a metadata line to the installation's offer
+	// file, which the registered Claude session follows with its own
+	// background monitor; it needs no development channel.
+	LiveChannelWatch LiveChannel = "watch-file"
 )
 
 // ParseLiveChannel accepts a known channel name.
@@ -33,23 +37,24 @@ const (
 //	channel, err := mcpproxy.ParseLiveChannel("desktop")
 func ParseLiveChannel(raw string) (LiveChannel, error) {
 	channel := LiveChannel(raw)
-	if !slices.Contains([]LiveChannel{LiveChannelClaude, LiveChannelCodex, LiveChannelDesktop}, channel) {
-		return "", fmt.Errorf("unknown live channel %q; use %s, %s, or %s", raw, LiveChannelClaude, LiveChannelCodex, LiveChannelDesktop)
+	if !slices.Contains([]LiveChannel{LiveChannelClaude, LiveChannelCodex, LiveChannelDesktop, LiveChannelWatch}, channel) {
+		return "", fmt.Errorf("unknown live channel %q; use %s, %s, %s, or %s", raw, LiveChannelClaude, LiveChannelCodex, LiveChannelWatch, LiveChannelDesktop)
 	}
 	return channel, nil
 }
 
 // liveChannelsFor lists the channels a provider supports: its own push, if
-// it has one, and the desktop notification. Antigravity has no supported
-// push, so only the desktop notification is available for it.
+// it has one, the offer file for Claude and Antigravity, and the desktop
+// notification. Antigravity has no supported push, so its default is the
+// desktop notification.
 func liveChannelsFor(provider relay.AgentClient) []LiveChannel {
 	switch provider {
 	case relay.ClientClaude:
-		return []LiveChannel{LiveChannelClaude, LiveChannelDesktop}
+		return []LiveChannel{LiveChannelClaude, LiveChannelWatch, LiveChannelDesktop}
 	case relay.ClientCodex:
 		return []LiveChannel{LiveChannelCodex, LiveChannelDesktop}
 	}
-	return []LiveChannel{LiveChannelDesktop}
+	return []LiveChannel{LiveChannelDesktop, LiveChannelWatch}
 }
 
 // defaultLiveChannels is the provider's own push, or desktop for Antigravity.
@@ -72,4 +77,10 @@ func hasDuplicateChannel(channels []LiveChannel) bool {
 	unique := slices.Clone(channels)
 	slices.Sort(unique)
 	return len(slices.Compact(unique)) != len(channels)
+}
+
+// isClaudeSessionChannel reports whether the channel targets a Claude
+// session by its session ID when the provider is Claude.
+func isClaudeSessionChannel(channel LiveChannel) bool {
+	return channel == LiveChannelClaude || channel == LiveChannelWatch
 }

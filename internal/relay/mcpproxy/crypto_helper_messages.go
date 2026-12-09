@@ -115,6 +115,13 @@ func (helper CryptoHelper) CompleteApplicationMessage(ctx context.Context, idemp
 	return err
 }
 
+// RejectApplicationMessage sets aside an undelivered message the relay
+// refused for good, so it no longer blocks later sends.
+func (helper CryptoHelper) RejectApplicationMessage(ctx context.Context, idempotencyKey, reason string) error {
+	_, err := helper.runRaw(ctx, []string{"application-outbox-reject", helper.InstallationID, helper.DatabasePath, idempotencyKey, reason}, nil)
+	return err
+}
+
 // CacheSentMessage retains local history only when its exact relay ciphertext is known.
 func (helper CryptoHelper) CacheSentMessage(ctx context.Context, conversationID, messageID int64, ciphertext, plaintext []byte) error {
 	input, err := json.Marshal(map[string]string{

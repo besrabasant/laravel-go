@@ -32,7 +32,7 @@ func withLiveDeliveryPorts(ports replydelivery.ReplyDeliveryPorts, bridge autono
 	store := LiveSessionFile{path: files.liveSessionPath, provider: bridge.client}
 	ports = withSenderProof(ports, bridge, listing)
 	ports.Live = &replydelivery.LiveDeliveryPorts{
-		Sessions: store, Reader: inboxLiveMessages{listing: listing, pins: bridge.roster},
+		Sessions: store, Reader: inboxLiveMessages{listing: listing, pins: bridge.roster, assigners: DeliverySettingsFile{path: files.deliverySettingsPath}},
 		Notifier:     registeredLiveNotifier{store: store, files: files, unprotected: DeliverySettingsFile{path: files.deliverySettingsPath}},
 		ClaimTimeout: bridge.liveClaimTimeout,
 	}

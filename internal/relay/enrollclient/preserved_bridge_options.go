@@ -4,56 +4,53 @@
 package enrollclient
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
-
-	"app/internal/relay"
 )
 
-// liveSessionFlagPrefix marks the bridge options a user adds to the
-// agent-relay entry by hand (--live-session-delivery, --live-session-peer,
-// --live-session-claim-timeout). Re-enrollment rewrites the entry, so these
-// are carried over instead of silently turning live delivery off.
+// liveSessionFlagPrefix marks the live-session bridge options
+// (--live-session-delivery, --live-session-peer,
+// --live-session-claim-timeout) that setup replaces as a set.
 const liveSessionFlagPrefix = "live-session-"
+
+// bridgeCommand is the subcommand every agent-relay entry runs.
+const bridgeCommand = "relay:agent:proxy"
 
 // liveSessionValueFlags take a value, given as --name=value or --name value.
 var liveSessionValueFlags = map[string]bool{"live-session-peer": true, "live-session-claim-timeout": true}
 
-// existingArgumentReaders read the current agent-relay arguments of each
-// client's MCP configuration; a missing or unreadable entry reads as none.
-var existingArgumentReaders = map[relay.AgentClient]func(home string) []string{
-	relay.ClientCodex:       func(home string) []string { return codexEntryArguments(codexConfigurationPath(home)) },
-	relay.ClientClaude:      func(home string) []string { return jsonEntryArguments(filepath.Join(home, ".claude.json")) },
-	relay.ClientAntigravity: func(home string) []string { return jsonEntryArguments(antigravityConfigurationPath(home)) },
-}
+// enrollmentOptions are the options bridgeArguments writes itself, and
+// whether each takes a value; every other option in an entry was added by
+// a person and is kept when the entry is rewritten.
+var enrollmentOptions = map[string]bool{"url": true, "installation-id": true, "client": true, "allow-experimental-pq-mls": false}
 
-// preservedLiveSessionOptions returns the live-session options of the
-// client's current entry, in their original order.
-//
-// Example: [... "--live-session-delivery" "--live-session-peer" "12"] keeps
-// "--live-session-delivery" "--live-session-peer" "12".
-func preservedLiveSessionOptions(configuration clientConfiguration) []string {
-	read := existingArgumentReaders[configuration.client]
+// preservedBridgeOptions returns the options of the client's current entry
+// that enrollment does not set itself, in their original order, so
+// re-enrolling or refreshing keeps hand-added options such as
+// --reply-from-working-session and --live-session-peer=12.
+func preservedBridgeOptions(configuration clientConfiguration) []string {
+	read := entryReaders[configuration.client]
 	if read == nil {
 		return nil
 	}
-	return liveSessionOptions(read(configuration.home))
+	return handAddedOptions(read(configuration.home).Args)
 }
 
-// liveSessionOptions filters arguments down to the live-session options.
-func liveSessionOptions(arguments []string) []string {
-	var kept []string
+// handAddedOptions drops the bridge command and the enrollment options
+// (with their values) from arguments and keeps everything else.
+//
+// Example: ["relay:agent:proxy" "--url" "https://r" "--reply-from-working-session"]
+// keeps ["--reply-from-working-session"].
+func handAddedOptions(arguments []string) []string {
+	kept := make([]string, 0, len(arguments))
 	for index := 0; index < len(arguments); index++ {
 		name, inline := flagName(arguments[index])
-		if !strings.HasPrefix(name, liveSessionFlagPrefix) {
-			continue
-		}
-		kept = append(kept, arguments[index])
-		if !inline && liveSessionValueFlags[name] && index+1 < len(arguments) {
-			index++
+		takesValue, owned := enrollmentOptions[name]
+		switch {
+		case arguments[index] == bridgeCommand:
+		case !owned:
 			kept = append(kept, arguments[index])
+		case takesValue && !inline:
+			index++
 		}
 	}
 	return kept
@@ -67,36 +64,4 @@ func flagName(argument string) (string, bool) {
 	}
 	name, _, inline := strings.Cut(strings.TrimLeft(argument, "-"), "=")
 	return name, inline
-}
-
-// jsonEntryArguments reads mcpServers.agent-relay.args from a JSON file.
-func jsonEntryArguments(path string) []string {
-	var config struct {
-		MCPServers map[string]struct {
-			Args []string `json:"args"`
-		} `json:"mcpServers"`
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(data, &config) != nil {
-		return nil
-	}
-	return config.MCPServers[serverName].Args
-}
-
-// codexEntryArguments reads mcp_servers.agent-relay.args from Codex's TOML.
-func codexEntryArguments(path string) []string {
-	config, err := readCodexConfiguration(path)
-	if err != nil {
-		return nil
-	}
-	servers, _ := config["mcp_servers"].(map[string]any)
-	entry, _ := servers[serverName].(map[string]any)
-	values, _ := entry["args"].([]any)
-	arguments := make([]string, 0, len(values))
-	for _, value := range values {
-		if text, ok := value.(string); ok {
-			arguments = append(arguments, text)
-		}
-	}
-	return arguments
 }

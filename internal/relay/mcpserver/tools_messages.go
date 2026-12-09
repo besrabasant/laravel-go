@@ -24,7 +24,8 @@ func (h toolHandlers) sendEncryptedMessage(ctx context.Context, _ *mcp.CallToolR
 	if err != nil {
 		return nil, relay.Message{}, err
 	}
-	message, err := h.relay.SendEncryptedMessage(ctx, id, input.ConversationID, input.IdempotencyKey, input.Ciphertext)
+	route := relay.Route{SenderSession: sessionID(ctx), TargetSession: input.TargetSessionID}
+	message, err := h.relay.SendRoutedMessage(ctx, id, input.ConversationID, input.IdempotencyKey, input.Ciphertext, route)
 	return nil, message, toolError(err)
 }
 

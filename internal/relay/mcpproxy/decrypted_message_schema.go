@@ -9,7 +9,8 @@ import "encoding/json"
 // message it decrypts locally. The relay's own output schema forbids unknown
 // message properties, so clients that validate structured content would
 // reject every read without them.
-var bridgeMessageFields = []string{mlsSenderIdentityField, mlsSenderFingerprintField, "history_status", "transcript_for_user"}
+var bridgeMessageFields = []string{senderSessionField, mlsSenderIdentityField, mlsSenderFingerprintField, "history_status", "transcript_for_user",
+	sessionQuestionField, answersQuestionField, answerVerifiedField, askUserViaField}
 
 // withBridgeMessageFields returns a copy of a read tool's output schema that
 // also allows the bridge's message fields. A schema it cannot decode is

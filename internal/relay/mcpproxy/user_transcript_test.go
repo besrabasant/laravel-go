@@ -59,7 +59,7 @@ func advertisedSchema(t *testing.T, session *mcp.ClientSession, name string) any
 func TestSendShowsTheUserATranscriptAndNoCiphertext(t *testing.T) {
 	session := connectTranscriptBridge(t)
 	output := callForOutput(t, session, "send_message", map[string]any{"conversation_id": 9, "idempotency_key": "k", "body": "hi there"})
-	if output["transcript_for_user"] != `To Codex: "hi there"` || output["note_for_agent"] != sentNote || output["id"] != float64(77) {
+	if output["transcript_for_user"] != "**To Codex:**\n\n> hi there" || output["note_for_agent"] != sentNote || output["id"] != float64(77) {
 		t.Fatalf("send result = %v", output)
 	}
 	for _, hidden := range []string{"ciphertext", "protocol_version", "sender_id", "sent"} {
@@ -81,7 +81,7 @@ func TestReadShowsEachMessageAsATranscript(t *testing.T) {
 		t.Fatalf("read result = %v", output)
 	}
 	first, _ := messages[0].(map[string]any)
-	if first["transcript_for_user"] != `From Codex: "decrypted:application"` || output["note_for_agent"] != readNote {
+	if first["transcript_for_user"] != "**From Codex:**\n\n> decrypted:application" || output["note_for_agent"] != readNote {
 		t.Fatalf("read result = %v", output)
 	}
 }
@@ -93,10 +93,10 @@ func TestTranscriptNamesTheProvenSenderFirst(t *testing.T) {
 	if got := names.of(map[string]any{mlsSenderIdentityField: "codex:alice", "sender_id": 12}); got != "alice" {
 		t.Fatalf("proven sender named %q", got)
 	}
-	if got := receivedTranscript(names.of(map[string]any{"sender_id": 12}), ""); got != "From the other agent: "+unavailableText {
+	if got := receivedTranscript(names.of(map[string]any{"sender_id": 12}), ""); got != "**From the other agent:** "+unavailableText {
 		t.Fatalf("unknown sender line = %q", got)
 	}
-	if got := sentTranscript([]string{"a", "b", "c"}, "x"); got != `To a, b and c: "x"` {
+	if got := sentTranscript([]string{"a", "b", "c"}, "x"); got != "**To a, b and c:**\n\n> x" {
 		t.Fatalf("group line = %q", got)
 	}
 }

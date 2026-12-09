@@ -22,5 +22,6 @@ func toolError(err error) error {
 // isPublicToolError reports errors that are safe to return to an authenticated caller.
 func isPublicToolError(err error) bool {
 	return errors.Is(err, relay.ErrInvalid) || errors.Is(err, relay.ErrNotFound) ||
-		errors.Is(err, relay.ErrForbidden) || errors.Is(err, relay.ErrConflict)
+		errors.Is(err, relay.ErrForbidden) || errors.Is(err, relay.ErrConflict) ||
+		errors.Is(err, relay.ErrRateLimited)
 }

@@ -23,6 +23,10 @@ export type InboxItem = {
     conversationId: number;
     /** Display name of the message sender. */
     sender: string;
+    /** Provider window the message was sent from, when known. */
+    senderSessionId?: number;
+    /** Provider window the message is addressed to; absent when any of the agent's windows may take it. */
+    targetSessionId?: number;
     /** Relay acceptance timestamp. */
     createdAt: string;
 };
@@ -47,6 +51,8 @@ export type RelayMessage = {
     conversationId: number;
     /** Internal sender association used for topology routing. */
     senderId: number;
+    /** Registered provider window that originated this route, when known. */
+    senderSessionId?: number;
     /** Sender display name available from relay metadata. */
     sender: string;
     /** Wire protocol label used to describe transport encryption status. */
@@ -56,15 +62,48 @@ export type RelayMessage = {
     /** Recipients without an acknowledgement for this route. */
     pendingCount: number;
     /** Delivery acknowledgement state by recipient. */
-    recipients: { id: number; name: string; acknowledged: boolean }[];
+    recipients: { id: number; sessionId?: number; name: string; acknowledged: boolean }[];
+};
+
+/** Provider window/thread currently or recently registered with the relay. */
+export type RelaySession = {
+    id: number;
+    agentId: number;
+    agent: string;
+    name: string;
+    client: string;
+    lastSeenAt?: string;
+    online: boolean;
 };
 
 /** The complete dashboard payload returned by the local monitoring route. */
 export type RelayDashboard = {
     /** Registered agents and bounded inbox metadata. */
     agents: Agent[];
+    /** Recently seen provider windows; online means heartbeat within 90 seconds. */
+    sessions: RelaySession[];
     /** Conversation membership and operator-assigned names. */
     conversations: Conversation[];
     /** Latest encrypted message routing metadata. */
     messages: RelayMessage[];
+};
+
+/** One agent in an enrollment request. */
+export type EnrollingAgent = {
+    /** Name the agent asked to register under. */
+    name: string;
+    /** Agent client: claude, codex or antigravity. */
+    client: string;
+};
+
+/** Agents set up together and asking to join under one code; the code is never sent to the page. */
+export type EnrollmentRequest = {
+    /** Internal request key, used to post the decision. */
+    id: string;
+    /** Every agent the decision covers. */
+    agents: EnrollingAgent[];
+    /** When the agent asked. */
+    createdAt: string;
+    /** When the request lapses. */
+    expiresAt: string;
 };

@@ -7,7 +7,7 @@ import "path/filepath"
 
 // bridgeArguments builds the shared secure bridge arguments, including explicit draft-suite consent.
 func bridgeArguments(configuration clientConfiguration) []string {
-	return []string{"relay:agent:proxy", "--url", configuration.relayURL, "--installation-id=" + configuration.installationID, "--client", string(configuration.client), "--allow-experimental-pq-mls"}
+	return []string{bridgeCommand, "--url", configuration.relayURL, "--installation-id=" + configuration.installationID, "--client", string(configuration.client), "--allow-experimental-pq-mls"}
 }
 
 // codexConfigurationPath returns Codex's user-scoped MCP settings path.

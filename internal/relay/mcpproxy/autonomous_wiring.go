@@ -30,6 +30,12 @@ type autonomousWatcherFiles struct {
 	// liveSessionPath is the registered live session (JSON, owner-only),
 	// written only by the user's relay:agent:live-session commands.
 	liveSessionPath string
+	// liveOffersPath is the offer file a Claude session registered with the
+	// watch-file channel follows (JSON lines, owner-only, no message text).
+	liveOffersPath string
+	// liveWatchLockPath is the lock a watch command holds while it follows
+	// the offer file.
+	liveWatchLockPath string
 	// deliverySettingsPath holds the open-session-first settings (JSON,
 	// owner-only), written only by the relay:agent:delivery commands.
 	deliverySettingsPath string
@@ -67,7 +73,7 @@ func (files autonomousWatcherFiles) conversationLockPath(conversation replydeliv
 //
 // Example: <cache>/agent-relay/watcher/<id>.lock, <id>.lock.json,
 // <id>.lock.json.sessions.json, <id>.turns.json, <id>.working-session.json,
-// <id>.live-session.json, <id>.delivery.json, <id>.session-notes.json,
+// <id>.live-session.json, <id>.live-offers.jsonl, <id>.delivery.json, <id>.session-notes.json,
 // <id>.full-sessions.json
 func newAutonomousWatcherFiles(directory, installationID string) autonomousWatcherFiles {
 	lockPath := filepath.Join(directory, installationID+".lock")
@@ -78,6 +84,8 @@ func newAutonomousWatcherFiles(directory, installationID string) autonomousWatch
 		journalPath:          filepath.Join(directory, installationID+".turns.json"),
 		workingSessionPath:   filepath.Join(directory, installationID+".working-session.json"),
 		liveSessionPath:      filepath.Join(directory, installationID+".live-session.json"),
+		liveOffersPath:       filepath.Join(directory, installationID+".live-offers.jsonl"),
+		liveWatchLockPath:    filepath.Join(directory, installationID+".live-watch.lock"),
 		deliverySettingsPath: filepath.Join(directory, installationID+".delivery.json"),
 		sessionNotesPath:     filepath.Join(directory, installationID+".session-notes.json"),
 		fullSessionPath:      filepath.Join(directory, installationID+".full-sessions.json"),
@@ -89,6 +97,7 @@ func newAutonomousWatcherFiles(directory, installationID string) autonomousWatch
 // prepareAutonomousWatcherFiles derives the installation's watcher files in
 // the user cache directory, creates their directory, and refuses it unless
 // it is the current user's own 0700 directory (a looser one is tightened).
+// The delivery settings live in the user config directory instead.
 func prepareAutonomousWatcherFiles(installationID string) (autonomousWatcherFiles, error) {
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
@@ -98,7 +107,10 @@ func prepareAutonomousWatcherFiles(installationID string) (autonomousWatcherFile
 	if err := os.MkdirAll(filepath.Dir(files.lockPath), 0700); err != nil {
 		return files, fmt.Errorf("create autonomous watcher directory: %w", err)
 	}
-	return files, secureWatcherDirectory(filepath.Dir(files.lockPath))
+	if err := secureWatcherDirectory(filepath.Dir(files.lockPath)); err != nil {
+		return files, err
+	}
+	return placeDeliverySettings(files)
 }
 
 // systemClock is the production [replydelivery.Clock].
@@ -114,11 +126,12 @@ func (systemClock) Now() time.Time { return time.Now() }
 func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBridge, files autonomousWatcherFiles) (*replydelivery.ReplyDelivery, error) {
 	listing := inboxListingFor(bridge)
 	ports := replydelivery.ReplyDeliveryPorts{
+		RateLimits:   bridge.rateLimits,
 		Inbox:        newSecureRelayInbox(session, listing),
 		Reachability: newChildBridgeProbe(newChildBridgeCommand(bridge)),
 		Launcher:     newProviderTurnLauncher(bridge),
 		State:        newJSONDeliveryState(files.statePath),
-		Journal:      newFileTurnJournal(files.journalPath, bridge.client),
+		Journal:      newFileTurnJournal(files.journalPath, bridge.client, pinnedSenderNames{pins: bridge.roster}),
 		Clock:        systemClock{},
 		Sessions:     newProviderSessionGuard(bridge),
 	}
@@ -140,4 +153,18 @@ func withWorkingSessionPorts(ports replydelivery.ReplyDeliveryPorts, bridge auto
 		ports.Forker = forker
 	}
 	return ports
+}
+
+// LiveOffersPath returns the offer file a Claude session registered with
+// the watch-file channel follows, for example with tail -n0 -F.
+func LiveOffersPath(installationID string) (string, error) {
+	files, err := prepareAutonomousWatcherFiles(installationID)
+	return files.liveOffersPath, err
+}
+
+// LiveWatchLockPath returns the lock a watch command for installationID
+// holds while it runs.
+func LiveWatchLockPath(installationID string) (string, error) {
+	files, err := prepareAutonomousWatcherFiles(installationID)
+	return files.liveWatchLockPath, err
 }

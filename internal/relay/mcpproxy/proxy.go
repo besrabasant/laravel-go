@@ -29,6 +29,9 @@ func (transport bearerTransport) RoundTrip(request *http.Request) (*http.Respons
 		clone.Header = make(http.Header)
 	}
 	clone.Header.Set("Authorization", "Bearer "+transport.token)
+	if credential := ownSession.Load(); credential != nil {
+		clone.Header.Set(relaySessionHeader, credential.header())
+	}
 	return transport.base.RoundTrip(clone)
 }
 
@@ -96,28 +99,24 @@ func runPreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, rel
 
 // servePreparedSecureBridge runs key maintenance, inbox polling, and the
 // live-session listener until MCP stdio closes.
+// Its workers run on their own context, so an in-place upgrade can stop
+// them while the connection keeps being served.
 func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions, prepared preparedBridge) error {
-	stopKeyPackageRefresh := startKeyPackageRefresh(ctx, remote, crypto)
+	workers, stopWorkers := context.WithCancel(ctx)
+	defer stopWorkers()
+	stopKeyPackageRefresh := startKeyPackageRefresh(workers, remote, crypto)
 	defer stopKeyPackageRefresh()
 	bridge := newWatcherBridge(relayURL, token, client, crypto, options)
-	if err := startOptionalAutonomousInbox(ctx, prepared.server, bridge, options.Autonomous); err != nil {
+	defer startSessionWork(workers, remote, bridge)()
+	if err := startOptionalAutonomousInbox(workers, prepared.server, bridge, options.Autonomous); err != nil {
 		return err
 	}
-	prepared.stdio.startLiveListener(ctx, crypto.InstallationID)
-	stopSelfRegistration := startLiveSelfRegistration(ctx, client, crypto.InstallationID, options)
+	prepared.stdio.startLiveListener(workers, crypto.InstallationID)
+	stopSelfRegistration := startLiveSelfRegistration(workers, client, crypto.InstallationID, options)
 	defer stopSelfRegistration()
+	upgrade := newBridgeUpgrade(&prepared.stdio)
+	go upgrade.watch(ctx, func() { stopWorkers(); stopSelfRegistration() })
 	return serveSecureBridge(ctx, prepared)
-}
-
-// newWatcherBridge describes this bridge to its inbox watcher. The
-// working-session roster check reads this installation's own MLS state.
-func newWatcherBridge(relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions) autonomousBridge {
-	return autonomousBridge{
-		client: client, relayURL: relayURL, token: token, installationID: crypto.InstallationID,
-		allowExperimentalPQMLS: crypto.AllowExperimentalPQMLS, replyFromWorkingSession: options.ReplyFromWorkingSession,
-		membership:          newLocalDirectConversation(crypto, crypto.AgentIdentity),
-		liveSessionDelivery: options.LiveSessionDelivery, liveClaimTimeout: options.LiveClaimTimeout, roster: crypto,
-	}
 }
 
 // runSecureBridgeLifetime cancels every bridge-owned worker when the MCP session ends.
@@ -150,6 +149,7 @@ func startKeyPackageRefresh(ctx context.Context, remote *mcp.ClientSession, cryp
 	}
 	refreshScheduleContext, stopRefreshSchedule := context.WithCancel(ctx)
 	go refreshKeyPackagesWhileConnected(refreshScheduleContext, remote, crypto, err != nil)
+	go restockKeyPackagesWhileConnected(refreshScheduleContext, remote, crypto)
 	return stopRefreshSchedule
 }
 

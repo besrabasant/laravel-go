@@ -33,6 +33,10 @@ type SecureBridgeOptions struct {
 	// LiveClaimTimeout is how long an offered message may stay
 	// unacknowledged before the background turn; zero means the default.
 	LiveClaimTimeout time.Duration
+	// TestRateLimits raises the per-peer hourly delivery budgets from 10 to
+	// [replydelivery.TestRateLimitPerPeerPerHour] for testing; set only
+	// through --test-rate-limits.
+	TestRateLimits bool
 	// OnlyConversation, when positive, limits this bridge to one relay
 	// conversation: it lists only the five communication tools, refuses
 	// reads, sends, and acknowledgements for any other conversation, and

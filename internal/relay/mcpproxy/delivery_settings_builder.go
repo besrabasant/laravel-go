@@ -56,6 +56,12 @@ func (builder *DeliverySettingsBuilder) AllowUnprotectedLive(peers ...replydeliv
 	return builder
 }
 
+// AssignWorkFrom names senders the user trusts to assign work to this agent.
+func (builder *DeliverySettingsBuilder) AssignWorkFrom(peers ...replydelivery.PeerID) *DeliverySettingsBuilder {
+	builder.settings.WorkPeers = append(builder.settings.WorkPeers, peers...)
+	return builder
+}
+
 // At records when the settings were configured.
 func (builder *DeliverySettingsBuilder) At(configuredAt time.Time) *DeliverySettingsBuilder {
 	builder.settings.ConfiguredAt = configuredAt.UTC()

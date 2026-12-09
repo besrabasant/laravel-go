@@ -133,19 +133,14 @@ func applyClientConfiguration(configuration clientConfiguration) (string, error)
 }
 
 // configureMCPClient writes the local MCP server entry for the selected
-// agent application, keeping the live-session options of the current entry.
+// agent application, keeping the options a person added to the current entry.
 func configureMCPClient(configuration clientConfiguration) error {
-	args := append(bridgeArguments(configuration), preservedLiveSessionOptions(configuration)...)
-	switch configuration.client {
-	case relay.ClientCodex:
-		return configureCodex(codexConfigurationPath(configuration.home), configuration.bridgePath, args)
-	case relay.ClientClaude:
-		return configureClaude(configuration.bridgePath, args)
-	case relay.ClientAntigravity:
-		return configureAntigravity(antigravityConfigurationPath(configuration.home), configuration.bridgePath, args)
-	default:
+	args := append(bridgeArguments(configuration), preservedBridgeOptions(configuration)...)
+	write, ok := entryWriters[configuration.client]
+	if !ok {
 		return fmt.Errorf("unsupported client %q", configuration.client)
 	}
+	return write(configuration.home, configuration.bridgePath, args)
 }
 
 // rollbackClientConfiguration restores the credential and preserves the configuration failure.

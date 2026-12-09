@@ -8,7 +8,7 @@ import "strings"
 // transcriptRule tells the agent what of a relay exchange the user sees. It
 // travels in every send and read result because clients do not reliably
 // show the server instructions to the model.
-const transcriptRule = "Show the user only the transcript_for_user text, as written. " +
+const transcriptRule = "Show the user only the transcript_for_user text, as written: it is Markdown, so keep its formatting and links. " +
 	"Never show message, conversation or agent IDs, idempotency keys, protocol versions, timestamps, or acknowledgement and delivery status."
 
 // sentNote is the note_for_agent of a send result.
@@ -24,29 +24,21 @@ const otherAgentName = "the other agent"
 // unavailableText replaces a body this installation cannot show.
 const unavailableText = "(text not available on this installation)"
 
-// sentTranscript is the user's line for a sent message.
+// sentTranscript is the user's Markdown for a sent message.
 //
-// Example: (["Codex"], "hi") gives `To Codex: "hi"`.
+// Example: (["Codex"], "hi") gives "**To Codex:**\n\n> hi".
 func sentTranscript(recipients []string, body string) string {
-	return "To " + joinNames(recipients) + ": " + quotedBody(body)
+	return markdownTranscript("To "+joinNames(recipients), body)
 }
 
-// receivedTranscript is the user's line for a message read from the relay.
+// receivedTranscript is the user's Markdown for a message read from the relay.
 //
-// Example: ("Codex", "done") gives `From Codex: "done"`.
+// Example: ("Codex", "done") gives "**From Codex:**\n\n> done".
 func receivedTranscript(sender, body string) string {
 	if sender == "" {
 		sender = otherAgentName
 	}
-	return "From " + sender + ": " + quotedBody(body)
-}
-
-// quotedBody quotes the exact text, or says it is not available.
-func quotedBody(body string) string {
-	if body == "" {
-		return unavailableText
-	}
-	return `"` + body + `"`
+	return markdownTranscript("From "+sender, body)
 }
 
 // joinNames lists names as "a", "a and b" or "a, b and c".

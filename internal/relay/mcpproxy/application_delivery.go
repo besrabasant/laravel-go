@@ -22,6 +22,14 @@ type encryptedSendInput struct {
 	IdempotencyKey string `json:"idempotency_key"`
 	// Body is passed to the local MLS helper and never forwarded in plaintext.
 	Body string `json:"body"`
+	// TargetSessionID sends the message to one session of the recipient.
+	TargetSessionID int64 `json:"target_session_id,omitempty" jsonschema:"Optional: the one session of the recipient that may take this message (sender_session_id of a message you received); it waits while that session is offline"`
+	// ReplyToMessageID answers a message; the reply goes to the session that sent it.
+	ReplyToMessageID int64 `json:"reply_to_message_id,omitempty" jsonschema:"Optional: the message this answers; the reply goes back to the session that sent it"`
+	// question and answers mark a session request's question and answer;
+	// only the request tools set them.
+	question string
+	answers  int64
 }
 
 // sendEncryptedMessage encrypts locally, submits only the durable outbox
@@ -68,7 +76,12 @@ func prepareApplicationMessage(ctx context.Context, remote *mcp.ClientSession, c
 	if err := flushApplicationOutbox(ctx, remote, crypto); err != nil {
 		return EncryptedApplicationMessage{}, fmt.Errorf("deliver pending encrypted messages before sending: %w", err)
 	}
-	message, err := crypto.EncryptApplicationMessage(ctx, input.ConversationID, input.IdempotencyKey, []byte(input.Body))
+	target := targetFor(input)
+	if err := sendRoutes.Put(input.IdempotencyKey, target); err != nil {
+		return EncryptedApplicationMessage{}, fmt.Errorf("record the message's target session: %w", err)
+	}
+	header := plaintextHeader{session: sendingSession.SessionLabel(), target: target, question: input.question, answers: input.answers}
+	message, err := crypto.EncryptApplicationMessage(ctx, input.ConversationID, input.IdempotencyKey, header.wrap(input.Body))
 	if err != nil {
 		return EncryptedApplicationMessage{}, fmt.Errorf("encrypt message locally: %w", err)
 	}
@@ -96,7 +109,7 @@ func flushApplicationOutbox(ctx context.Context, remote *mcp.ClientSession, cryp
 		return fmt.Errorf("read encrypted message outbox: %w", err)
 	}
 	for _, message := range pending {
-		if _, err := deliverApplicationMessage(ctx, remote, crypto, message); err != nil {
+		if _, err := deliverApplicationMessage(ctx, remote, crypto, message); err != nil && !errors.Is(err, errApplicationSetAside) {
 			return err
 		}
 	}
@@ -109,18 +122,17 @@ func deliverApplicationMessage(ctx context.Context, remote *mcp.ClientSession, c
 	if err != nil {
 		return result, err
 	}
+	if reason := permanentRejection(result); reason != "" {
+		return result, setAsideApplicationMessage(ctx, crypto, message, reason)
+	}
 	return completeApplicationDelivery(ctx, crypto, message, result)
 }
 
 // sendApplicationEnvelope sends the encrypted payload with its durable idempotency key.
 func sendApplicationEnvelope(ctx context.Context, remote *mcp.ClientSession, message ApplicationMessageDelivery) (*mcp.CallToolResult, error) {
 	return remote.CallTool(ctx, &mcp.CallToolParams{
-		Name: "send_encrypted_message",
-		Arguments: map[string]any{
-			"conversation_id": message.ConversationID,
-			"idempotency_key": message.IdempotencyKey,
-			"ciphertext":      base64.StdEncoding.EncodeToString(message.Ciphertext),
-		},
+		Name:      "send_encrypted_message",
+		Arguments: envelopeArguments(message),
 	})
 }
 
@@ -182,4 +194,18 @@ func addHistoryCacheWarning(result *mcp.CallToolResult) *mcp.CallToolResult {
 		Text: "The relay accepted this message, but this installation could not cache its sent history. Do not resend it; older sent history may be unavailable here.",
 	})
 	return result
+}
+
+// envelopeArguments builds the relay send, naming the target session the
+// message was encrypted for, if any.
+func envelopeArguments(message ApplicationMessageDelivery) map[string]any {
+	arguments := map[string]any{
+		"conversation_id": message.ConversationID,
+		"idempotency_key": message.IdempotencyKey,
+		"ciphertext":      base64.StdEncoding.EncodeToString(message.Ciphertext),
+	}
+	if target := sendRoutes.Get(message.IdempotencyKey); target > 0 {
+		arguments["target_session_id"] = target
+	}
+	return arguments
 }

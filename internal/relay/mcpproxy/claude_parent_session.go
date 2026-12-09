@@ -47,5 +47,14 @@ func (locator claudeParentSession) LocateOwnSession(context.Context) (LiveSessio
 		return LiveSessionRegistration{}, fmt.Errorf("find the Claude Code session of process %d: %w", locator.parentPID, err)
 	}
 	id, err := replydelivery.ParseWorkingSessionID(string(session))
-	return LiveSessionRegistration{ClaudeSessionID: id}, err
+	return LiveSessionRegistration{ClaudeSessionID: id, Channels: claudeChannelsFor(launch)}, err
+}
+
+// claudeChannelsFor pushes through the development channel when the session
+// loads it, and otherwise offers through the file the session watches.
+func claudeChannelsFor(launch livesession.ClaudeLaunch) []LiveChannel {
+	if launch.DevelopmentChannels {
+		return []LiveChannel{LiveChannelClaude}
+	}
+	return []LiveChannel{LiveChannelWatch}
 }

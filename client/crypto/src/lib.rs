@@ -20,6 +20,7 @@ use tls_codec::{Deserialize, Serialize as TlsSerialize};
 
 mod application_outbox;
 mod groups;
+mod local_state;
 mod message_sender;
 mod outbox;
 mod receipts;
@@ -35,6 +36,9 @@ pub use groups::{
     load_conversation_group, peer_fingerprint, pending_group_invitations, pin_peer_identity,
     pinned_peer_identity, prepare_group_invitation, prepare_peer_inspection,
     rotate_peer_identity_pin,
+};
+pub use local_state::{
+    LocalConversation, LocalPeerPin, LocalState, forget_conversation, forget_peer_pin, local_state,
 };
 pub use message_sender::{AuthenticatedMessage, MessageSender};
 pub use outbox::LifecycleOutboxEntry;
@@ -691,6 +695,26 @@ pub fn pending_application_outbox(
         .map_err(|error| MessageError::ApplicationOutboxStorage(error.to_string()))
 }
 
+/// Sets aside an undelivered message the relay refused for good (for
+/// example its conversation no longer exists), so it stops blocking later
+/// sends. The message stays in the encrypted outbox with the reason.
+pub fn reject_application_message(
+    provider: &EncryptedMlsProvider,
+    idempotency_key: &str,
+    reason: &str,
+) -> Result<(), MessageError> {
+    if idempotency_key.trim().is_empty() || reason.trim().is_empty() || reason.len() > 200 {
+        return Err(MessageError::ApplicationOutboxConflict);
+    }
+    let storage =
+        |error: rusqlite::Error| MessageError::ApplicationOutboxStorage(error.to_string());
+    let transaction = provider.unchecked_transaction().map_err(storage)?;
+    if !application_outbox::mark_rejected(&transaction, idempotency_key, reason).map_err(storage)? {
+        return Err(MessageError::ApplicationOutboxConflict);
+    }
+    transaction.commit().map_err(storage)
+}
+
 pub fn complete_application_message(
     provider: &EncryptedMlsProvider,
     idempotency_key: &str,
@@ -898,6 +922,11 @@ impl EncryptedMlsProvider {
                     (relay_message_id IS NULL AND ciphertext IS NOT NULL AND plaintext IS NOT NULL)
                     OR (relay_message_id IS NOT NULL AND ciphertext IS NULL AND plaintext IS NULL)
                 )
+            );
+            CREATE TABLE IF NOT EXISTS agent_relay_application_rejections (
+                idempotency_key TEXT PRIMARY KEY REFERENCES agent_relay_application_outbox (idempotency_key),
+                reason TEXT NOT NULL CHECK (length(reason) BETWEEN 1 AND 200),
+                rejected_at INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS agent_relay_message_receipts (
                 message_id INTEGER PRIMARY KEY,

@@ -134,3 +134,13 @@ func trimSlash(value string) string {
 func writeInstallationRegistry(home string, installations map[string]string) error {
 	return writeJSONPrivate(installationRegistryPath(home), installations)
 }
+
+// EnrolledInstallations returns the installation ID of every client enrolled
+// on this host, keyed by client name.
+func EnrolledInstallations() (map[string]string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("find user home: %w", err)
+	}
+	return readInstallations(installationRegistryPath(home))
+}

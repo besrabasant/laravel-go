@@ -200,7 +200,7 @@ func (store LiveSessionFile) validate(registration LiveSessionRegistration) erro
 	if !validLiveSource(registration) {
 		return errors.New("live session registration has an unknown source or a malformed registration ID")
 	}
-	return validateLiveTarget(registration)
+	return validateLiveTarget(store.provider, registration)
 }
 
 // checkCodexSocket confirms the registered daemon socket is owner-only,
@@ -245,8 +245,8 @@ func validLiveSource(registration LiveSessionRegistration) bool {
 
 // validateLiveTarget re-parses the provider target, so only values the
 // registration command would accept are ever used.
-func validateLiveTarget(registration LiveSessionRegistration) error {
-	if slices.Contains(registration.Channels, LiveChannelClaude) {
+func validateLiveTarget(provider relay.AgentClient, registration LiveSessionRegistration) error {
+	if provider == relay.ClientClaude && slices.ContainsFunc(registration.Channels, isClaudeSessionChannel) {
 		if _, err := replydelivery.ParseWorkingSessionID(string(registration.ClaudeSessionID)); err != nil {
 			return fmt.Errorf("Claude session ID: %w", err)
 		}

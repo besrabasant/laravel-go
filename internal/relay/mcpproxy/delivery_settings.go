@@ -28,6 +28,10 @@ type DeliverySettings struct {
 	AllowUnprotectedLive bool
 	// UnprotectedLivePeers are the only senders such pushes accept.
 	UnprotectedLivePeers replydelivery.PeerAllowlist
+	// WorkPeers are senders the user trusts to assign work: a live push of
+	// their message asks the session to carry the request out within the
+	// user's rules instead of only answering it. Empty by default.
+	WorkPeers replydelivery.PeerAllowlist
 	// ConfiguredAt is when the user last configured the settings.
 	ConfiguredAt time.Time
 }
@@ -81,6 +85,11 @@ func (settings DeliverySettings) backgroundPolicy() replydelivery.BackgroundPoli
 	return replydelivery.BackgroundPolicy{
 		Mode: settings.BackgroundMode, Directory: settings.BackgroundDirectory, FullPeers: settings.BackgroundPeers,
 	}
+}
+
+// assignsWork reports whether the user trusts sender to assign work.
+func (settings DeliverySettings) assignsWork(sender replydelivery.PeerID) bool {
+	return settings.WorkPeers.Contains(sender)
 }
 
 // allowsUnprotectedLive reports whether sender may push into a session that

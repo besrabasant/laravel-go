@@ -84,16 +84,12 @@ func (registration liveSelfRegistration) run(ctx context.Context) {
 // register locates the session, retrying while the provider publishes it,
 // and stores the registration.
 func (registration liveSelfRegistration) register(ctx context.Context) (LiveSessionRegistration, error) {
-	for attempt := 1; ; attempt++ {
-		own, err := registration.locate.LocateOwnSession(ctx)
-		if err == nil {
-			own.AllowedPeers, own.RegisteredAt, own.ID = registration.peers, registration.now(), registration.id
-			return own, registration.store.RegisterOwnLiveSession(own)
-		}
-		if attempt >= registration.attempts || !waitFor(ctx, registration.retryDelay) {
-			return LiveSessionRegistration{}, err
-		}
+	own, err := locateConfirmed(ctx, registration.locate, registration.attempts, registration.retryDelay)
+	if err != nil {
+		return LiveSessionRegistration{}, err
 	}
+	own.AllowedPeers, own.RegisteredAt, own.ID = registration.peers, registration.now(), registration.id
+	return own, registration.store.RegisterOwnLiveSession(own)
 }
 
 // follow checks presence every interval until ctx ends; without a presence

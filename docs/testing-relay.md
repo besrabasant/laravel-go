@@ -141,8 +141,9 @@ one host. Use a peer you control (here agent 12), and look at
    approvals off, run
    `relay:agent:delivery:configure --installation-id=<codex-id> --allow-unprotected-live --unprotected-live-peer=12`
    in a terminal, keep one Codex window open on the thread, and send a probe
-   from agent 12. Pass: the window shows the push starting with
-   `UNTRUSTED PEER PUSH INTO A SESSION WITHOUT APPROVALS`, and the journal
+   from agent 12. Pass: the window shows the short notice
+   `<sender> sent you a relay message.` ending with the note that the
+   session runs without approvals, no peer text, and the journal
    records `live_offered_unprotected`.
 2. **Claude channel push.** Start Claude with
    `--dangerously-load-development-channels server:agent-relay` (without

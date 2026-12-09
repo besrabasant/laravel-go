@@ -33,6 +33,7 @@ type RelayAgentDeliveryConfigure struct {
 	backgroundPeers replydelivery.PeerAllowlist
 	allowUnattended bool
 	unattendedPeers replydelivery.PeerAllowlist
+	workPeers       replydelivery.PeerAllowlist
 	yes             bool
 	interactive     func(*console.Console) bool // Overrides the terminal check in tests.
 }
@@ -53,6 +54,7 @@ func (command *RelayAgentDeliveryConfigure) Flags(flags *flag.FlagSet) {
 	flags.Func("background-peer", "Relay agent ID whose messages may start a full background turn; repeat for each peer", parsePeerInto(&command.backgroundPeers))
 	flags.BoolVar(&command.allowUnattended, "allow-unprotected-live", false, "Codex only: let the listed peers push into a session that runs without approvals; see docs/security.md")
 	flags.Func("unprotected-live-peer", "Relay agent ID allowed by --allow-unprotected-live; repeat for each peer", parsePeerInto(&command.unattendedPeers))
+	flags.Func("work-peer", "Relay agent ID trusted to assign work: its live pushes ask the session to carry the request out within your rules; repeat for each peer", parsePeerInto(&command.workPeers))
 	flags.BoolVar(&command.yes, "yes", false, "Configure without the interactive confirmation; for scripts only, never for an agent")
 }
 
@@ -86,7 +88,7 @@ func (command *RelayAgentDeliveryConfigure) settings(client relay.AgentClient) (
 		return mcpproxy.DeliverySettings{}, err
 	}
 	builder := mcpproxy.NewDeliverySettingsBuilder().Background(mode).InDirectory(command.directory).
-		ForBackgroundPeers(command.backgroundPeers...).At(time.Now())
+		ForBackgroundPeers(command.backgroundPeers...).AssignWorkFrom(command.workPeers...).At(time.Now())
 	if command.allowUnattended {
 		builder = builder.AllowUnprotectedLive(command.unattendedPeers...)
 	}

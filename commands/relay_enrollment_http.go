@@ -39,6 +39,9 @@ type enrollmentResult struct {
 	Token *struct {
 		Secret string `json:"secret"` // One-time bearer token released only after approval.
 	} `json:"token,omitempty"`
+	Agent *struct {
+		ID int64 `json:"id"` // Relay agent created for this request.
+	} `json:"agent,omitempty"`
 }
 
 // requestEnrollment creates a pending owner-approved request for one named agent client.

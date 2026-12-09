@@ -61,7 +61,7 @@ func (command *RelayAgentLiveSessionRegister) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&command.threadID, "thread-id", "", "Codex thread to push into (EXPERIMENTAL)")
 	flags.StringVar(&command.codexSocket, "codex-socket", "", "Absolute path of the Codex app-server daemon control socket (EXPERIMENTAL)")
 	flags.Func("peer", "Relay agent ID (from that agent's who_am_i) whose messages may be pushed; repeat for each peer", command.addPeer)
-	flags.Func("channel", "Delivery channel: claude-channel, codex-app-server, or desktop; repeat to add desktop notifications", command.addChannel)
+	flags.Func("channel", "Delivery channel: claude-channel, watch-file (Claude, Antigravity), codex-app-server, or desktop; repeat to add desktop notifications", command.addChannel)
 	flags.BoolVar(&command.yes, "yes", false, "Register without the interactive confirmation; for scripts only, never for an agent")
 }
 

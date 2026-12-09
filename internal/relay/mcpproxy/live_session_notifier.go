@@ -59,12 +59,17 @@ func (notifier registeredLiveNotifier) channel(channel LiveChannel, registration
 	switch channel {
 	case LiveChannelClaude:
 		return livesession.NewClaudeSessionRouter(claudeRegistryLocator{}, livesession.ProcClaudeLaunchCheck{}, string(registration.ClaudeSessionID), notifier.files.liveSocketPath, livesession.OwnerOnlySocket{})
+	case LiveChannelWatch:
+		return notifier.watchFile(registration)
 	case LiveChannelCodex:
 		return livesession.NewCodexAppServerNotifierWithPolicy(livesession.WebSocketAppServerDialer{}, registration.Codex,
 			livesession.LinkedOwnerOnlySocket{}, livesession.NewProcCodexAttendance(), notifier.unprotected)
 	}
 	return livesession.NewDesktopNotifier(livesession.ExecCommandRunner{})
 }
+
+// liveOffersMaxBytes bounds the offer file; past it the file starts over.
+const liveOffersMaxBytes = 64 << 10
 
 // desktopLast orders the provider push before the desktop notification, so
 // the push decides whether the message counts as offered.
@@ -99,4 +104,16 @@ func (claudeRegistryLocator) OwnerPID(sessionID string) (int, error) {
 		return 0, err
 	}
 	return providersession.NewClaudeSessionRegistryProbe(directory).OwnerPID(id)
+}
+
+// watchFile builds the offer-file notifier: checked against the registered
+// Claude session, or gated by the watcher lock alone for a provider with no
+// session to check (Antigravity).
+func (notifier registeredLiveNotifier) watchFile(registration LiveSessionRegistration) replydelivery.LiveSessionNotifier {
+	writer := livesession.NewOwnerOnlyAppendFile(notifier.files.liveOffersPath, liveOffersMaxBytes)
+	presence := livesession.NewFileLockPresence(notifier.files.liveWatchLockPath)
+	if registration.ClaudeSessionID == "" {
+		return livesession.NewPresenceWatchNotifier(writer, presence)
+	}
+	return livesession.NewWatchFileNotifier(claudeRegistryLocator{}, livesession.ProcClaudeLaunchCheck{}, string(registration.ClaudeSessionID), writer, presence)
 }

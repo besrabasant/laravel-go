@@ -16,6 +16,8 @@ type TurnRecord struct {
 	// MessageID and ConversationID identify the message the turn handled.
 	MessageID      MessageID
 	ConversationID ConversationID
+	// Sender is the relay agent that sent the message; zero when unknown.
+	Sender PeerID
 	// Outcome is the classified result that set the next attempt.
 	Outcome Outcome
 	// FailureClass explains a failed or degraded attempt; empty otherwise.

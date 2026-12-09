@@ -24,7 +24,12 @@ func (h toolHandlers) readInbox(ctx context.Context, _ *mcp.CallToolRequest, inp
 	if err != nil {
 		return nil, inboxOutput{}, err
 	}
-	messages, err := h.relay.Inbox(ctx, id, input.Limit)
+	var messages []relay.Message
+	if session := sessionID(ctx); session > 0 {
+		messages, err = h.relay.SessionInbox(ctx, id, session, input.Limit)
+	} else {
+		messages, err = h.relay.Inbox(ctx, id, input.Limit)
+	}
 	return nil, inboxOutput{Messages: messages}, toolError(err)
 }
 
@@ -56,8 +61,16 @@ func (h toolHandlers) acknowledgeMessage(ctx context.Context, _ *mcp.CallToolReq
 	if err != nil {
 		return nil, acknowledgeOutput{}, err
 	}
-	if err := h.relay.Acknowledge(ctx, id, input.MessageID); err != nil {
+	if err := h.acknowledge(ctx, id, input.MessageID); err != nil {
 		return nil, acknowledgeOutput{}, toolError(err)
 	}
 	return nil, acknowledgeOutput{Acknowledged: true}, nil
+}
+
+// acknowledge acknowledges as the proven session, or for the whole agent.
+func (h toolHandlers) acknowledge(ctx context.Context, agent, messageID int64) error {
+	if session := sessionID(ctx); session > 0 {
+		return h.relay.AcknowledgeAsSession(ctx, agent, session, messageID)
+	}
+	return h.relay.Acknowledge(ctx, agent, messageID)
 }
