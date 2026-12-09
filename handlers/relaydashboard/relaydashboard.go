@@ -61,6 +61,8 @@ type dashboardData struct {
 	Sessions      []Session      `json:"sessions"`
 	Conversations []Conversation `json:"conversations"`
 	Messages      []Message      `json:"messages"`
+	// Requests are session questions still waiting for an answer.
+	Requests []PendingRequest `json:"requests"`
 }
 
 func Show(r *web.Request) *web.Response {
@@ -103,6 +105,10 @@ func Show(r *web.Request) *web.Response {
 		data.Agents = append(data.Agents, Agent{ID: agent.ID, Name: agent.Name, CreatedAt: agent.CreatedAt, PendingInboxCount: pendingByAgent[agent.ID], Inbox: inboxesByAgent[agent.ID]})
 	}
 	data.Sessions, err = loadSessions(ctx, time.Now())
+	if err != nil {
+		return web.Fail(err)
+	}
+	data.Requests, err = loadPendingRequests(ctx, time.Now())
 	if err != nil {
 		return web.Fail(err)
 	}

@@ -4,8 +4,8 @@
 import { AgentPanels } from './AgentPanels';
 import { ConversationTranscript } from './ConversationTranscript';
 import type { RelayCountsState } from './liveCounts';
-import { LiveCountsPanel } from './LiveCountsPanel';
 import type { RelayDashboard } from './types';
+import { WaitingNowPanel } from './WaitingNowPanel';
 
 /** The dashboard's other cards, stacked for the overlay on the full screen graph. */
 export function DashboardOverlayCards({
@@ -17,7 +17,7 @@ export function DashboardOverlayCards({
 }) {
     return (
         <>
-            <LiveCountsPanel {...liveCounts} />
+            <WaitingNowPanel dashboard={dashboard} liveCounts={liveCounts} />
             <AgentPanels
                 agents={dashboard.agents}
                 sessions={dashboard.sessions}
