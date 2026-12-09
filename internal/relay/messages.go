@@ -48,7 +48,7 @@ func (s *Service) send(ctx context.Context, senderID, conversationID int64, key 
 		return err
 	})
 	if err == nil {
-		s.announceSend(ctx, recipients)
+		s.announceSend(ctx, stored, recipients)
 	}
 	return stored, err
 }
@@ -78,11 +78,12 @@ func (s *Service) sendable(ctx context.Context, message Message) error {
 	return s.withinSendBudget(ctx, message)
 }
 
-// announceSend wakes the recipients and reports the activity after a
-// committed send.
-func (s *Service) announceSend(ctx context.Context, recipients []int64) {
+// announceSend wakes the recipients and reports the activity and the route
+// after a committed send.
+func (s *Service) announceSend(ctx context.Context, stored Message, recipients []int64) {
 	s.notifyMessageRecipients(ctx, recipients)
 	s.publishActivity(ctx, ActivityMessageSent)
+	s.reportRouted(ctx, stored, recipients)
 }
 
 // requireMember returns ErrForbidden unless the agent is in the conversation.
@@ -185,5 +186,6 @@ func (s *Service) Acknowledge(ctx context.Context, agentID, messageID int64) err
 	if messageID <= 0 {
 		return fmt.Errorf("%w: message ID must be positive", ErrInvalid)
 	}
-	return s.observed(ctx, ActivityMessageAcknowledged, s.messages.Acknowledge(ctx, messageID, agentID))
+	ack := TrafficAck{MessageID: messageID, Agent: agentID}
+	return s.acknowledged(ctx, ack, s.messages.Acknowledge(ctx, messageID, agentID))
 }

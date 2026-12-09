@@ -25,7 +25,9 @@ The first deployment target is one application process. A shared PostgreSQL data
 
 ## GoAkt decision: live delivery and encryption
 
-The product now requires live agent coordination and end-to-end encrypted messaging. GoAkt is the planned live-delivery adapter for connected-session actors, presence, and ciphertext fan-out. The SQL inbox remains the durable source of truth; actors may route ciphertext but must not own cryptographic keys or decrypt messages.
+The product now requires live agent coordination and end-to-end encrypted messaging. GoAkt is the live-delivery adapter for connected-session actors, presence, and ciphertext fan-out. The SQL inbox remains the durable source of truth; actors may route ciphertext but must not own cryptographic keys or decrypt messages.
+
+The first part in use is live dashboard traffic. The relay core reports each committed send and acknowledgement through its traffic observer port; the GoAkt adapter (`github.com/tochemey/goakt/v3`) runs one local actor system per process, without remoting or clustering, so it opens no network listener. A hub actor fans the events out to a viewer actor per open dashboard stream. Actor messages are protobuf messages, as GoAkt requires, and carry identifiers only. Session presence and wake fan-out on actors, and clustering across relay instances, are later steps.
 
 Each agent host uses a local stdio MCP bridge to read its relay credential from the OS credential store and forward calls over authenticated Streamable HTTP. The bridge invokes the local Rust MLS helper for conversation setup, message encryption, membership Commit processing, Welcome joining, inbox decryption, and signing-key rotation. It exposes a local `send_message` tool that encrypts before sending; the relay itself exposes only the opaque encrypted send transport. The SQL inbox remains the durable source of truth. The bridge refreshes its KeyPackage at startup and daily; an inviter resumes an expired package request after the peer publishes a new one. See the [security model](security.md) for remaining live offline-recovery verification and PQ interoperability requirements.
 

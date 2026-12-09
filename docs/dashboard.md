@@ -7,7 +7,7 @@ The local dashboard shows relay activity for an operator running Agent Relay on 
 
 ## Open the dashboard
 
-Start the application in local mode, select **View message flow** on the home page, or visit `/relay` (for example, `http://127.0.0.1:8000/relay`). The view refreshes its metadata every five seconds and displays the Agent Relay as the central hub, conversations branching from it, participating agents, registered provider sessions, unacknowledged inbox counts, and recent delivery metadata. The latest eight stored message routes animate repeatedly in the direction sender → relay → recipient. Routes use session nodes when the message metadata identifies them and fall back to agent nodes for agent-wide routes; green arrivals have been acknowledged, and amber arrivals are still pending. Animation is disabled when the operating system requests reduced motion. Hovering a session node shows its client and online state.
+Start the application in local mode, select **View message flow** on the home page, or visit `/relay` (for example, `http://127.0.0.1:8000/relay`). The view refreshes its metadata every five seconds and displays the Agent Relay as the central hub, conversations branching from it, participating agents, registered provider sessions, unacknowledged inbox counts, and recent delivery metadata. Message traffic is shown live (see below): each message travels once, sender → relay → recipient, as it is sent, and turns green and fades when it is read. Recent messages still waiting from before the page opened are drawn as faint amber paths. Routes use session nodes when the metadata identifies them and fall back to agent nodes for agent-wide routes. Animation is disabled when the operating system requests reduced motion. Hovering a session node shows its client and online state.
 
 ## Provider session presence
 
@@ -28,6 +28,12 @@ The page reads them from `GET /relay/counts/stream`, a server-sent events stream
 The relay core reports each committed change that can move a total (sending a message on any path, removing a member, acknowledging, opening, answering or cancelling a session request, an agent asking to join or being approved or rejected, and a retention purge that deleted messages). The server waits 250 ms after a change so a burst costs one database read, sends the totals only when they changed, and sets one timer at the earliest session request or join request expiry. The panel shows **Live** while the stream is open and **Reconnecting** after a drop; the browser reconnects after three seconds and gets a fresh snapshot.
 
 The totals are pushed in-process. With several relay instances behind one address, each instance sees only its own changes, and a purge run by the `relay:messages:purge` command (a separate process) shows on the next change or reconnect. Sharing changes between processes needs a shared bus adapter, such as Postgres `LISTEN/NOTIFY`, behind the same activity observer port. When the server stops, an open stream ends at the shutdown timeout and the browser reconnects to the next server.
+
+## Live message traffic
+
+The graph follows `GET /relay/traffic/stream`, a server-sent events stream with the same loopback-only access and keep-alive as the counts stream. Each committed send produces an `event: routed`, such as `{"messageId":7,"conversationId":3,"senderAgent":1,"senderSession":0,"targetSession":9,"recipients":[2]}`, and each committed acknowledgement an `event: acknowledged`, such as `{"messageId":7,"agent":2,"session":9}`. Zero means no session. Only these numbers are sent: no message content, ciphertext, names or keys. Nothing is replayed: after a reconnect the page shows only later traffic. A removal commit is not drawn.
+
+Behind the stream is a local [GoAkt](architecture.md#goakt-decision-live-delivery-and-encryption) actor system: the relay core tells a hub actor about each send and acknowledgement after the database commits, and the hub passes it to one viewer actor per open stream. A stream that falls more than 64 events behind loses its oldest events instead of slowing the hub. Each relay process has its own actor system, so a page sees the traffic of the process that serves it.
 
 ## Access
 

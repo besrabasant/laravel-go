@@ -14,6 +14,7 @@ import (
 	"app/handlers/relaycounts"
 	"app/handlers/relaydashboard"
 	"app/handlers/relayenrollments"
+	"app/handlers/relaytraffic"
 	"app/handlers/welcome"
 	"app/services"
 )
@@ -41,6 +42,7 @@ func localRelayRoutes(route *routing.Router) {
 	route.Get("/relay", relaydashboard.Show).Middleware(loopback)
 	// The counts stream stays open, so it has no handler timeout.
 	route.Get("/relay/counts/stream", relaycounts.Show).Middleware(loopback).Timeout(0)
+	route.Get("/relay/traffic/stream", relaytraffic.Show).Middleware(loopback).Timeout(0)
 	route.Get("/relay/enrollments", relayenrollments.Show).Middleware(loopback)
 	route.Post("/relay/enrollments/approve", relayenrollments.Approve).Middleware(loopback)
 	route.Post("/relay/enrollments/reject", relayenrollments.Reject).Middleware(loopback)

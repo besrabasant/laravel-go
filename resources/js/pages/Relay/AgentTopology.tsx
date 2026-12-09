@@ -10,7 +10,10 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { projectionTransform } from './chartProjection';
 import { GraphViewportControls } from './GraphViewportControls';
 import { TopologyOverlay } from './TopologyOverlay';
-import { createAnimatedFlows, createTopologyOption } from './topologyGraph';
+import { FlowOverlay } from './FlowOverlay';
+import { createTopologyOption } from './topologyGraph';
+import { createTrafficFlows, createWaitingFlows } from './trafficFlows';
+import type { Flight } from './trafficFlights';
 import type { Agent, Conversation, RelayMessage, RelaySession } from './types';
 import { useChartProjection } from './useChartProjection';
 import { useFullscreen } from './useFullscreen';
@@ -23,12 +26,13 @@ const fullscreenLegendClass =
 // SVG keeps the graph sharp when the view is zoomed with a CSS transform.
 echarts.use([GraphChart, TooltipComponent, SVGRenderer]);
 
-/** Render agents, sessions, conversations, and accurately aligned delivery paths. */
+/** Render agents, sessions, conversations, live message traffic and deliveries still waiting. */
 export function AgentTopology({
     agents,
     sessions,
     conversations,
     messages,
+    flights,
     overlay,
     legend,
 }: {
@@ -36,6 +40,8 @@ export function AgentTopology({
     sessions: RelaySession[];
     conversations: Conversation[];
     messages: RelayMessage[];
+    /** Live sends and acknowledgements from the traffic stream. */
+    flights: Flight[];
     /** Cards shown over the graph in full screen. */
     overlay?: ReactNode;
     /** Legend shown in the top right corner of the graph in full screen. */
@@ -53,10 +59,11 @@ export function AgentTopology({
         () => createTopologyOption(agents, sessions, conversations, size),
         [agents, sessions, conversations, size],
     );
-    const flows = useMemo(
-        () => createAnimatedFlows(agents, sessions, messages, size),
-        [agents, sessions, messages, size],
-    );
+    const flows = useMemo(() => {
+        const live = new Set(flights.map((flight) => flight.messageId));
+        const waiting = createWaitingFlows(agents, sessions, messages, live, size);
+        return [...waiting, ...createTrafficFlows(agents, sessions, flights, size)];
+    }, [agents, sessions, messages, flights, size]);
     return (
         <div
             ref={container}
@@ -113,31 +120,4 @@ function observeMotion(setReducedMotion: (reduced: boolean) => void): () => void
     update();
     preference.addEventListener('change', update);
     return () => preference.removeEventListener('change', update);
-}
-
-/** Draw recent delivery paths without intercepting graph interactions. */
-function FlowOverlay({
-    flows,
-    size,
-}: {
-    flows: { id: string; path: string; color: string }[];
-    size: { width: number; height: number };
-}) {
-    return (
-        <svg
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-0 h-full w-full"
-            viewBox={`0 0 ${size.width} ${size.height}`}
-            preserveAspectRatio="none"
-        >
-            {flows.map((flow) => (
-                <g key={flow.id}>
-                    <path d={flow.path} fill="none" stroke={flow.color} strokeDasharray="4 7" strokeOpacity="0.24" />
-                    <polygon points="-7,-4 7,0 -7,4" fill={flow.color}>
-                        <animateMotion dur="4s" path={flow.path} repeatCount="indefinite" rotate="auto" />
-                    </polygon>
-                </g>
-            ))}
-        </svg>
-    );
 }

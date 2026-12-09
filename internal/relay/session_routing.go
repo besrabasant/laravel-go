@@ -65,7 +65,8 @@ func (s *Service) AcknowledgeAsSession(ctx context.Context, agentID, sessionID, 
 	if messageID <= 0 {
 		return fmt.Errorf("%w: message ID must be positive", ErrInvalid)
 	}
-	return s.observed(ctx, ActivityMessageAcknowledged, s.sessions.AcknowledgeAsSession(ctx, messageID, agentID, sessionID))
+	ack := TrafficAck{MessageID: messageID, Agent: agentID, Session: sessionID}
+	return s.acknowledged(ctx, ack, s.sessions.AcknowledgeAsSession(ctx, messageID, agentID, sessionID))
 }
 
 // requireSharedConversation allows an agent itself or a conversation peer.

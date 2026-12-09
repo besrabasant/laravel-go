@@ -3,12 +3,12 @@
 
 import type { EChartsCoreOption } from 'echarts/core';
 import { fanAround, sideToward, spokeLabel } from './sessionFan';
-import type { Agent, Conversation, RelayMessage, RelaySession } from './types';
+import type { Agent, Conversation, RelaySession } from './types';
 
 /** Coordinate used by layout and delivery paths. */
-type Point = { x: number; y: number };
+export type Point = { x: number; y: number };
 /** Current graph viewport size. */
-type Dimensions = { width: number; height: number };
+export type Dimensions = { width: number; height: number };
 /** ECharts node shape for this graph. */
 type GraphNode = {
     id: string;
@@ -20,9 +20,6 @@ type GraphNode = {
     itemStyle: Record<string, string | number>;
     label: Record<string, string | number | boolean | number[] | undefined>;
 };
-/** Animated path for a recent relay delivery. */
-export type Flow = { id: string; path: string; color: string };
-
 /** Build the graph from registered agents, provider sessions, and conversations. */
 export function createTopologyOption(
     agents: Agent[],
@@ -56,20 +53,8 @@ export function createTopologyOption(
     };
 }
 
-/** Build recent message paths, resolving provider sessions when metadata exists. */
-export function createAnimatedFlows(
-    agents: Agent[],
-    sessions: RelaySession[],
-    messages: RelayMessage[],
-    size: Dimensions,
-): Flow[] {
-    const { center, radius } = dimensions(size);
-    const positions = graphPositions(agents, sessions, center, radius * 0.82);
-    return messages.slice(0, 8).flatMap((message) => messageFlows(message, positions, center));
-}
-
 /** Derive a centered orbit from the current graph viewport. */
-function dimensions(size: Dimensions): { center: Point; radius: number } {
+export function dimensions(size: Dimensions): { center: Point; radius: number } {
     return { center: { x: size.width / 2, y: size.height / 2 }, radius: Math.min(size.width, size.height) * 0.36 };
 }
 
@@ -184,7 +169,12 @@ function sessionEdges(sessions: RelaySession[]) {
 }
 
 /** Build stable coordinates used by nodes and animated message paths. */
-function graphPositions(agents: Agent[], sessions: RelaySession[], center: Point, radius: number): Map<string, Point> {
+export function graphPositions(
+    agents: Agent[],
+    sessions: RelaySession[],
+    center: Point,
+    radius: number,
+): Map<string, Point> {
     const positions = new Map<string, Point>();
     const byAgent = new Map<number, RelaySession[]>();
     agents.forEach((agent, index) => positions.set(agentKey(agent.id), orbit(index, agents.length, center, radius)));
@@ -210,29 +200,6 @@ function addSessionPositions(
     sessions.forEach((session, index) => positions.set(sessionKey(session.id), points[index]));
 }
 
-/** Create delivery paths between session endpoints, falling back to agents. */
-function messageFlows(message: RelayMessage, positions: Map<string, Point>, center: Point): Flow[] {
-    const sender =
-        (message.senderSessionId ? positions.get(sessionKey(message.senderSessionId)) : undefined) ??
-        positions.get(agentKey(message.senderId));
-    if (!sender) return [];
-    return message.recipients.flatMap((recipient) => {
-        const target =
-            (recipient.sessionId ? positions.get(sessionKey(recipient.sessionId)) : undefined) ??
-            positions.get(agentKey(recipient.id));
-        const sameEndpoint = recipient.id === message.senderId && recipient.sessionId === message.senderSessionId;
-        return target && !sameEndpoint
-            ? [
-                  {
-                      id: `${message.id}:${recipient.id}:${recipient.sessionId ?? 'agent'}`,
-                      path: `M ${sender.x} ${sender.y} L ${center.x} ${center.y} L ${target.x} ${target.y}`,
-                      color: recipient.acknowledged ? '#34d399' : '#fbbf24',
-                  },
-              ]
-            : [];
-    });
-}
-
 /** Return one evenly spaced point on an orbit. */
 function orbit(index: number, count: number, center: Point, radius: number): Point {
     const angle = (2 * Math.PI * index) / Math.max(count, 1) - Math.PI / 2;
@@ -240,6 +207,6 @@ function orbit(index: number, count: number, center: Point, radius: number): Poi
 }
 
 /** Build an internal key for graph joins. */
-const agentKey = (id: number) => `agent:${id}`;
+export const agentKey = (id: number) => `agent:${id}`;
 /** Build an internal key for graph joins. */
-const sessionKey = (id: number) => `session:${id}`;
+export const sessionKey = (id: number) => `session:${id}`;

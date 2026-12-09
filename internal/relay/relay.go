@@ -27,6 +27,7 @@ type Service struct {
 	sessions          SessionStore
 	requests          SessionRequestStore
 	activity          ActivityObserver
+	traffic           TrafficObserver
 	sendBudget        SendBudgetStore
 	budgetLock        BudgetLock
 	registrations     SessionRegistrationBudget

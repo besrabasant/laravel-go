@@ -8,7 +8,9 @@ import { AgentTopology } from './AgentTopology';
 import { ConversationTranscript } from './ConversationTranscript';
 import { DashboardOverlayCards } from './DashboardOverlayCards';
 import { LiveCountsPanel } from './LiveCountsPanel';
+import type { Flight } from './trafficFlights';
 import type { RelayDashboard } from './types';
+import { useLiveTraffic } from './useLiveTraffic';
 import { useRelayCounts } from './useRelayCounts';
 
 /**
@@ -18,6 +20,7 @@ import { useRelayCounts } from './useRelayCounts';
 export default function Index({ dashboard }: { dashboard: RelayDashboard }) {
     usePoll(5000);
     const liveCounts = useRelayCounts();
+    const traffic = useLiveTraffic(dashboard.sessions);
     return (
         <main className="min-h-screen bg-[#101312] px-6 py-10 text-[#e7ece9] sm:px-10">
             <Head title="Relay dashboard" />
@@ -26,6 +29,8 @@ export default function Index({ dashboard }: { dashboard: RelayDashboard }) {
                 <LiveCountsPanel {...liveCounts} />
                 <TopologySection
                     dashboard={dashboard}
+                    trafficLive={traffic.connected}
+                    flights={traffic.flights}
                     overlay={<DashboardOverlayCards dashboard={dashboard} liveCounts={liveCounts} />}
                 />
                 <div className="grid gap-6 lg:grid-cols-[0.8fr_1.2fr]">
@@ -79,16 +84,28 @@ function WaitingBadge({ count }: { count: number | null }) {
     );
 }
 
+/** What the topology section draws: the polled dashboard and the live traffic. */
+type TopologySectionProps = {
+    dashboard: RelayDashboard;
+    /** Cards shown over the graph in full screen. */
+    overlay: ReactNode;
+    /** Live sends and acknowledgements. */
+    flights: Flight[];
+    /** Whether the traffic stream is open. */
+    trafficLive: boolean;
+};
+
 /** Render the relay-centered topology and its direction/status legend. */
-function TopologySection({ dashboard, overlay }: { dashboard: RelayDashboard; overlay: ReactNode }) {
+function TopologySection({ dashboard, overlay, flights, trafficLive }: TopologySectionProps) {
     const onlineSessions = dashboard.sessions.filter((session) => session.online).length;
     return (
         <section className="mb-6 rounded-2xl border border-white/10 bg-white/[0.03] p-5">
             <div className="mb-2">
                 <h2 className="text-lg font-semibold">Agent topology</h2>
                 <p className="mt-1 text-sm text-zinc-500">
-                    Recent deliveries animate from sender → Agent Relay → recipients. Green arrivals are acknowledged;
-                    amber arrivals are pending.
+                    Each message travels once, live, from sender → Agent Relay → recipient as it is sent, and turns
+                    green and fades when it is read. Faint amber paths are earlier messages still waiting.
+                    <span className="ml-1 text-zinc-400">{trafficLive ? 'Live' : 'Reconnecting'}</span>
                 </p>
                 <p className="mt-1 text-xs text-zinc-500" aria-live="polite">
                     {onlineSessions} of {dashboard.sessions.length} recently registered sessions online · heartbeat
@@ -100,6 +117,7 @@ function TopologySection({ dashboard, overlay }: { dashboard: RelayDashboard; ov
                 sessions={dashboard.sessions}
                 conversations={dashboard.conversations}
                 messages={dashboard.messages}
+                flights={flights}
                 overlay={overlay}
                 legend={<TopologyLegend />}
             />
@@ -117,7 +135,8 @@ function TopologyLegend() {
         ['bg-green-400', 'Session online'],
         ['bg-slate-400', 'Session offline'],
         ['bg-amber-400', 'Pending inbox'],
-        ['bg-amber-300', 'Message direction'],
+        ['bg-amber-300', 'Message in transit or waiting'],
+        ['bg-emerald-300', 'Message read'],
     ];
     return (
         <div className="flex flex-wrap justify-center gap-5 text-xs text-zinc-500">

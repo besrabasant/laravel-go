@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Version: 1.0.0
 
+import { isCount, isRecord } from './jsonGuards';
+
 /** The totals the relay pushes on its counts stream; nothing else is sent. */
 export type RelayCounts = {
     /** Unacknowledged deliveries: one per message and recipient. */
@@ -46,14 +48,4 @@ function countsFrom(value: unknown): RelayCounts | null {
     const { pendingDeliveries, pendingRequests, pendingEnrollments } = value;
     if (!isCount(pendingDeliveries) || !isCount(pendingRequests) || !isCount(pendingEnrollments)) return null;
     return { pendingDeliveries, pendingRequests, pendingEnrollments };
-}
-
-/** Narrow a parsed JSON value to an object. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null;
-}
-
-/** Accept only a non-negative integer total. */
-function isCount(value: unknown): value is number {
-    return Number.isInteger(value) && (value as number) >= 0;
 }

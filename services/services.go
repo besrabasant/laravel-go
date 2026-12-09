@@ -13,6 +13,7 @@ import (
 
 	"app/internal/relay"
 	"app/internal/relay/livecounts"
+	"app/internal/relay/livetraffic"
 	"app/internal/relay/mcpserver"
 	"app/internal/relay/sqlstore"
 	"app/internal/relay/wake"
@@ -28,6 +29,9 @@ type Services struct {
 	// LiveCounts pushes the dashboard's pending counts; it observes this
 	// process's relay mutations only.
 	LiveCounts *livecounts.Broker
+	// LiveTraffic pushes each send and acknowledgement to open dashboards
+	// through the GoAkt actor system; it observes this process's relay only.
+	LiveTraffic *livetraffic.Hub
 }
 
 // NewApplicationServices builds the relay service and its infrastructure adapters.
@@ -36,15 +40,17 @@ func NewApplicationServices(env *config.Env, app *laravel.App) Services {
 	appContext := app.Context(context.Background())
 	wakeHub := newWakeHub(appContext, env)
 	liveCounts := livecounts.NewLiveCountsBroker(appContext, store, livecounts.NewSystemClock())
-	relayService := newRelayService(store, wakeHub, liveCounts)
+	liveTraffic := newLiveTrafficHub(appContext)
+	relayService := newRelayService(store, wakeHub, liveCounts).UseTrafficObserver(liveTraffic)
 	wakeHub.SetAuthenticator(relayService)
 	enrollmentService := relay.NewEnrollmentService(store).UseActivityObserver(liveCounts)
 	return Services{
-		Relay:      relayService,
-		MCP:        mcpserver.NewMCPServer(relayService),
-		SocketIO:   wakeHub.Handler(),
-		Enrollment: enrollmentService,
-		LiveCounts: liveCounts,
+		Relay:       relayService,
+		MCP:         mcpserver.NewMCPServer(relayService),
+		SocketIO:    wakeHub.Handler(),
+		Enrollment:  enrollmentService,
+		LiveCounts:  liveCounts,
+		LiveTraffic: liveTraffic,
 	}
 }
 
@@ -55,6 +61,16 @@ func newWakeHub(ctx context.Context, env *config.Env) *wake.SocketIOHub {
 		panic(fmt.Errorf("configure relay Socket.IO wake hub: %w", err))
 	}
 	return wakeHub
+}
+
+// newLiveTrafficHub starts the live traffic actor system; a failure stops
+// boot.
+func newLiveTrafficHub(ctx context.Context) *livetraffic.Hub {
+	hub, err := livetraffic.NewLiveTrafficHub(ctx)
+	if err != nil {
+		panic(fmt.Errorf("start relay live traffic: %w", err))
+	}
+	return hub
 }
 
 // newRelayService wires the relay core to the SQL store, the wake hub and the
