@@ -12,7 +12,7 @@ Run `agent-relay setup` (or `go run . setup` from a checkout) yourself in a term
 1. asks for the relay address;
 2. finds the installed apps (`claude`, `codex` and `agy` on your PATH) and lets you pick which to connect; each joins as "<app> on <host>";
 3. explains the experimental post-quantum MLS suite once and asks you to accept it;
-4. enrolls every chosen app under **one pairing code**: approve it once on the relay's Agents asking to join page (`/relay/enrollments`) or with `relay:enrollment:approve --code CODE`, and every app in the group is approved;
+4. enrolls every chosen app under **one pairing code**: approve it once with `agent-relay relay:enrollment:approve --code CODE` on the relay host (`docker compose exec relay /agent-relay relay:enrollment:approve --code CODE` for Docker), and every app in the group is approved. When the relay runs in local mode on this machine, the wizard also links its Agents asking to join page (`/relay/enrollments`); that page exists only in local and testing modes and only over loopback;
 5. stores each token in the OS credential store and writes each app's MCP entry and skill;
 6. lists the relay's agents by name and asks which may message these apps; the apps set up together are preselected, so they can reach each other;
 7. turns on open-window delivery for those peers (except on Windows) and, for Claude Code, adds the SessionStart hook that asks each interactive session to keep the watcher running;

@@ -55,8 +55,11 @@ func (prompt consolePrompter) AcceptDraftMLS(ctx context.Context) (bool, error) 
 // AwaitApproval shows the single code and where to approve it.
 func (prompt consolePrompter) AwaitApproval(code, approveURL string) {
 	prompt.c.Successf("Pairing code: %s", code)
-	prompt.c.Linef("Approve it on the relay: open %s, type the code and press Approve.", approveURL)
-	prompt.c.Linef("Or, on the relay host: agent-relay relay:enrollment:approve --code %s", code)
+	if approveURL != "" {
+		prompt.c.Linef("Approve it on the relay: open %s, type the code and press Approve. Or:", approveURL)
+	}
+	prompt.c.Linef("On the relay host, run: agent-relay relay:enrollment:approve --code %s", code)
+	prompt.c.Linef("(Docker: docker compose exec relay /agent-relay relay:enrollment:approve --code %s)", code)
 	prompt.c.Line("Waiting for approval (up to 15 minutes; Ctrl+C cancels)...")
 }
 

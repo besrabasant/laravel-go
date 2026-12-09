@@ -18,6 +18,8 @@ type fakeMachine struct {
 	acceptDraft bool
 	directory   string
 	code        string
+	approveURL  string
+	pageOpens   bool
 	enrolled    []Client
 	openWindow  map[relay.AgentClient][]int64
 	fullTurns   map[relay.AgentClient]string
@@ -43,8 +45,11 @@ func (m *fakeMachine) Clients(_ context.Context, found []Client) ([]Client, erro
 // AcceptDraftMLS answers as configured.
 func (m *fakeMachine) AcceptDraftMLS(context.Context) (bool, error) { return m.acceptDraft, nil }
 
-// AwaitApproval records the code shown.
-func (m *fakeMachine) AwaitApproval(code, _ string) { m.code = code }
+// AwaitApproval records the code and page shown.
+func (m *fakeMachine) AwaitApproval(code, approveURL string) { m.code, m.approveURL = code, approveURL }
+
+// Available answers as configured.
+func (m *fakeMachine) Available(context.Context, string) bool { return m.pageOpens }
 
 // Peers picks the preselected agents.
 func (m *fakeMachine) Peers(_ context.Context, _ []Agent, preselected []int64) ([]int64, error) {
@@ -98,7 +103,7 @@ func (m *fakeMachine) FullTurns(installed Installed, directory string, _ []int64
 
 // run runs a wizard over the machine.
 func (m *fakeMachine) run() error {
-	wizard := New(m, m, m, m, m, m)
+	wizard := New(m, m, m, m, m, m).WithApprovalPage(m)
 	wizard.SuggestedURL = "http://127.0.0.1:8000"
 	return wizard.Run(context.Background())
 }
@@ -142,5 +147,19 @@ func TestSetupStopsBeforeEnrolling(t *testing.T) {
 	}
 	if err := declined.run(); !errors.Is(err, ErrDraftMLSDeclined) || declined.enrolled != nil {
 		t.Fatalf("declined: %v, enrolled %v", err, declined.enrolled)
+	}
+}
+
+// TestTheApprovalPageIsLinkedOnlyWhenItOpens leaves the link out for a
+// relay whose page is not reachable from here.
+func TestTheApprovalPageIsLinkedOnlyWhenItOpens(t *testing.T) {
+	closed := newFakeMachine()
+	open := newFakeMachine()
+	open.pageOpens = true
+	if closed.run() != nil || closed.approveURL != "" {
+		t.Fatalf("closed page linked: %q", closed.approveURL)
+	}
+	if open.run() != nil || open.approveURL != "http://127.0.0.1:8000/relay/enrollments" {
+		t.Fatalf("open page: %q", open.approveURL)
 	}
 }

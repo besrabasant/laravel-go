@@ -45,6 +45,7 @@ type Prompter interface {
 	RelayURL(ctx context.Context, suggested string) (string, error)
 	Clients(ctx context.Context, found []Client) ([]Client, error)
 	AcceptDraftMLS(ctx context.Context) (bool, error)
+	// AwaitApproval shows the code; approveURL is "" when no page opens.
 	AwaitApproval(code, approveURL string)
 	Peers(ctx context.Context, agents []Agent, preselected []int64) ([]int64, error)
 	FullTurnDirectory(ctx context.Context, suggested string) (string, error)
@@ -78,4 +79,10 @@ type Directory interface {
 type Delivery interface {
 	OpenWindow(ctx context.Context, installed Installed, peers []int64) error
 	FullTurns(installed Installed, directory string, peers []int64) error
+}
+
+// ApprovalPage (port) reports whether the relay's approval page opens from
+// this machine; it exists only on a local relay reached over loopback.
+type ApprovalPage interface {
+	Available(ctx context.Context, url string) bool
 }

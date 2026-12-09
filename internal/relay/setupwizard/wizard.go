@@ -24,6 +24,7 @@ type Wizard struct {
 	install   Installer
 	directory Directory
 	delivery  Delivery
+	approval  ApprovalPage
 	// SuggestedURL and SuggestedDirectory prefill the questions.
 	SuggestedURL, SuggestedDirectory string
 }
@@ -39,7 +40,7 @@ func (wizard *Wizard) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	enrolled, err := wizard.enroll.Enroll(ctx, relayURL, clients, wizard.showCode(relayURL))
+	enrolled, err := wizard.enroll.Enroll(ctx, relayURL, clients, wizard.showCode(ctx, relayURL))
 	if err != nil {
 		return err
 	}
@@ -50,11 +51,20 @@ func (wizard *Wizard) Run(ctx context.Context) error {
 	return wizard.turnOnDefaults(ctx, relayURL, installed)
 }
 
-// showCode shows the group's code and the relay page that approves it.
-func (wizard *Wizard) showCode(relayURL string) func(string) {
-	return func(code string) {
-		wizard.prompt.AwaitApproval(code, strings.TrimSuffix(relayURL, "/")+"/relay/enrollments")
+// WithApprovalPage lets the wizard link the relay's approval page when it
+// opens from this machine; without it only the approve command is shown.
+func (wizard *Wizard) WithApprovalPage(page ApprovalPage) *Wizard {
+	wizard.approval = page
+	return wizard
+}
+
+// showCode shows the group's code, with the approval page when it opens.
+func (wizard *Wizard) showCode(ctx context.Context, relayURL string) func(string) {
+	page := strings.TrimSuffix(relayURL, "/") + "/relay/enrollments"
+	if wizard.approval == nil || !wizard.approval.Available(ctx, page) {
+		page = ""
 	}
+	return func(code string) { wizard.prompt.AwaitApproval(code, page) }
 }
 
 // choose asks for the relay, the clients and the encryption opt-in.
