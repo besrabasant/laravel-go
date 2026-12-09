@@ -61,10 +61,26 @@ func (prompt terminalPrompter) AwaitApproval(code, approveURL string) {
 	prompt.c.Line("Waiting for approval (up to 15 minutes; Ctrl+C cancels)...")
 }
 
+// Reconnect asks which connected apps to enroll again as new agents; none
+// is ticked, because a new agent gets a new ID its peers must add again.
+func (prompt terminalPrompter) Reconnect(ctx context.Context, connected []setupwizard.Installed) ([]setupwizard.Client, error) {
+	chosen := make([]relay.AgentClient, 0, len(connected))
+	err := runSetupForm(ctx, reconnectSelectionField(connected, &chosen))
+	return selectedClients(connectedClients(connected), chosen), err
+}
+
 // Peers asks which agents may message the newly connected apps.
 func (prompt terminalPrompter) Peers(ctx context.Context, agents []setupwizard.Agent, preselected []int64) ([]int64, error) {
 	chosen := slices.Clone(preselected)
 	err := runSetupForm(ctx, agentSelectionField(agents, preselected, &chosen))
+	return chosen, err
+}
+
+// WorkPeers asks which of the chosen peers may also assign work; none is
+// ticked.
+func (prompt terminalPrompter) WorkPeers(ctx context.Context, peers []setupwizard.Agent) ([]int64, error) {
+	chosen := make([]int64, 0, len(peers))
+	err := runSetupForm(ctx, workPeerSelectionField(peers, &chosen))
 	return chosen, err
 }
 
@@ -78,11 +94,16 @@ func (prompt terminalPrompter) FullTurnDirectory(ctx context.Context, suggested 
 	return askProjectDirectory(ctx, suggested)
 }
 
-// Done prints the setup summary.
-func (prompt terminalPrompter) Done(lines []string) {
-	for _, line := range lines {
+// Done prints the setup summary: what was set up, the problems the checks
+// found, and what to restart.
+func (prompt terminalPrompter) Done(summary setupwizard.Summary) {
+	for _, line := range summary.Done {
 		prompt.c.Success(line)
 	}
+	for _, problem := range summary.Problems {
+		prompt.c.Warn(problem)
+	}
+	prompt.c.Info(summary.Next)
 }
 
 // runSetupForm shows one form on the terminal and waits for it to be submitted.
@@ -94,48 +115,6 @@ func runSetupForm(ctx context.Context, fields ...huh.Field) error {
 func validateRelayURL(value string) error {
 	_, err := enrollmentBaseURL(value)
 	return err
-}
-
-// clientOptions lists the found apps, all selected, with the name each joins as.
-func clientOptions(found []setupwizard.Client) []huh.Option[relay.AgentClient] {
-	options := make([]huh.Option[relay.AgentClient], 0, len(found))
-	for _, client := range found {
-		label := client.Label + " — joins as \"" + client.Name + "\""
-		options = append(options, huh.NewOption(label, client.Kind).Selected(true))
-	}
-	return options
-}
-
-// clientSelectionField asks which found apps to connect.
-func clientSelectionField(found []setupwizard.Client, selected *[]relay.AgentClient) *huh.MultiSelect[relay.AgentClient] {
-	return huh.NewMultiSelect[relay.AgentClient]().Title("Connect which agent apps?").Options(clientOptions(found)...).Value(selected)
-}
-
-// agentOptions lists the relay's agents, with the preselected ones ticked.
-func agentOptions(agents []setupwizard.Agent, selected []int64) []huh.Option[int64] {
-	options := make([]huh.Option[int64], 0, len(agents))
-	for _, agent := range agents {
-		options = append(options, huh.NewOption(agent.Name, agent.ID).Selected(slices.Contains(selected, agent.ID)))
-	}
-	return options
-}
-
-// agentSelectionField asks which agents may message the new apps.
-func agentSelectionField(agents []setupwizard.Agent, defaults []int64, selected *[]int64) *huh.MultiSelect[int64] {
-	return huh.NewMultiSelect[int64]().Title("Which agents may message these apps in their open window?").
-		Description("Their messages appear in your open session first. You can change this later by running setup again.").
-		Options(agentOptions(agents, defaults)...).Value(selected)
-}
-
-// selectedClients keeps the found apps that were ticked, in their found order.
-func selectedClients(found []setupwizard.Client, selected []relay.AgentClient) []setupwizard.Client {
-	clients := make([]setupwizard.Client, 0, len(selected))
-	for _, client := range found {
-		if slices.Contains(selected, client.Kind) {
-			clients = append(clients, client)
-		}
-	}
-	return clients
 }
 
 // askFullTurnPermission asks whether background runs may use the normal tools.

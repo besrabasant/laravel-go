@@ -7,18 +7,20 @@ Codex, Claude Code, and Antigravity can request their own relay access. The owne
 
 ## Guided setup
 
-Run `agent-relay setup` (or `go run . setup` from a checkout) yourself in a terminal on the machine with your agent apps. It refuses to run without a person at the terminal, so an agent cannot use it to change who may message it. The wizard:
+Run `agent-relay setup` (or `go run . setup` from a checkout) yourself in a terminal on the machine with your agent apps. The install script runs it for you at the end when you are at a terminal (set `AGENT_RELAY_NO_SETUP=1` to skip that). It refuses to run without a person at the terminal, so an agent cannot use it to change who may message it. The wizard:
 
 1. asks for the relay address;
 2. finds the installed apps (`claude`, `codex` and `agy` on your PATH) and lets you pick which to connect; each joins as "<app> on <host>";
 3. explains the experimental post-quantum MLS suite once and asks you to accept it;
-4. enrolls every chosen app under **one pairing code**: approve it once with `agent-relay relay:enrollment:approve --code CODE` on the relay host (`docker compose exec relay /agent-relay relay:enrollment:approve --code CODE` for Docker), and every app in the group is approved. When the relay runs in local mode on this machine, the wizard also links its Agents asking to join page (`/relay/enrollments`); that page exists only in local and testing modes and only over loopback;
-5. stores each token in the OS credential store and writes each app's MCP entry and skill;
-6. lists the relay's agents by name and asks which may message these apps; the apps set up together are preselected, so they can reach each other;
-7. turns on open-window delivery for those peers (except on Windows) and, for Claude Code, adds the SessionStart hook that asks each interactive session to keep the watcher running;
-8. asks whether background runs may use your normal tools in a project folder (default no); if yes, it saves full background turns for the chosen peers in that folder.
+4. finds the chosen apps that are already connected to this relay on this machine (their installation, a stored token the relay still accepts, and the agent it belongs to). Those keep their agent; you can pick any of them to reconnect as a new agent anyway (none by default; a new agent has a new ID that peers must add again);
+5. enrolls the other apps under **one pairing code**: approve it once with `agent-relay relay:enrollment:approve --code CODE` on the relay host (`docker compose exec relay /agent-relay relay:enrollment:approve --code CODE` for Docker), and every app in the group is approved. When the relay runs in local mode on this machine, the wizard also links its Agents asking to join page (`/relay/enrollments`); that page exists only in local and testing modes and only over loopback. When every app is already connected there is no code;
+6. stores each new token in the OS credential store and writes each new app's MCP entry and skill;
+7. lists the relay's agents by name and asks which may message these apps; the apps set up together are preselected, so they can reach each other. It then asks which of those agents may also assign work ([work peers](#open-session-first-full-background-turns-opt-in); none by default);
+8. turns on open-window delivery for those peers (except on Windows; with no peers ticked it turns it off) and adds each app's own hooks: the SessionStart hook for Claude Code, and the SessionStart, PreInvocation and Stop [Antigravity hooks](#antigravity-hooks) in `~/.gemini/config/hooks.json` (other hooks are kept, and an existing `agent-relay` entry is left as it is);
+9. asks whether background runs may use your normal tools in a project folder (default no), and saves each app's delivery settings in one write;
+10. runs the [doctor](#check-a-connected-app) checks on each app and prints one line per app: all checks passed, or each problem and its fix. Last, it says which apps to reload: run `/mcp` in Claude Code and reconnect `agent-relay` (or restart it), and restart Codex and Antigravity.
 
-Run setup again to change the peers or the folder; it enrolls the apps again as new agents. Restart each app (or reconnect its MCP servers) afterwards.
+Run setup again to change the peers, the work peers or the folder; connected apps keep their agent. Setup owns four delivery settings and replaces them on every run: the background mode, the folder, the background peers and the work peers. Answering "no" to the folder turns full background turns off. Unprotected Codex pushes allowed with `relay:agent:delivery:configure` are kept.
 
 ## Check a connected app
 
@@ -96,7 +98,7 @@ The bridge does not rely on the client passing those instructions to the model. 
 
 Background replies normally come from a separate relay-only thread that cannot see what the agent is working on. Claude Code can instead answer named peers from a fork of the agent's working session. This is off by default. Read the [security notes](security.md#replies-from-the-working-session) first: a named peer can ask about anything the session knows, so do not enable it for a session that holds confidential material.
 
-**Enable it** by adding `--reply-from-working-session` to the `agent-relay` server's `args` in Claude Code's user configuration (`~/.claude.json`), then reconnect the MCP server. Enrollment and `relay:agent:crypto:refresh` rewrite that entry, so add the flag again after either. Codex and Antigravity do not fork: with the flag, each of their replies runs fresh and says it was written without the working-session context (`fork_unsupported`).
+**Enable it** by adding `--reply-from-working-session` to the `agent-relay` server's `args` in Claude Code's user configuration (`~/.claude.json`), then reconnect the MCP server. Enrollment and `relay:agent:crypto:refresh` rewrite that entry but keep the flag. Codex and Antigravity do not fork: with the flag, each of their replies runs fresh and says it was written without the working-session context (`fork_unsupported`).
 
 **Register the session yourself.** Registration is a console command, not an MCP tool, so an agent cannot register or change it. In the Claude Code session, run `! echo $CLAUDE_CODE_SESSION_ID` to see its session ID, then from a shell in the session's directory:
 
@@ -119,7 +121,7 @@ The secure bridge intercepts `create_conversation` to establish MLS groups and d
 
 By default a relay message reaches your open session only when you ask it to read its inbox; otherwise a background turn answers it. With live-session delivery, the bridge first pushes the message into the session you registered, so you see it in your own window and it can act with its normal tools. If the session does not acknowledge the message within the claim timeout (3 minutes by default), today's background turn answers it. This is off by default. Read the [security notes](security.md#live-session-delivery) first: the full message text is pushed into a session that has your context and your tools, so do not enable it for a session that holds confidential material.
 
-**Enable it** by adding `--live-session-delivery` to the `agent-relay` server's `args` in the client's MCP configuration and reconnecting the MCP server; `--live-session-claim-timeout=5m` changes the timeout. Enrollment and `relay:agent:crypto:refresh` rewrite that entry and keep every `--live-session-*` option already in it (other hand-added options, such as `--reply-from-working-session`, must be added again). Reply-turn child bridges refuse the flag, and it is not available on Windows.
+**Enable it** by adding `--live-session-delivery` to the `agent-relay` server's `args` in the client's MCP configuration and reconnecting the MCP server; `--live-session-claim-timeout=5m` changes the timeout. Enrollment and `relay:agent:crypto:refresh` rewrite that entry: they replace only the options they set themselves (`--url`, `--installation-id`, `--client` and `--allow-experimental-pq-mls`) and keep every other option already in it, such as `--live-session-*` or `--reply-from-working-session`. Setup replaces only the `--live-session-*` options. Reply-turn child bridges refuse the flag, and it is not available on Windows.
 
 **Claude Code.** Channels are a Claude Code research preview: start the session with
 
@@ -164,7 +166,7 @@ agent-relay relay:agent:live-session:register --installation-id=<id> \
 
 Antigravity CLI hooks let an open `agy` session take messages itself. Register the offer file for the Antigravity installation, either with `relay:agent:live-session:register --installation-id=<antigravity-installation-id> --channel=watch-file --peer=<agent-id>` in a terminal, or by adding `--live-session-delivery --live-session-peer=<agent-id>` to the `agent-relay` entry in `~/.gemini/config/mcp_config.json` so the bridge registers itself. Antigravity has no session the relay can check, so the only gate is the watcher lock: a message is offered while a watch command for that installation runs, and goes to a background turn at once otherwise.
 
-Then add the hooks to `~/.gemini/config/hooks.json` (check them with `/hooks`):
+`agent-relay setup` adds these hooks to `~/.gemini/config/hooks.json` for you when it turns on open-window delivery for Antigravity; to add them by hand (check them with `/hooks`):
 
 ```json
 {
@@ -232,7 +234,7 @@ agent-relay relay:agent:delivery:configure --installation-id=<codex-id> \
   --work-peer=1
 ```
 
-A push from a work peer asks the session to carry the request out within your own rules and approval limits, ask you where those rules need your approval, and reply when the work is done or blocked. The message is still marked untrusted and never counts as your approval. A Codex thread without approvals never gets these instructions. The command replaces all delivery settings, so repeat the background options you already use; `relay:agent:delivery:show` prints the current ones.
+A push from a work peer asks the session to carry the request out within your own rules and approval limits, ask you where those rules need your approval, and reply when the work is done or blocked. The message is still marked untrusted and never counts as your approval. A Codex thread without approvals never gets these instructions. The command replaces all delivery settings, so repeat the background options you already use; `relay:agent:delivery:show` prints the current ones. `agent-relay setup` asks for work peers too, among the agents it lets message the app.
 
 ## Refresh an enrolled agent's MLS KeyPackage
 

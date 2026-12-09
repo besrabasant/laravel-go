@@ -15,46 +15,77 @@ import (
 	"app/internal/relay/setupwizard"
 )
 
+// windowHooks installs a client's hooks that keep its window watching for
+// messages; clients without one need nothing more.
+var windowHooks = map[relay.AgentClient]func(executable string) error{
+	relay.ClientClaude:      enrollclient.InstallClaudeSessionHook,
+	relay.ClientAntigravity: enrollclient.InstallAntigravityHooks,
+}
+
 // localDelivery (adapter) turns on delivery in the local configuration:
 // live-session options on the client's MCP entry, the client's own
-// session hook, and the per-installation delivery settings file.
+// session hooks, and the per-installation delivery settings file.
 type localDelivery struct {
 	installer *localInstaller
 }
 
-// windowHooks installs a client's hook that keeps its window watching for
-// messages; clients without one need nothing more.
-var windowHooks = map[relay.AgentClient]func(executable string) error{
-	relay.ClientClaude: enrollclient.InstallClaudeSessionHook,
-}
-
-// OpenWindow offers messages from peers to the open window first.
-func (delivery localDelivery) OpenWindow(_ context.Context, installed setupwizard.Installed, peers []int64) error {
-	if runtime.GOOS == "windows" || len(peers) == 0 {
+// OpenWindow offers messages from peers to the open window first; with no
+// peers it removes the live-session options an earlier run set.
+func (delivery localDelivery) OpenWindow(ctx context.Context, installed setupwizard.Installed, peers []int64) error {
+	if runtime.GOOS == "windows" {
 		return nil
 	}
-	bridge := delivery.installer.executables.bridgePath
-	if err := enrollclient.SetLiveSessionOptions(installed.Client.Kind, bridge, enrollclient.LiveSessionArguments(peers)); err != nil {
+	executables, err := delivery.installer.ensureExecutables(ctx)
+	if err != nil {
 		return err
 	}
-	if install, ok := windowHooks[installed.Client.Kind]; ok {
-		return install(bridge)
+	if err := enrollclient.SetLiveSessionOptions(installed.Client.Kind, executables.bridgePath, liveSessionOptionsFor(peers)); err != nil {
+		return err
+	}
+	if install, ok := windowHooks[installed.Client.Kind]; ok && len(peers) > 0 {
+		return install(executables.bridgePath)
 	}
 	return nil
 }
 
-// FullTurns lets peers start full background turns in directory.
-func (localDelivery) FullTurns(installed setupwizard.Installed, directory string, peers []int64) error {
+// Save replaces the settings setup owns (background mode, folder,
+// background peers and work peers) in one write, keeping the unprotected
+// Codex pushes the person allowed with relay:agent:delivery:configure.
+func (localDelivery) Save(installed setupwizard.Installed, plan setupwizard.DeliveryPlan) error {
 	store, err := mcpproxy.OpenDeliverySettingsFile(installed.InstallationID)
 	if err != nil {
 		return err
 	}
-	settings, err := mcpproxy.NewDeliverySettingsBuilder().Background(replydelivery.BackgroundModeFull).InDirectory(directory).
-		ForBackgroundPeers(peerIDs(peers)...).At(time.Now()).Build()
+	current, err := store.Current()
+	if err != nil {
+		return err
+	}
+	settings, err := plannedDeliverySettings(plan, current)
 	if err != nil {
 		return err
 	}
 	return store.Save(settings)
+}
+
+// plannedDeliverySettings builds the settings of the plan.
+func plannedDeliverySettings(plan setupwizard.DeliveryPlan, current mcpproxy.DeliverySettings) (mcpproxy.DeliverySettings, error) {
+	builder := mcpproxy.NewDeliverySettingsBuilder().AssignWorkFrom(peerIDs(plan.WorkPeers)...).At(time.Now())
+	if plan.Directory != "" {
+		builder.Background(replydelivery.BackgroundModeFull).InDirectory(plan.Directory).ForBackgroundPeers(peerIDs(plan.Peers)...)
+	}
+	if current.AllowUnprotectedLive {
+		builder.AllowUnprotectedLive(current.UnprotectedLivePeers...)
+	}
+	return builder.Build()
+}
+
+// liveSessionOptionsFor is the live-session options for peers; none
+// without peers, which turns open-window delivery off.
+func liveSessionOptionsFor(peers []int64) []string {
+	if len(peers) == 0 {
+		return nil
+	}
+	return enrollclient.LiveSessionArguments(peers)
 }
 
 // peerIDs converts agent IDs to delivery peers.

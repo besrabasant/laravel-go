@@ -38,7 +38,7 @@ func (command *AgentRelayDoctor) Flags(flags *flag.FlagSet) {
 
 // Run checks every enrolled app and prints the findings.
 func (command *AgentRelayDoctor) Run(ctx context.Context, c *console.Console) error {
-	doctor := setupdoctor.New(enrolledInventory{}, entryCheck{}, bridgeCheck{}, tokenCheck{}, relayCheck{}, acceptedCheck{}, localStateCheck{}, inviteKeyCheck{}, claudeHookCheck{})
+	doctor := setupdoctor.New(enrolledInventory{}, doctorChecks()...)
 	reports, err := doctor.Run(ctx, command.fix)
 	if err != nil {
 		return err
@@ -52,6 +52,11 @@ func (command *AgentRelayDoctor) Run(ctx context.Context, c *console.Console) er
 		return errDoctorFoundProblems
 	}
 	return nil
+}
+
+// doctorChecks are the checks of each app, in the order they run.
+func doctorChecks() []setupdoctor.Check {
+	return []setupdoctor.Check{entryCheck{}, bridgeCheck{}, tokenCheck{}, relayCheck{}, acceptedCheck{}, localStateCheck{}, inviteKeyCheck{}, claudeHookCheck{}}
 }
 
 // printDoctorReports prints each app's findings and what to do next.

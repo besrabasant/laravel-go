@@ -6,7 +6,6 @@ package setupwizard
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 )
 
@@ -18,37 +17,37 @@ var ErrDraftMLSDeclined = errors.New("setup stopped: Agent Relay needs the exper
 
 // Wizard is the setup flow over its ports. Build it with [New].
 type Wizard struct {
-	prompt    Prompter
-	detect    Detector
-	enroll    Enroller
-	install   Installer
-	directory Directory
-	delivery  Delivery
-	approval  ApprovalPage
+	prompt      Prompter
+	detect      Detector
+	connections Connections
+	enroll      Enroller
+	install     Installer
+	directory   Directory
+	delivery    Delivery
+	checkup     Checkup
+	approval    ApprovalPage
 	// SuggestedURL and SuggestedDirectory prefill the questions.
 	SuggestedURL, SuggestedDirectory string
 }
 
 // New is a wizard over the given adapters.
-func New(prompt Prompter, detect Detector, enroll Enroller, install Installer, directory Directory, delivery Delivery) *Wizard {
-	return &Wizard{prompt: prompt, detect: detect, enroll: enroll, install: install, directory: directory, delivery: delivery}
+func New(ports Ports) *Wizard {
+	return &Wizard{prompt: ports.Prompter, detect: ports.Detector, connections: ports.Connections, enroll: ports.Enroller,
+		install: ports.Installer, directory: ports.Directory, delivery: ports.Delivery, checkup: ports.Checkup}
 }
 
-// Run asks, enrolls, installs and turns on the defaults, in that order.
+// Run asks, connects the apps that are not connected yet, turns on the
+// defaults for every chosen app and checks each one, in that order.
 func (wizard *Wizard) Run(ctx context.Context) error {
 	relayURL, clients, err := wizard.choose(ctx)
 	if err != nil {
 		return err
 	}
-	enrolled, err := wizard.enroll.Enroll(ctx, relayURL, clients, wizard.showCode(ctx, relayURL))
+	configured, err := wizard.connect(ctx, relayURL, clients)
 	if err != nil {
 		return err
 	}
-	installed, err := wizard.installAll(ctx, relayURL, enrolled)
-	if err != nil {
-		return err
-	}
-	return wizard.turnOnDefaults(ctx, relayURL, installed)
+	return wizard.turnOnDefaults(ctx, relayURL, configured)
 }
 
 // WithApprovalPage lets the wizard link the relay's approval page when it
@@ -91,78 +90,4 @@ func (wizard *Wizard) acceptDraftMLS(ctx context.Context) error {
 		return ErrDraftMLSDeclined
 	}
 	return err
-}
-
-// installAll configures each enrolled client.
-func (wizard *Wizard) installAll(ctx context.Context, relayURL string, enrolled []Enrolled) ([]Installed, error) {
-	installed := make([]Installed, 0, len(enrolled))
-	for _, one := range enrolled {
-		done, err := wizard.install.Install(ctx, relayURL, one)
-		if err != nil {
-			return installed, err
-		}
-		installed = append(installed, done)
-	}
-	return installed, nil
-}
-
-// turnOnDefaults asks for peers by name, then turns on open-window
-// delivery and, if wanted, full background turns.
-func (wizard *Wizard) turnOnDefaults(ctx context.Context, relayURL string, installed []Installed) error {
-	peers, err := wizard.choosePeers(ctx, relayURL, installed)
-	if err != nil {
-		return err
-	}
-	directory, err := wizard.prompt.FullTurnDirectory(ctx, wizard.SuggestedDirectory)
-	if err != nil {
-		return err
-	}
-	for _, one := range installed {
-		if err := wizard.deliver(ctx, one, peersOf(one, peers), directory); err != nil {
-			return err
-		}
-	}
-	wizard.prompt.Done(summary(installed, directory))
-	return nil
-}
-
-// choosePeers lists the relay's agents and preselects those set up now.
-func (wizard *Wizard) choosePeers(ctx context.Context, relayURL string, installed []Installed) ([]int64, error) {
-	agents, err := wizard.directory.Agents(ctx, relayURL, installed[0].Token)
-	if err != nil {
-		return nil, err
-	}
-	preselected := make([]int64, 0, len(installed))
-	for _, one := range installed {
-		preselected = append(preselected, one.AgentID)
-	}
-	return wizard.prompt.Peers(ctx, agents, preselected)
-}
-
-// deliver turns on delivery for one client.
-func (wizard *Wizard) deliver(ctx context.Context, one Installed, peers []int64, directory string) error {
-	if err := wizard.delivery.OpenWindow(ctx, one, peers); err != nil {
-		return err
-	}
-	if directory == "" {
-		return nil
-	}
-	return wizard.delivery.FullTurns(one, directory, peers)
-}
-
-// peersOf is the chosen peers other than the client itself.
-func peersOf(one Installed, peers []int64) []int64 {
-	return slices.DeleteFunc(slices.Clone(peers), func(id int64) bool { return id == one.AgentID })
-}
-
-// summary tells the person what was set up and what to do next.
-func summary(installed []Installed, directory string) []string {
-	lines := make([]string, 0, len(installed)+2)
-	for _, one := range installed {
-		lines = append(lines, one.Client.Label+" is connected as \""+one.Client.Name+"\".")
-	}
-	if directory != "" {
-		lines = append(lines, "Chosen agents may also answer with your normal tools in "+directory+".")
-	}
-	return append(lines, "Restart each agent app (or reconnect its MCP servers) to start using Agent Relay.")
 }
