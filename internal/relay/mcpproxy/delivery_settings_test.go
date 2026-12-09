@@ -95,3 +95,19 @@ func TestDeliverySettingsTamperedFileFailsClosed(t *testing.T) {
 		t.Fatal("tampered settings read as valid")
 	}
 }
+
+// TestDeliverySettingsWorkPeers keeps the named work peers across a save
+// and trusts no one else, nor anyone when the file is missing.
+func TestDeliverySettingsWorkPeers(t *testing.T) {
+	store := newTestSettingsFile(t)
+	if store.AssignsWork(1) {
+		t.Fatal("a missing settings file must trust no work peer")
+	}
+	settings, err := NewDeliverySettingsBuilder().AssignWorkFrom(1).Build()
+	if err != nil || store.Save(settings) != nil {
+		t.Fatalf("build/save: %v", err)
+	}
+	if !store.AssignsWork(1) || store.AssignsWork(2) {
+		t.Fatalf("work peers after reload: 1=%v 2=%v", store.AssignsWork(1), store.AssignsWork(2))
+	}
+}

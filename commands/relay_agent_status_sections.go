@@ -107,6 +107,9 @@ func printSettings(c *console.Console, settings mcpproxy.DeliverySettings) {
 	if settings.AllowUnprotectedLive {
 		c.Linef("  Unprotected:  pushes allowed from peers %s", formatPeers(settings.UnprotectedLivePeers))
 	}
+	if len(settings.WorkPeers) > 0 {
+		c.Linef("  Work from:    peers %s", formatPeers(settings.WorkPeers))
+	}
 }
 
 // printRecent prints the latest deliveries, newest last.

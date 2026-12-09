@@ -58,6 +58,7 @@ func printDeliverySettings(c *console.Console, settings mcpproxy.DeliverySetting
 	c.Linef("Background peers:       %s", formatPeers(settings.BackgroundPeers))
 	c.Linef("Unprotected live:       %t", settings.AllowUnprotectedLive)
 	c.Linef("Unprotected live peers: %s", formatPeers(settings.UnprotectedLivePeers))
+	c.Linef("Work peers:             %s", formatPeers(settings.WorkPeers))
 	if !settings.ConfiguredAt.IsZero() {
 		c.Linef("Configured:             %s", settings.ConfiguredAt.Format(time.RFC3339))
 	}

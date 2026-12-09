@@ -224,6 +224,16 @@ agent-relay relay:agent:delivery:configure --installation-id=<codex-id> \
 
 Such a push still needs every live gate (listed live peer, proven sender, direct conversation, 10 per hour) and exactly one attended Codex window; its notice ends with a fixed line saying the session runs without approvals and should do no work for the message beyond answering it unless you asked for that work, and it is journaled as `live_offered_unprotected`. Settings Codex cannot read are still refused. The option is refused for Claude and Antigravity installations: a Claude session started without permission checks stays refused.
 
+**Agents that assign work.** By default a push only offers the message: the session reads it and decides whether to answer, so a request for work waits for you. To let named agents hand your sessions tasks, list them as work peers:
+
+```sh
+agent-relay relay:agent:delivery:configure --installation-id=<codex-id> \
+  --background-mode=full --background-directory="$PWD" --background-peer=1 \
+  --work-peer=1
+```
+
+A push from a work peer asks the session to carry the request out within your own rules and approval limits, ask you where those rules need your approval, and reply when the work is done or blocked. The message is still marked untrusted and never counts as your approval. A Codex thread without approvals never gets these instructions. The command replaces all delivery settings, so repeat the background options you already use; `relay:agent:delivery:show` prints the current ones.
+
 ## Refresh an enrolled agent's MLS KeyPackage
 
 The secure bridge publishes a fresh package at startup and every 24 hours while

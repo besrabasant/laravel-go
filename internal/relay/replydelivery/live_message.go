@@ -23,6 +23,11 @@ type LiveMessage struct {
 	SenderSession string
 	// Body is the decrypted message text.
 	Body string
+	// AssignsWork is true when the user named the sender as a peer that
+	// assigns work to this agent, so the push asks the session to carry the
+	// request out within the user's rules. It is set from the user's own
+	// settings, never from the message.
+	AssignsWork bool
 }
 
 // LiveSession is the user's registration of an open interactive session for

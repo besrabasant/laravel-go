@@ -27,6 +27,7 @@ type deliverySettingsRecord struct {
 	BackgroundPeers      replydelivery.PeerAllowlist  `json:"background_peers,omitempty"`
 	AllowUnprotectedLive bool                         `json:"allow_unprotected_live"`
 	UnprotectedLivePeers replydelivery.PeerAllowlist  `json:"unprotected_live_peers,omitempty"`
+	WorkPeers            replydelivery.PeerAllowlist  `json:"work_peers,omitempty"`
 	ConfiguredAt         time.Time                    `json:"configured_at"`
 }
 
@@ -109,12 +110,24 @@ func (store DeliverySettingsFile) AllowsUnprotectedPush(sender replydelivery.Pee
 	return settings.allowsUnprotectedLive(sender)
 }
 
+// AssignsWork reports whether the user trusts sender to assign work to this
+// agent. It fails closed: unreadable settings trust no one.
+func (store DeliverySettingsFile) AssignsWork(sender replydelivery.PeerID) bool {
+	settings, err := store.Current()
+	if err != nil {
+		slog.Warn("read delivery settings; no peer assigns work", "error", err)
+		return false
+	}
+	return settings.assignsWork(sender)
+}
+
 // newDeliverySettingsRecord converts settings to their stored form.
 func newDeliverySettingsRecord(settings DeliverySettings) deliverySettingsRecord {
 	return deliverySettingsRecord{
 		BackgroundMode: settings.BackgroundMode, BackgroundDirectory: string(settings.BackgroundDirectory),
 		BackgroundPeers: settings.BackgroundPeers, AllowUnprotectedLive: settings.AllowUnprotectedLive,
-		UnprotectedLivePeers: settings.UnprotectedLivePeers, ConfiguredAt: settings.ConfiguredAt.UTC(),
+		UnprotectedLivePeers: settings.UnprotectedLivePeers, WorkPeers: settings.WorkPeers,
+		ConfiguredAt: settings.ConfiguredAt.UTC(),
 	}
 }
 
@@ -128,7 +141,8 @@ func decodeDeliverySettings(data []byte) (DeliverySettings, error) {
 	settings := DeliverySettings{
 		BackgroundMode: record.BackgroundMode, BackgroundDirectory: replydelivery.AgentWorkingDirectory(record.BackgroundDirectory),
 		BackgroundPeers: record.BackgroundPeers, AllowUnprotectedLive: record.AllowUnprotectedLive,
-		UnprotectedLivePeers: record.UnprotectedLivePeers, ConfiguredAt: record.ConfiguredAt,
+		UnprotectedLivePeers: record.UnprotectedLivePeers, WorkPeers: record.WorkPeers,
+		ConfiguredAt: record.ConfiguredAt,
 	}
 	return settings, settings.validate()
 }

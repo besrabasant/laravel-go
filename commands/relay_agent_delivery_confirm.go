@@ -46,5 +46,8 @@ func deliveryQuestion(settings mcpproxy.DeliverySettings) string {
 	if settings.AllowUnprotectedLive {
 		question += fmt.Sprintf(" Let peers %v push into a Codex session that runs WITHOUT approvals?", settings.UnprotectedLivePeers)
 	}
+	if len(settings.WorkPeers) > 0 {
+		question += fmt.Sprintf(" Let peers %v assign work that your open sessions carry out within your rules?", settings.WorkPeers)
+	}
 	return question + " Apply these settings?"
 }

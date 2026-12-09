@@ -26,7 +26,7 @@ func (codexWindows) SessionKey() providerSessionKey { return codexSessionKey{} }
 
 // OfferSink pushes a fixed notice into the bridge's own thread.
 func (codexWindows) OfferSink(bridge autonomousBridge) routedOfferSink {
-	return codexThreadSink{names: pinnedSenderNames{pins: bridge.roster}}
+	return codexThreadSink{names: pinnedSenderNames{pins: bridge.roster}, assigners: installationWorkAssigners(bridge.installationID)}
 }
 
 // codexSessionKey finds the Codex thread the bridge serves.
@@ -77,7 +77,8 @@ var ownCodexThread atomic.Pointer[livesession.CodexTarget]
 // Codex thread through the app-server, with the same attendance and
 // approval checks as live pushes. The turn carries a fixed notice only.
 type codexThreadSink struct {
-	names journalSenderNames
+	names     journalSenderNames
+	assigners workAssigners
 }
 
 // OfferRouted pushes the notice into this bridge's own thread.
@@ -88,7 +89,10 @@ func (sink codexThreadSink) OfferRouted(ctx context.Context, item routedItem, _ 
 	}
 	notifier := livesession.NewCodexAppServerNotifier(livesession.WebSocketAppServerDialer{}, *target,
 		livesession.LinkedOwnerOnlySocket{}, livesession.NewProcCodexAttendance())
-	_, err := notifier.Offer(ctx, routedNotice(item, sink.names.SenderName(replydelivery.PeerID(item.SenderID)), question))
+	sender := replydelivery.PeerID(item.SenderID)
+	notice := routedNotice(item, sink.names.SenderName(sender), question)
+	notice.AssignsWork = !question && sink.assigners.AssignsWork(sender)
+	_, err := notifier.Offer(ctx, notice)
 	return err
 }
 
