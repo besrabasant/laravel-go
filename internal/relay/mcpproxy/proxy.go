@@ -59,7 +59,7 @@ func RunSecure(ctx context.Context, relayURL, token string, client relay.AgentCl
 	if err := options.validate(); err != nil {
 		return err
 	}
-	remote, err := ConnectRemote(ctx, relayURL, token)
+	remote, options, err := connectBridgeRemote(ctx, relayURL, token, options)
 	if err != nil {
 		return err
 	}

@@ -10,9 +10,10 @@ import (
 	"strings"
 )
 
-// sessionProcessEnvironment carries the agent process's ID to a bridge
-// started by an older bridge during an in-place upgrade, whose own parent
-// is that older bridge rather than the agent.
+// sessionProcessEnvironment carries the agent process's ID to a bridge on
+// a newly installed binary. After a child handover its own parent is the
+// older bridge rather than the agent; after an image replacement it keeps
+// the old image's parent, and the variable names the same process.
 const sessionProcessEnvironment = "AGENT_RELAY_SESSION_PID"
 
 // maxUpgradeChain bounds how many bridges may sit between the agent and
