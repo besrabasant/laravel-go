@@ -62,7 +62,7 @@ export function AgentTopology({
     return (
         <div
             ref={container}
-            className={`${fullscreen.windowed ? 'fixed inset-0 z-50 h-screen bg-slate-950' : 'relative h-[430px]'} w-full cursor-grab touch-none overflow-hidden active:cursor-grabbing [&:fullscreen]:h-screen [&:fullscreen]:bg-slate-950`}
+            className={`${fullscreen.windowed ? 'fixed inset-0 z-50 h-screen bg-[#101312]' : 'relative h-[430px]'} w-full cursor-grab touch-none overflow-hidden active:cursor-grabbing [&:fullscreen]:h-screen [&:fullscreen]:bg-[#101312]`}
             {...viewport.panHandlers}
         >
             <div className="absolute inset-0 origin-top-left" style={{ transform: viewport.transform }}>

@@ -26,7 +26,7 @@ const toggleClass =
     'self-start rounded-md border border-white/10 bg-black/60 px-3 py-1 text-sm hover:bg-white/10 focus-visible:outline focus-visible:outline-white/40';
 // The cards keep their page styles; over the graph they need a solid, blurred background.
 const cardsClass =
-    'min-h-0 space-y-3 overflow-y-auto overscroll-contain pr-1 [scrollbar-color:rgb(255_255_255/0.2)_transparent] [scrollbar-width:thin] [&_section]:mb-0 [&_section]:bg-slate-950/85 [&_section]:backdrop-blur';
+    'min-h-0 space-y-3 overflow-y-auto overscroll-contain pr-1 [scrollbar-color:rgb(255_255_255/0.2)_transparent] [scrollbar-width:thin] [&_section]:mb-0 [&_section]:bg-[#101312]/90 [&_section]:backdrop-blur';
 
 /** Lets the wheel scroll the cards instead of zooming the graph behind them. */
 function keepWheelInside(element: HTMLElement | null): () => void {
