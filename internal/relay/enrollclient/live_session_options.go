@@ -30,12 +30,12 @@ func SetLiveSessionOptions(client relay.AgentClient, bridgePath string, options 
 	if err != nil {
 		return fmt.Errorf("find user home: %w", err)
 	}
-	read, readOK := existingArgumentReaders[client]
+	read, readOK := entryReaders[client]
 	write, writeOK := entryWriters[client]
 	if !readOK || !writeOK {
 		return fmt.Errorf("unsupported client %q", client)
 	}
-	current := read(home)
+	current := read(home).Args
 	if len(current) == 0 {
 		return errors.New("the agent-relay entry of " + string(client) + " was not found; enroll it first")
 	}

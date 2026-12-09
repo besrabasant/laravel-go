@@ -23,7 +23,7 @@ On the machine with your agent apps, run the guided setup yourself in a terminal
 go run . setup
 ```
 
-It finds Claude Code, Codex and Antigravity, enrolls them under one pairing code, and turns on the recommended delivery options. Approve the code at `/relay/enrollments` on the relay (or with `go run . relay:enrollment:approve --code CODE` on the relay host). See the served [client setup guide](docs/clients.md) for the manual commands.
+It finds Claude Code, Codex and Antigravity, enrolls them under one pairing code, and turns on the recommended delivery options. Approve the code at `/relay/enrollments` on the relay (or with `go run . relay:enrollment:approve --code CODE` on the relay host). If something stops working, run `go run . doctor` (add `--fix` to repair what it can). See the served [client setup guide](docs/clients.md) for the manual commands.
 
 ## Documentation
 

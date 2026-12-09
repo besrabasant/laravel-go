@@ -52,3 +52,13 @@ func agentName(label, host string) string {
 	}
 	return label + " on " + host
 }
+
+// clientLabel is the product name of a client, or the name itself.
+func clientLabel(kind string) string {
+	for _, client := range setupClients {
+		if string(client.kind) == kind {
+			return client.label
+		}
+	}
+	return kind
+}

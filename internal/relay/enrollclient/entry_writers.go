@@ -11,7 +11,7 @@ import (
 
 // entryWriter (adapter) writes a client's agent-relay MCP entry: the bridge
 // executable and its arguments. Each client registers one; a new client
-// adds an entry here and a reader in existingArgumentReaders.
+// adds an entry here and a reader in entryReaders.
 type entryWriter func(home, bridgePath string, args []string) error
 
 // entryWriters holds the writer of each client.

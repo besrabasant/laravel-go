@@ -28,7 +28,7 @@ func TestReenrollingCodexKeepsLiveSessionFlags(t *testing.T) {
 	path := filepath.Join(home, ".codex", "config.toml")
 	writeTestFile(t, path, "[mcp_servers.agent-relay]\ncommand = \"/opt/agent-relay\"\nargs = [\"relay:agent:proxy\", \"--live-session-delivery\", \"--live-session-peer=12\"]\n")
 	installCodexTestClient(t)
-	arguments := codexEntryArguments(path)
+	arguments := codexEntry(path).Args
 	if !slices.Contains(arguments, "--live-session-delivery") || !slices.Contains(arguments, "--live-session-peer=12") || !slices.Contains(arguments, "--installation-id=install-02") {
 		t.Fatalf("arguments after re-enrollment = %v", arguments)
 	}

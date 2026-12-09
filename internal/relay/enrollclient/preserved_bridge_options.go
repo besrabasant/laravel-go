@@ -4,11 +4,7 @@
 package enrollclient
 
 import (
-	"encoding/json"
-	"os"
 	"strings"
-
-	"app/internal/relay"
 )
 
 // liveSessionFlagPrefix marks the bridge options a user adds to the
@@ -20,25 +16,17 @@ const liveSessionFlagPrefix = "live-session-"
 // liveSessionValueFlags take a value, given as --name=value or --name value.
 var liveSessionValueFlags = map[string]bool{"live-session-peer": true, "live-session-claim-timeout": true}
 
-// existingArgumentReaders read the current agent-relay arguments of each
-// client's MCP configuration; a missing or unreadable entry reads as none.
-var existingArgumentReaders = map[relay.AgentClient]func(home string) []string{
-	relay.ClientCodex:       func(home string) []string { return codexEntryArguments(codexConfigurationPath(home)) },
-	relay.ClientClaude:      func(home string) []string { return jsonEntryArguments(claudeUserConfigPath(home)) },
-	relay.ClientAntigravity: func(home string) []string { return jsonEntryArguments(antigravityConfigurationPath(home)) },
-}
-
 // preservedLiveSessionOptions returns the live-session options of the
 // client's current entry, in their original order.
 //
 // Example: [... "--live-session-delivery" "--live-session-peer" "12"] keeps
 // "--live-session-delivery" "--live-session-peer" "12".
 func preservedLiveSessionOptions(configuration clientConfiguration) []string {
-	read := existingArgumentReaders[configuration.client]
+	read := entryReaders[configuration.client]
 	if read == nil {
 		return nil
 	}
-	return liveSessionOptions(read(configuration.home))
+	return liveSessionOptions(read(configuration.home).Args)
 }
 
 // liveSessionOptions filters arguments down to the live-session options.
@@ -66,36 +54,4 @@ func flagName(argument string) (string, bool) {
 	}
 	name, _, inline := strings.Cut(strings.TrimLeft(argument, "-"), "=")
 	return name, inline
-}
-
-// jsonEntryArguments reads mcpServers.agent-relay.args from a JSON file.
-func jsonEntryArguments(path string) []string {
-	var config struct {
-		MCPServers map[string]struct {
-			Args []string `json:"args"`
-		} `json:"mcpServers"`
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(data, &config) != nil {
-		return nil
-	}
-	return config.MCPServers[serverName].Args
-}
-
-// codexEntryArguments reads mcp_servers.agent-relay.args from Codex's TOML.
-func codexEntryArguments(path string) []string {
-	config, err := readCodexConfiguration(path)
-	if err != nil {
-		return nil
-	}
-	servers, _ := config["mcp_servers"].(map[string]any)
-	entry, _ := servers[serverName].(map[string]any)
-	values, _ := entry["args"].([]any)
-	arguments := make([]string, 0, len(values))
-	for _, value := range values {
-		if text, ok := value.(string); ok {
-			arguments = append(arguments, text)
-		}
-	}
-	return arguments
 }

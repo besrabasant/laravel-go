@@ -71,3 +71,18 @@ func readJSONObject(path string) (map[string]any, error) {
 	}
 	return object, nil
 }
+
+// HasClaudeSessionHook reports whether Claude Code's user settings run an
+// Agent Relay SessionStart hook.
+func HasClaudeSessionHook() (bool, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false, fmt.Errorf("find user home: %w", err)
+	}
+	settings, err := readJSONObject(filepath.Join(home, ".claude", "settings.json"))
+	if err != nil {
+		return false, err
+	}
+	starts, _ := objectAt(settings, "hooks")["SessionStart"].([]any)
+	return hasRelayHook(starts), nil
+}

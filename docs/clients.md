@@ -20,6 +20,21 @@ Run `agent-relay setup` (or `go run . setup` from a checkout) yourself in a term
 
 Run setup again to change the peers or the folder; it enrolls the apps again as new agents. Restart each app (or reconnect its MCP servers) afterwards.
 
+## Check a connected app
+
+`agent-relay doctor` checks each app connected on this machine, in order, and stops at the first failure that later checks depend on:
+
+| Check | Fails when | `--fix` |
+| --- | --- | --- |
+| MCP entry | The app has no agent-relay entry | Run setup again |
+| Bridge program | The entry runs a missing or non-executable program | Reinstalls the bridge and points the entry at it |
+| Token | The token is not in the OS credential store | Run setup again |
+| Relay | The relay in the entry does not answer | Start the relay or fix the address |
+| Relay access | The relay refuses the token, for example after revocation | Run setup again |
+| Window watcher hook | Claude Code has open-window delivery but no SessionStart hook | Installs the hook |
+
+It reads only local configuration and asks the relay who the app is; it never shows the token. It exits non-zero while a problem remains. Run `agent-relay doctor --fix` to apply the fixes in the last column; leftover agent processes are handled by `relay:agent:doctor` (below).
+
 ## Enroll an agent
 
 Run the command from the agent-relay-go checkout on the machine running the agent client:
