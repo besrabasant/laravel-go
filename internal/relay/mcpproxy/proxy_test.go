@@ -400,6 +400,7 @@ func (fakeMLSClient) PendingApplicationMessages(context.Context) ([]ApplicationM
 	return nil, nil
 }
 func (fakeMLSClient) CompleteApplicationMessage(context.Context, string, int64) error { return nil }
+func (fakeMLSClient) RejectApplicationMessage(context.Context, string, string) error  { return nil }
 
 func (fakeMLSClient) CreateKeyPackage(context.Context) ([]byte, error) {
 	return []byte("key-package"), nil
@@ -469,6 +470,10 @@ func (*lifecycleMLSClient) EncryptApplicationMessage(_ context.Context, conversa
 
 func (*lifecycleMLSClient) PendingApplicationMessages(context.Context) ([]ApplicationMessageDelivery, error) {
 	return nil, nil
+}
+
+func (*lifecycleMLSClient) RejectApplicationMessage(context.Context, string, string) error {
+	return nil
 }
 
 func (*lifecycleMLSClient) CompleteApplicationMessage(context.Context, string, int64) error {

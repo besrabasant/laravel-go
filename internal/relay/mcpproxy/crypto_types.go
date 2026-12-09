@@ -48,6 +48,7 @@ type MLSClient interface {
 	EncryptApplicationMessage(context.Context, int64, string, []byte) (EncryptedApplicationMessage, error)
 	PendingApplicationMessages(context.Context) ([]ApplicationMessageDelivery, error)
 	CompleteApplicationMessage(context.Context, string, int64) error
+	RejectApplicationMessage(context.Context, string, string) error
 	Decrypt(context.Context, int64, int64, []byte) (DecryptedMessage, error)
 	PrepareInvite(context.Context, int64, int64) (string, bool, error)
 	Invite(context.Context, int64, int64, string, string, []byte) error

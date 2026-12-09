@@ -56,7 +56,7 @@ pub(crate) fn pending(
     connection: &Connection,
 ) -> Result<Vec<ApplicationOutboxEntry>, rusqlite::Error> {
     let mut statement = connection.prepare(
-        "SELECT idempotency_key, conversation_id, ciphertext FROM agent_relay_application_outbox WHERE relay_message_id IS NULL ORDER BY rowid",
+        "SELECT idempotency_key, conversation_id, ciphertext FROM agent_relay_application_outbox WHERE relay_message_id IS NULL AND idempotency_key NOT IN (SELECT idempotency_key FROM agent_relay_application_rejections) ORDER BY rowid",
     )?;
     let rows = statement.query_map([], |row| {
         let ciphertext: Option<Vec<u8>> = row.get(2)?;
@@ -78,4 +78,27 @@ pub(crate) fn mark_delivered(
         "UPDATE agent_relay_application_outbox SET relay_message_id = ?1, ciphertext = NULL, plaintext = NULL WHERE idempotency_key = ?2 AND relay_message_id IS NULL",
         params![message_id, idempotency_key],
     )
+}
+
+/// Sets aside an undelivered message the relay refused for good, keeping it
+/// in the outbox with the reason so it no longer blocks later sends.
+/// Returns whether the message is now set aside; false when it is unknown
+/// or was already delivered.
+pub(crate) fn mark_rejected(
+    transaction: &Transaction<'_>,
+    idempotency_key: &str,
+    reason: &str,
+) -> Result<bool, rusqlite::Error> {
+    transaction.execute(
+        "INSERT OR IGNORE INTO agent_relay_application_rejections (idempotency_key, reason, rejected_at) SELECT idempotency_key, ?2, unixepoch() FROM agent_relay_application_outbox WHERE idempotency_key = ?1 AND relay_message_id IS NULL",
+        params![idempotency_key, reason],
+    )?;
+    transaction
+        .query_row(
+            "SELECT 1 FROM agent_relay_application_rejections WHERE idempotency_key = ?1",
+            [idempotency_key],
+            |_| Ok(()),
+        )
+        .optional()
+        .map(|found| found.is_some())
 }

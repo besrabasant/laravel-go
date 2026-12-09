@@ -15,7 +15,7 @@ use agent_relay_crypto::{
     load_or_create_identity, load_storage_key, peer_fingerprint, pending_application_outbox,
     pending_group_invitations, pin_peer_identity, pinned_peer_identity, prepare_group_invitation,
     prepare_peer_inspection, process_commit_message_once, provision_storage_key,
-    rotate_agent_identity, rotate_peer_identity_pin,
+    reject_application_message, rotate_agent_identity, rotate_peer_identity_pin,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -96,6 +96,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("encrypt-application-message-stdin") if arguments.len() == 7 => encrypt_application_message_once_command(&arguments),
         Some("application-outbox-list") if arguments.len() == 4 => application_outbox_list_command(&arguments),
         Some("application-outbox-complete") if arguments.len() == 6 => application_outbox_complete_command(&arguments),
+        Some("application-outbox-reject") if arguments.len() == 6 => application_outbox_reject_command(&arguments),
         Some("message-sent-cache") if arguments.len() == 6 => sent_message_cache_command(&arguments),
         Some("message-ack") if arguments.len() == 5 => acknowledge_message_command(&arguments),
         Some("outbox-list") if arguments.len() == 4 => outbox_list_command(&arguments),
@@ -105,7 +106,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("encrypt-stdin") if arguments.len() == 6 => encrypt_stdin_command(&arguments),
         Some("decrypt-stdin") if arguments.len() == 5 => decrypt_stdin_command(&arguments),
         _ => Err(
-            "invalid command arguments; use key-package, key-package-existing, peer-pin-get, identity-rotate, identity-rotation-complete, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, encrypt-application-message-stdin, application-outbox-list, application-outbox-complete, message-sent-cache, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
+            "invalid command arguments; use key-package, key-package-existing, peer-pin-get, identity-rotate, identity-rotation-complete, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, encrypt-application-message-stdin, application-outbox-list, application-outbox-complete, application-outbox-reject, message-sent-cache, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
                 .into(),
         ),
     }
@@ -383,6 +384,15 @@ fn application_outbox_complete_command(arguments: &[String]) -> Result<(), Box<d
     let (provider, _) = open_existing_provider(installation_id, database_path)?;
     complete_application_message(&provider, idempotency_key, message_id)?;
     println!("{{\"completed\":true}}");
+    Ok(())
+}
+
+fn application_outbox_reject_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let installation_id = &arguments[2];
+    let database_path = Path::new(&arguments[3]);
+    let (provider, _) = open_existing_provider(installation_id, database_path)?;
+    reject_application_message(&provider, &arguments[4], &arguments[5])?;
+    println!("{{\"rejected\":true}}");
     Ok(())
 }
 

@@ -109,7 +109,7 @@ func flushApplicationOutbox(ctx context.Context, remote *mcp.ClientSession, cryp
 		return fmt.Errorf("read encrypted message outbox: %w", err)
 	}
 	for _, message := range pending {
-		if _, err := deliverApplicationMessage(ctx, remote, crypto, message); err != nil {
+		if _, err := deliverApplicationMessage(ctx, remote, crypto, message); err != nil && !errors.Is(err, errApplicationSetAside) {
 			return err
 		}
 	}
@@ -121,6 +121,9 @@ func deliverApplicationMessage(ctx context.Context, remote *mcp.ClientSession, c
 	result, err := sendApplicationEnvelope(ctx, remote, message)
 	if err != nil {
 		return result, err
+	}
+	if reason := permanentRejection(result); reason != "" {
+		return result, setAsideApplicationMessage(ctx, crypto, message, reason)
 	}
 	return completeApplicationDelivery(ctx, crypto, message, result)
 }

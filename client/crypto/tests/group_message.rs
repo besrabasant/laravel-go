@@ -5,7 +5,8 @@ use agent_relay_crypto::{
     decrypt_application_message_once, encrypt_application_message,
     encrypt_application_message_once, join_group_from_welcome, load_conversation_group,
     load_or_create_identity, peer_fingerprint, pending_application_outbox, pin_peer_identity,
-    process_commit_message, process_commit_message_once, rotate_peer_identity_pin,
+    process_commit_message, process_commit_message_once, reject_application_message,
+    rotate_peer_identity_pin,
 };
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -294,6 +295,25 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
         )
         .is_err()
     );
+
+    encrypt_application_message_once(
+        &alice_provider,
+        &alice_identity,
+        "refused-406",
+        1,
+        b"to a gone conversation",
+    )
+    .expect("queue a message the relay will refuse");
+    reject_application_message(&alice_provider, "refused-406", "forbidden")
+        .expect("set the refused message aside");
+    reject_application_message(&alice_provider, "refused-406", "forbidden")
+        .expect("setting it aside again is harmless");
+    assert!(
+        pending_application_outbox(&alice_provider)
+            .expect("read app outbox after the refusal")
+            .is_empty()
+    );
+    assert!(reject_application_message(&alice_provider, "retry-405", "forbidden").is_err());
 }
 
 #[test]
