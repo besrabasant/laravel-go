@@ -5,16 +5,23 @@ import { Head, Link, usePoll } from '@inertiajs/react';
 import { AgentPanels } from './AgentPanels';
 import { AgentTopology } from './AgentTopology';
 import { ConversationTranscript } from './ConversationTranscript';
+import { LiveCountsPanel } from './LiveCountsPanel';
 import type { RelayDashboard } from './types';
+import { useRelayCounts } from './useRelayCounts';
 
-/** Render the local relay monitoring page and refresh its metadata every five seconds. */
+/**
+ * Render the local relay monitoring page. Pending totals are pushed live over the counts stream;
+ * the rest of the metadata still refreshes every five seconds.
+ */
 export default function Index({ dashboard }: { dashboard: RelayDashboard }) {
     usePoll(5000);
+    const liveCounts = useRelayCounts();
     return (
         <main className="min-h-screen bg-[#101312] px-6 py-10 text-[#e7ece9] sm:px-10">
             <Head title="Relay dashboard" />
             <div className="mx-auto max-w-7xl">
                 <DashboardHeader />
+                <LiveCountsPanel {...liveCounts} />
                 <TopologySection dashboard={dashboard} />
                 <div className="grid gap-6 lg:grid-cols-[0.8fr_1.2fr]">
                     <AgentPanels agents={dashboard.agents} conversations={dashboard.conversations} />

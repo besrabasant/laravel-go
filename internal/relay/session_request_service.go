@@ -28,6 +28,7 @@ func (s *Service) OpenSessionRequest(ctx context.Context, agentID, sessionID, qu
 	if err != nil {
 		return SessionRequest{}, err
 	}
+	s.publishActivity(ctx, ActivityRequestOpened)
 	return s.asReported(ctx, opened)
 }
 
@@ -87,6 +88,7 @@ func (s *Service) AnswerSessionRequest(ctx context.Context, agentID, sessionID, 
 	if err != nil {
 		return SessionRequest{}, err
 	}
+	s.publishActivity(ctx, ActivityRequestAnswered)
 	return s.asReported(ctx, answered)
 }
 

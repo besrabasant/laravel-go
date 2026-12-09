@@ -26,6 +26,7 @@ type Service struct {
 	notifier      MessageNotifier
 	sessions      SessionStore
 	requests      SessionRequestStore
+	activity      ActivityObserver
 }
 
 // NewRelayService constructs the application service from its storage ports.

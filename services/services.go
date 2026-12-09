@@ -12,6 +12,7 @@ import (
 	"go.laravel.com/config"
 
 	"app/internal/relay"
+	"app/internal/relay/livecounts"
 	"app/internal/relay/mcpserver"
 	"app/internal/relay/sqlstore"
 	"app/internal/relay/wake"
@@ -24,16 +25,18 @@ type Services struct {
 	// SocketIO accepts authenticated inbox wake subscriptions.
 	SocketIO   http.Handler
 	Enrollment *relay.EnrollmentService
+	// LiveCounts pushes the dashboard's pending counts; it observes this
+	// process's relay mutations only.
+	LiveCounts *livecounts.Broker
 }
 
 // NewApplicationServices builds the relay service and its infrastructure adapters.
 func NewApplicationServices(env *config.Env, app *laravel.App) Services {
 	store := sqlstore.NewSQLStore()
-	wakeHub, err := wake.NewSocketIOHub(app.Context(context.Background()), env.String("SOCKETIO_REDIS_URL", ""))
-	if err != nil {
-		panic(fmt.Errorf("configure relay Socket.IO wake hub: %w", err))
-	}
-	relayService := relay.NewRelayService(store, store, store, store, store, wakeHub).UseSessions(store).UseSessionRequests(store)
+	appContext := app.Context(context.Background())
+	wakeHub := newWakeHub(appContext, env)
+	liveCounts := livecounts.NewLiveCountsBroker(appContext, store, livecounts.NewSystemClock())
+	relayService := newRelayService(store, wakeHub, liveCounts)
 	wakeHub.SetAuthenticator(relayService)
 	enrollmentService := relay.NewEnrollmentService(store)
 	return Services{
@@ -41,9 +44,27 @@ func NewApplicationServices(env *config.Env, app *laravel.App) Services {
 		MCP:        mcpserver.NewMCPServer(relayService),
 		SocketIO:   wakeHub.Handler(),
 		Enrollment: enrollmentService,
+		LiveCounts: liveCounts,
 	}
 }
 
+// newWakeHub builds the Socket.IO inbox wake hub; a bad Redis URL stops boot.
+func newWakeHub(ctx context.Context, env *config.Env) *wake.SocketIOHub {
+	wakeHub, err := wake.NewSocketIOHub(ctx, env.String("SOCKETIO_REDIS_URL", ""))
+	if err != nil {
+		panic(fmt.Errorf("configure relay Socket.IO wake hub: %w", err))
+	}
+	return wakeHub
+}
+
+// newRelayService wires the relay core to the SQL store, the wake hub and the
+// live counts observer.
+func newRelayService(store *sqlstore.Store, notifier relay.MessageNotifier, observer relay.ActivityObserver) *relay.Service {
+	return relay.NewRelayService(store, store, store, store, store, notifier).
+		UseSessions(store).UseSessionRequests(store).UseActivityObserver(observer)
+}
+
+// From returns the application services bound to ctx.
 func From(ctx context.Context) *Services {
 	return laravel.ServicesOf[*Services](ctx)
 }

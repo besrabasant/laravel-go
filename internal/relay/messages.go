@@ -36,6 +36,9 @@ func encryptedMessage(ciphertext string) (Message, error) {
 	return Message{ProtocolVersion: MLSProtocolV1, Ciphertext: ciphertext}, nil
 }
 
+// send stores an opaque MLS envelope with a receipt per current recipient.
+// After the store commits it sends best-effort wake hints and an activity
+// notice; neither can turn a stored message into a failed send.
 func (s *Service) send(ctx context.Context, senderID, conversationID int64, key string, message Message) (Message, error) {
 	if message.ProtocolVersion != MLSProtocolV1 || message.Body != "" || message.Ciphertext == "" {
 		return Message{}, fmt.Errorf("%w: relay writes require an opaque MLS envelope", ErrInvalid)
@@ -49,9 +52,16 @@ func (s *Service) send(ctx context.Context, senderID, conversationID int64, key 
 	}
 	stored, err := s.messages.Send(ctx, outgoing(senderID, conversationID, key, message), recipients)
 	if err == nil {
-		s.notifyMessageRecipients(ctx, recipients)
+		s.announceSend(ctx, recipients)
 	}
 	return stored, err
+}
+
+// announceSend wakes the recipients and reports the activity after a
+// committed send.
+func (s *Service) announceSend(ctx context.Context, recipients []int64) {
+	s.notifyMessageRecipients(ctx, recipients)
+	s.publishActivity(ctx, ActivityMessageSent)
 }
 
 // requireMember returns ErrForbidden unless the agent is in the conversation.
@@ -135,16 +145,24 @@ func (s *Service) MessagesBefore(ctx context.Context, cutoff time.Time) (int64, 
 	return s.messages.CountBefore(ctx, cutoff)
 }
 
+// PurgeMessagesBefore deletes messages created before cutoff, together with
+// their receipts, and reports an activity notice when any were deleted.
 func (s *Service) PurgeMessagesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	if cutoff.IsZero() {
 		return 0, fmt.Errorf("%w: message cutoff is required", ErrInvalid)
 	}
-	return s.messages.DeleteBefore(ctx, cutoff)
+	deleted, err := s.messages.DeleteBefore(ctx, cutoff)
+	if err == nil && deleted > 0 {
+		s.publishActivity(ctx, ActivityMessagesPurged)
+	}
+	return deleted, err
 }
 
+// Acknowledge marks the agent's untargeted receipt for messageID delivered
+// and reports an activity notice on success.
 func (s *Service) Acknowledge(ctx context.Context, agentID, messageID int64) error {
 	if messageID <= 0 {
 		return fmt.Errorf("%w: message ID must be positive", ErrInvalid)
 	}
-	return s.messages.Acknowledge(ctx, messageID, agentID)
+	return s.observed(ctx, ActivityMessageAcknowledged, s.messages.Acknowledge(ctx, messageID, agentID))
 }

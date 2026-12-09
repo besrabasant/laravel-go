@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// RemoveMember stores the owner's removal commit, drops the target from the
+// conversation with its pending receipts, then wakes the remaining members
+// and reports an activity notice.
 func (s *Service) RemoveMember(ctx context.Context, ownerID, conversationID, targetID int64, key, ciphertext string) (Message, error) {
 	if ownerID <= 0 || conversationID <= 0 || targetID <= 0 || ownerID == targetID {
 		return Message{}, fmt.Errorf("%w: valid owner, conversation, and distinct target are required", ErrInvalid)
@@ -22,9 +25,16 @@ func (s *Service) RemoveMember(ctx context.Context, ownerID, conversationID, tar
 	}
 	message, err := s.memberships.RemoveMember(ctx, Message{ConversationID: conversationID, SenderID: ownerID, IdempotencyKey: key, ProtocolVersion: MLSProtocolV1, Ciphertext: ciphertext}, targetID)
 	if err == nil {
-		s.notifyConversationRecipients(ctx, conversationID, ownerID)
+		s.announceRemoval(ctx, conversationID, ownerID)
 	}
 	return message, err
+}
+
+// announceRemoval wakes the remaining members and reports the activity
+// after a committed removal.
+func (s *Service) announceRemoval(ctx context.Context, conversationID, ownerID int64) {
+	s.notifyConversationRecipients(ctx, conversationID, ownerID)
+	s.publishActivity(ctx, ActivityMemberRemoved)
 }
 
 func (s *Service) CreateConversation(ctx context.Context, creatorID int64, kind ConversationKind, name string, participants []int64) (Conversation, error) {

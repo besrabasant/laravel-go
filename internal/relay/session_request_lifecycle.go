@@ -39,5 +39,6 @@ func (s *Service) CancelSessionRequest(ctx context.Context, agentID, sessionID, 
 	if err != nil {
 		return SessionRequest{}, err
 	}
+	s.publishActivity(ctx, ActivityRequestCancelled)
 	return s.asReported(ctx, cancelled)
 }
