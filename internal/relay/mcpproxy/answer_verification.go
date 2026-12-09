@@ -16,23 +16,35 @@ import (
 // withheld.
 const answerVerifiedField = "answer_verified"
 
+// answerBindings (port) returns the answer ID the relay bound to a
+// question, 0 while none is bound, or -1 when the request cannot be read.
+// Adapter: [mcpAnswerBindings].
+type answerBindings interface {
+	BoundAnswer(ctx context.Context, questionMessageID int64) int64
+}
+
 // verifyAnswers checks every answer among messages against its request.
-func verifyAnswers(ctx context.Context, remote *mcp.ClientSession, messages []any) {
+func verifyAnswers(ctx context.Context, bindings answerBindings, messages []any) {
 	for _, raw := range messages {
 		if message, ok := raw.(map[string]any); ok && message[answersQuestionField] != nil {
-			markAnswer(message, boundAnswer(ctx, remote, message))
+			question, err := strconv.ParseInt(message[answersQuestionField].(string), 10, 64)
+			bound := int64(-1)
+			if err == nil {
+				bound = bindings.BoundAnswer(ctx, question)
+			}
+			markAnswer(message, bound)
 		}
 	}
 }
 
-// boundAnswer returns the answer ID bound to the message's question, 0
-// while none is bound, or -1 when the request cannot be read.
-func boundAnswer(ctx context.Context, remote *mcp.ClientSession, message map[string]any) int64 {
-	question, err := strconv.ParseInt(message[answersQuestionField].(string), 10, 64)
-	if err != nil {
-		return -1
-	}
-	request, err := callStructured(ctx, remote, "get_session_request", map[string]any{"question_message_id": question})
+// mcpAnswerBindings (adapter) reads the binding with get_session_request.
+type mcpAnswerBindings struct {
+	remote *mcp.ClientSession
+}
+
+// BoundAnswer returns the bound answer, 0 or -1.
+func (bindings mcpAnswerBindings) BoundAnswer(ctx context.Context, questionMessageID int64) int64 {
+	request, err := callStructured(ctx, bindings.remote, "get_session_request", map[string]any{"question_message_id": questionMessageID})
 	if err != nil {
 		return -1
 	}

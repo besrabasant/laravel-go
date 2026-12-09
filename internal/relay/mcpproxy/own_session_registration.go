@@ -113,6 +113,9 @@ func (codexSessionKey) ProviderKey(ctx context.Context) (string, error) {
 		return "", err
 	}
 	registration, err := locator.LocateOwnSession(ctx)
+	if err == nil {
+		ownCodexThread.Store(&registration.Codex)
+	}
 	return "codex:" + string(registration.Codex.Thread), err
 }
 

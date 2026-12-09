@@ -49,7 +49,7 @@ func decryptRelayReadResult(ctx context.Context, remote *mcp.ClientSession, cryp
 	if err != nil {
 		return toolFailure(result, err), nil
 	}
-	verifyAnswers(ctx, remote, visible)
+	verifyAnswers(ctx, mcpAnswerBindings{remote: remote}, visible)
 	return encodeDecryptedRelayResponse(result, withReadTranscripts(ctx, remote, output, visible), visible)
 }
 
