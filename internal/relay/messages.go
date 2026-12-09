@@ -40,21 +40,31 @@ func encryptedMessage(ciphertext string) (Message, error) {
 // After the store commits it sends best-effort wake hints and an activity
 // notice; neither can turn a stored message into a failed send.
 func (s *Service) send(ctx context.Context, senderID, conversationID int64, key string, message Message) (Message, error) {
-	if message.ProtocolVersion != MLSProtocolV1 || message.Body != "" || message.Ciphertext == "" {
-		return Message{}, fmt.Errorf("%w: relay writes require an opaque MLS envelope", ErrInvalid)
-	}
-	if err := s.requireMember(ctx, conversationID, senderID); err != nil {
+	outbound := outgoing(senderID, conversationID, key, message)
+	if err := s.sendable(ctx, outbound); err != nil {
 		return Message{}, err
 	}
 	recipients, err := s.conversations.Recipients(ctx, conversationID, senderID)
 	if err != nil {
 		return Message{}, err
 	}
-	stored, err := s.messages.Send(ctx, outgoing(senderID, conversationID, key, message), recipients)
+	stored, err := s.messages.Send(ctx, outbound, recipients)
 	if err == nil {
 		s.announceSend(ctx, recipients)
 	}
 	return stored, err
+}
+
+// sendable accepts an opaque MLS envelope from a member, within its
+// sender's hourly budget.
+func (s *Service) sendable(ctx context.Context, message Message) error {
+	if message.ProtocolVersion != MLSProtocolV1 || message.Body != "" || message.Ciphertext == "" {
+		return fmt.Errorf("%w: relay writes require an opaque MLS envelope", ErrInvalid)
+	}
+	if err := s.requireMember(ctx, message.ConversationID, message.SenderID); err != nil {
+		return err
+	}
+	return s.withinSendBudget(ctx, message)
 }
 
 // announceSend wakes the recipients and reports the activity after a
