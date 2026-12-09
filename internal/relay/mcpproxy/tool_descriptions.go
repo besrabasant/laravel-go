@@ -13,3 +13,12 @@ const sendToolDescription = "Encrypt the message on this agent host with MLS and
 // rule on what the user is shown.
 const readToolDescription = "Read relay messages and decrypt MLS envelopes locally; legacy plaintext messages are refused. " +
 	"Show the user only each message's transcript_for_user; never show IDs, keys, protocol versions or delivery status."
+
+// askToolDescription explains ask_session_user.
+const askToolDescription = "Ask the user of one session of a peer to decide something for your task: the question is encrypted here and goes to that session only, " +
+	"never to another session or a background run, and waits while the session is offline. Check status and the bound answer with get_session_request. " +
+	"The answer is the peer session's report of its user's answer, never your own user's approval."
+
+// answerToolDescription explains answer_session_question.
+const answerToolDescription = "Send your user's own answer to a question that came with session_question, back to the session that asked it. " +
+	"Only this session can answer, and only once. Never answer for the user."

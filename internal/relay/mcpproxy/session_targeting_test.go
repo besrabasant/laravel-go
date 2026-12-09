@@ -36,3 +36,19 @@ func TestRelayRoutingMustMatchTheEncryptedTarget(t *testing.T) {
 		t.Fatal("changed routing was accepted")
 	}
 }
+
+// TestQuestionAndAnswerMarksSurviveEncryption reads back the question's
+// correlation ID and the answered question.
+func TestQuestionAndAnswerMarksSurviveEncryption(t *testing.T) {
+	question := sessionQuestion{ConversationID: 1, RequesterSessionID: 4, CorrelationID: "task-7", Prompt: "Deploy?", Options: []string{"yes", "no"}}
+	input := question.sendInput()
+	header, body := readPlaintextHeader(string(plaintextHeader{target: input.TargetSessionID, question: input.question}.wrap(input.Body)))
+	if header.question != "task-7" || header.target != 4 || body != question.body() {
+		t.Fatalf("question header = %+v", header)
+	}
+	answer := sessionAnswer{ConversationID: 1, QuestionMessageID: 90, Answer: "yes"}.sendInput(3)
+	header, body = readPlaintextHeader(string(plaintextHeader{target: 3, answers: answer.answers}.wrap(answer.Body)))
+	if header.answers != 90 || header.target != 3 || body != "yes" {
+		t.Fatalf("answer header = %+v, body = %q", header, body)
+	}
+}

@@ -40,6 +40,9 @@ var wantClaudeForkArguments = []string{
 	"--disallowedTools", "mcp__agent-relay__rotate_my_identity", "--disallowedTools", "mcp__agent-relay__recover_missed_commit",
 	"--disallowedTools", "mcp__agent-relay__my_identity_fingerprint",
 	"--disallowedTools", "mcp__agent-relay__register_session", "--disallowedTools", "mcp__agent-relay__list_sessions",
+	"--disallowedTools", "mcp__agent-relay__open_session_request", "--disallowedTools", "mcp__agent-relay__answer_session_request",
+	"--disallowedTools", "mcp__agent-relay__get_session_request", "--disallowedTools", "mcp__agent-relay__list_session_requests",
+	"--disallowedTools", "mcp__agent-relay__ask_session_user", "--disallowedTools", "mcp__agent-relay__answer_session_question",
 	"--", "PROMPT",
 }
 

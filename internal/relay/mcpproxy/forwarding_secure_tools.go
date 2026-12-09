@@ -24,6 +24,7 @@ func registerSecureApplicationTools(server *mcp.Server, remote *mcp.ClientSessio
 		registerSecureSendTool(server, remote, crypto, lock)
 	}
 	registerSecureRemovalTool(server, remote, crypto, lock)
+	registerSessionRequestTools(server, remote, crypto, lock)
 }
 
 // registerSecureSendTool adds send_message when the relay does not expose that tool.

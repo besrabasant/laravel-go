@@ -406,6 +406,10 @@ The relay:agent:delivery settings add two opt-ins on top of live-session deliver
 
 All sessions of an agent share its bearer token and MLS identity, so targeting one session is routing between cooperating sessions on one host, not a secrecy boundary: any session of the agent could register as another. A session proves itself with a random secret the relay stores only as a SHA-256 hash and compares in constant time; a request whose session header does not match is refused, never treated as agent-level. Only a live session of a recipient can be targeted, and only peers in a shared conversation can list an agent's sessions. The target is also written inside the encrypted text, and the receiving bridge withholds a message whose relay routing differs from it, so the relay cannot quietly move a message to another session or make a targeted one visible to all. A targeted message never starts a background turn.
 
+## Session requests
+
+A session request binds a question one session asked to the user of exactly one session of a peer, and to the one answer that session sent back. The question and answer are encrypted messages targeted at those sessions; the relay stores only their IDs, the two sessions and a correlation ID, so it never sees the prompt, options, context, approval scope or answer. The relay accepts the request only from the session that sent the question, the answer only from the session the question targeted and only when it is sent to the asking session in the same conversation, and only one answer per request; any other session gets "not found". A peer's answer reports what its user said and grants nothing to the asking agent's own user.
+
 ## GoAkt boundary
 
 GoAkt is suitable for coordinating connected sessions, presence, and low-latency fan-out. Actors may route encrypted envelopes and connection notifications. They must not own private keys, decrypt payloads, or replace the durable SQL inbox. Persist ciphertext first; actor delivery is an optimization, and disconnected agents recover from the durable inbox.

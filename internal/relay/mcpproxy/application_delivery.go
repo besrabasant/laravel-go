@@ -26,6 +26,10 @@ type encryptedSendInput struct {
 	TargetSessionID int64 `json:"target_session_id,omitempty" jsonschema:"Optional: the one session of the recipient that may take this message (sender_session_id of a message you received); it waits while that session is offline"`
 	// ReplyToMessageID answers a message; the reply goes to the session that sent it.
 	ReplyToMessageID int64 `json:"reply_to_message_id,omitempty" jsonschema:"Optional: the message this answers; the reply goes back to the session that sent it"`
+	// question and answers mark a session request's question and answer;
+	// only the request tools set them.
+	question string
+	answers  int64
 }
 
 // sendEncryptedMessage encrypts locally, submits only the durable outbox
@@ -76,7 +80,7 @@ func prepareApplicationMessage(ctx context.Context, remote *mcp.ClientSession, c
 	if err := sendRoutes.Put(input.IdempotencyKey, target); err != nil {
 		return EncryptedApplicationMessage{}, fmt.Errorf("record the message's target session: %w", err)
 	}
-	header := plaintextHeader{session: sendingSession.SessionLabel(), target: target}
+	header := plaintextHeader{session: sendingSession.SessionLabel(), target: target, question: input.question, answers: input.answers}
 	message, err := crypto.EncryptApplicationMessage(ctx, input.ConversationID, input.IdempotencyKey, header.wrap(input.Body))
 	if err != nil {
 		return EncryptedApplicationMessage{}, fmt.Errorf("encrypt message locally: %w", err)

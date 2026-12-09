@@ -135,6 +135,7 @@ func decryptedApplicationMessage(message map[string]any, decrypted DecryptedMess
 	if header.session != "" {
 		message[senderSessionField] = header.session
 	}
+	markSessionRequest(message, header)
 	rememberReplyTarget(message)
 	message[mlsSenderIdentityField] = decrypted.Sender.Identity
 	message[mlsSenderFingerprintField] = decrypted.Sender.Fingerprint

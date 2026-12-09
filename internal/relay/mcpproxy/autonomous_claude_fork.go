@@ -18,7 +18,8 @@ var claudeForkDeniedRelayTools = []string{
 	"send_encrypted_message", "publish_key_package", "replace_key_package", "consume_key_package",
 	"get_peer_fingerprint", "pin_peer_identity", "get_pinned_peer_identity", "rotate_peer_identity_pin",
 	"rotate_my_identity", "recover_missed_commit", "my_identity_fingerprint",
-	"register_session", "list_sessions",
+	"register_session", "list_sessions", "open_session_request", "answer_session_request",
+	"get_session_request", "list_session_requests", "ask_session_user", "answer_session_question",
 }
 
 // claudeForkSettings is passed with --settings. Command-line settings rank

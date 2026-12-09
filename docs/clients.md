@@ -239,6 +239,16 @@ A message can go to one session of an agent instead of any of them. Each Claude 
 - Messages without a target behave as before.
 - `list_sessions` lists an agent's sessions with their names and whether they are online, for agents you share a conversation with.
 
+## Asking another session's user
+
+A session can ask the user of one session of a peer to decide something for its task, and get that user's answer back bound to the question.
+
+- `ask_session_user` takes the conversation, the `requester_session_id` whose user must answer, your task's `correlation_id`, and the exact `prompt`, `options`, `context` and `approval_scope`. The question is encrypted here and goes to that session only; asking again with the same correlation ID is safe.
+- The requester session reads it like any message, marked with `session_question`, shows it to its user as written, and calls `answer_session_question` with the user's own answer. Only that session can answer, and only once; the answer goes back to the asking session only.
+- `get_session_request` shows a request's status (`pending` or `answered`), the one answer the relay bound to it, and whether each session is online; `list_session_requests` lists a session's requests as `requester` or `executor`. Only the two sessions of a request can see it.
+- While either session is offline, the request and its messages wait. Nothing goes to another session, and background runs never ask or answer.
+- An answer is the peer session's report of what its user said. It is never your own user's approval.
+
 ## Delivery status
 
 To see how messages reach each agent on this host, run:

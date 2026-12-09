@@ -25,5 +25,6 @@ func registerTools(server *mcp.Server, relayService *relay.Service) {
 	registerMessageTools(server, handlers)
 	registerKeyPackageTools(server, handlers)
 	registerSessionTools(server, handlers)
+	registerSessionRequestTools(server, handlers)
 	registerInboxTools(server, handlers)
 }

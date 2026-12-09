@@ -34,7 +34,7 @@ func shouldHideRelayTool(name string, crypto MLSClient) bool {
 	}
 	switch name {
 	case "send_encrypted_message", "publish_key_package", "replace_key_package", "consume_key_package", "remove_member",
-		"register_session":
+		"register_session", "open_session_request", "answer_session_request":
 		return true
 	default:
 		return false

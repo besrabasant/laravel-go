@@ -33,7 +33,7 @@ func NewApplicationServices(env *config.Env, app *laravel.App) Services {
 	if err != nil {
 		panic(fmt.Errorf("configure relay Socket.IO wake hub: %w", err))
 	}
-	relayService := relay.NewRelayService(store, store, store, store, store, wakeHub).UseSessions(store)
+	relayService := relay.NewRelayService(store, store, store, store, store, wakeHub).UseSessions(store).UseSessionRequests(store)
 	wakeHub.SetAuthenticator(relayService)
 	enrollmentService := relay.NewEnrollmentService(store)
 	return Services{

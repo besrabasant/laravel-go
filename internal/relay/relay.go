@@ -164,6 +164,7 @@ type Service struct {
 	memberships   MembershipStore
 	notifier      MessageNotifier
 	sessions      SessionStore
+	requests      SessionRequestStore
 }
 
 // NewRelayService constructs the application service from its storage ports.
