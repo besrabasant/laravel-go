@@ -53,14 +53,14 @@ func TestQuestionAndAnswerMarksSurviveEncryption(t *testing.T) {
 	}
 }
 
-// TestOnlyTheBoundAnswerIsTrusted marks the bound answer verified, an
-// unbound one pending, and withholds a foreign one.
+// TestOnlyTheBoundAnswerIsTrusted keeps the text of the bound answer only;
+// an unbound one is pending and a foreign one refused, both withheld.
 func TestOnlyTheBoundAnswerIsTrusted(t *testing.T) {
 	for _, tc := range []struct {
 		bound int64
 		want  string
 		body  string
-	}{{bound: 5, want: "true", body: "yes"}, {bound: 0, want: "pending", body: "yes"}, {bound: 6, want: "false", body: ""}} {
+	}{{bound: 5, want: "true", body: "yes"}, {bound: 0, want: "pending", body: ""}, {bound: 6, want: "false", body: ""}} {
 		message := map[string]any{"id": float64(5), "body": "yes"}
 		markAnswer(message, tc.bound)
 		if message[answerVerifiedField] != tc.want || message["body"] != tc.body {

@@ -20,15 +20,35 @@ func (s *Service) OpenSessionRequest(ctx context.Context, agentID, sessionID, qu
 	if err != nil {
 		return SessionRequest{}, err
 	}
-	question, err := s.sentBy(ctx, agentID, sessionID, questionMessageID)
-	if err != nil || question.TargetSessionID == nil {
-		return SessionRequest{}, errorOr(err, fmt.Errorf("%w: the question must target one session", ErrInvalid))
+	question, err := s.askable(ctx, agentID, sessionID, questionMessageID)
+	if err != nil {
+		return SessionRequest{}, err
 	}
 	opened, err := s.openFor(ctx, question, correlationID, expiresIn)
 	if err != nil {
 		return SessionRequest{}, err
 	}
 	return s.asReported(ctx, opened)
+}
+
+// askable returns the caller session's targeted question, within its
+// hourly ask budget.
+func (s *Service) askable(ctx context.Context, agentID, sessionID, questionMessageID int64) (RoutedMessage, error) {
+	question, err := s.sentBy(ctx, agentID, sessionID, questionMessageID)
+	if err != nil || question.TargetSessionID == nil {
+		return RoutedMessage{}, errorOr(err, fmt.Errorf("%w: the question must target one session", ErrInvalid))
+	}
+	return question, s.withinAskBudget(ctx, question)
+}
+
+// requestFor returns the open request the caller session must answer for
+// questionMessageID; any other session finds none.
+func (s *Service) requestFor(ctx context.Context, agentID, sessionID, questionMessageID int64) (SessionRequest, error) {
+	request, err := s.requests.RequestByQuestion(ctx, questionMessageID)
+	if err != nil || request.RequesterSessionID != sessionID || request.RequesterAgentID != agentID {
+		return SessionRequest{}, errorOr(err, ErrNotFound)
+	}
+	return request, answerable(ctx, request)
 }
 
 // openFor stores the request for question, asking its target session's user.
@@ -55,11 +75,8 @@ func newRequest(ctx context.Context, question RoutedMessage, requester SessionCr
 // message it sent to the executor session in the same conversation, and
 // only once; repeating the same answer is safe.
 func (s *Service) AnswerSessionRequest(ctx context.Context, agentID, sessionID, questionMessageID, answerMessageID int64) (SessionRequest, error) {
-	request, err := s.requests.RequestByQuestion(ctx, questionMessageID)
-	if err != nil || request.RequesterSessionID != sessionID || request.RequesterAgentID != agentID {
-		return SessionRequest{}, errorOr(err, ErrNotFound)
-	}
-	if err := answerable(ctx, request); err != nil {
+	request, err := s.requestFor(ctx, agentID, sessionID, questionMessageID)
+	if err != nil {
 		return SessionRequest{}, err
 	}
 	answer, err := s.sentBy(ctx, agentID, sessionID, answerMessageID)

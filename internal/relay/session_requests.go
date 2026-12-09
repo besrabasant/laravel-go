@@ -75,6 +75,7 @@ type SessionRequestStore interface {
 	AnswerRequest(ctx context.Context, requestID, answerMessageID int64, at time.Time) (SessionRequest, error)
 	CancelRequest(ctx context.Context, requestID int64, at time.Time) (SessionRequest, error)
 	RequestsOf(ctx context.Context, sessionID int64, role RequestRole, status RequestStatus) ([]SessionRequest, error)
+	RequestsOpenedSince(ctx context.Context, executorSessionID int64, since time.Time) (int, error)
 }
 
 // UseSessionRequests enables session requests with store.

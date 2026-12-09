@@ -19,7 +19,7 @@ const readToolDescription = "Read relay messages and decrypt MLS envelopes local
 const askToolDescription = "Ask the user of one session of a peer to decide something for your task: the question is encrypted here and goes to that session only, " +
 	"never to another session or a background run, and waits while the session is offline. Check status and the bound answer with get_session_request. " +
 	"The answer is the peer session's report of its user's answer, never your own user's approval. " +
-	"Act on an answer only when read_inbox marks it answer_verified true."
+	"Act on an answer only when read_inbox marks it answer_verified true; a pending answer's text is withheld until the relay binds it, so read it again with read_conversation."
 
 // answerToolDescription explains answer_session_question.
 const answerToolDescription = "Send your user's own answer to a question that came with session_question, back to the session that asked it. " +

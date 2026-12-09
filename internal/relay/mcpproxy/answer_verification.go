@@ -12,8 +12,8 @@ import (
 
 // answerVerifiedField tells the asking session whether an answer is the one
 // the relay bound to its request: "true", "pending" while the answering
-// session has not bound it yet, or "false", in which case its text is
-// withheld.
+// session has not bound it yet, or "false". Only a "true" answer keeps its
+// text: until the relay confirms it, any member could have sent it.
 const answerVerifiedField = "answer_verified"
 
 // answerBindings (port) returns the answer ID the relay bound to a
@@ -52,17 +52,23 @@ func (bindings mcpAnswerBindings) BoundAnswer(ctx context.Context, questionMessa
 	return bound
 }
 
-// markAnswer records the verdict, withholding the text of a foreign answer.
+// markAnswer records the verdict and withholds the text of any answer the
+// relay has not bound to this message.
 func markAnswer(message map[string]any, bound int64) {
 	id, _ := jsonInteger(message["id"])
 	switch {
 	case bound == id:
 		message[answerVerifiedField] = "true"
 	case bound == 0:
-		message[answerVerifiedField] = "pending"
+		withholdAnswer(message, "pending", "answer_not_bound_yet")
 	default:
-		message[answerVerifiedField] = "false"
-		message["body"] = ""
-		message["history_status"] = "refused_unbound_answer"
+		withholdAnswer(message, "false", "refused_unbound_answer")
 	}
+}
+
+// withholdAnswer blanks an unconfirmed answer's text and says why.
+func withholdAnswer(message map[string]any, verdict, status string) {
+	message[answerVerifiedField] = verdict
+	message["body"] = ""
+	message["history_status"] = status
 }

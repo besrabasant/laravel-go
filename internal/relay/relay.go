@@ -12,6 +12,8 @@ var (
 	ErrForbidden = errors.New("agent cannot access this resource")
 	ErrInvalid   = errors.New("invalid relay input")
 	ErrConflict  = errors.New("relay resource conflicts with existing data")
+	// ErrRateLimited refuses work past a budget; trying later succeeds.
+	ErrRateLimited = errors.New("relay rate limit reached")
 )
 
 // Service coordinates relay operations across agent, conversation, and message stores.

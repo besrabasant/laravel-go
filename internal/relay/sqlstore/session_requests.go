@@ -61,6 +61,12 @@ func requestValues(request relay.SessionRequest) db.Values {
 	}
 }
 
+// RequestsOpenedSince counts the requests the executor session opened at
+// or after since.
+func (*Store) RequestsOpenedSince(ctx context.Context, executorSessionID int64, since time.Time) (int, error) {
+	return db.Table(requestTable).WhereEq("executor_session_id", executorSessionID).Where("created_at", ">=", since).Count(ctx)
+}
+
 // Request reads one request.
 func (*Store) Request(ctx context.Context, requestID int64) (relay.SessionRequest, error) {
 	request, err := db.Table(requestTable).WhereEq("id", requestID).First[relay.SessionRequest](ctx)
