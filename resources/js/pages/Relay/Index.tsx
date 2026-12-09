@@ -7,10 +7,10 @@ import { AgentPanels } from './AgentPanels';
 import { AgentTopology } from './AgentTopology';
 import { ConversationTranscript } from './ConversationTranscript';
 import { DashboardOverlayCards } from './DashboardOverlayCards';
-import { LiveCountsPanel } from './LiveCountsPanel';
 import { TopologyLegend } from './TopologyLegend';
 import type { Flight } from './trafficFlights';
 import type { RelayDashboard } from './types';
+import { WaitingNowPanel } from './WaitingNowPanel';
 import { useLiveTraffic } from './useLiveTraffic';
 import { useRelayCounts } from './useRelayCounts';
 
@@ -27,7 +27,7 @@ export default function Index({ dashboard }: { dashboard: RelayDashboard }) {
             <Head title="Relay dashboard" />
             <div className="mx-auto max-w-7xl">
                 <DashboardHeader pendingEnrollments={liveCounts.pendingEnrollments} />
-                <LiveCountsPanel {...liveCounts} />
+                <WaitingNowPanel dashboard={dashboard} liveCounts={liveCounts} />
                 <TopologySection
                     dashboard={dashboard}
                     trafficLive={traffic.connected}

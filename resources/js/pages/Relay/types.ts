@@ -86,6 +86,28 @@ export type RelayDashboard = {
     conversations: Conversation[];
     /** Latest encrypted message routing metadata. */
     messages: RelayMessage[];
+    /** Session questions still waiting for an answer; routing metadata only. */
+    requests: PendingRequest[];
+};
+
+/** One session question still waiting for its asking window's user to answer. */
+export type PendingRequest = {
+    /** Internal key used only for rendering. */
+    id: number;
+    /** Internal conversation key, never rendered. */
+    conversationId: number;
+    /** Agent whose window asked and whose user must answer. */
+    requester: string;
+    /** Window whose user must answer. */
+    requesterSessionId: number;
+    /** Agent that is waiting for the answer. */
+    executor: string;
+    /** Window waiting for the answer. */
+    executorSessionId: number;
+    /** When the question was asked. */
+    createdAt: string;
+    /** When the question expires, if it has a time limit. */
+    expiresAt?: string;
 };
 
 /** One agent in an enrollment request. */
