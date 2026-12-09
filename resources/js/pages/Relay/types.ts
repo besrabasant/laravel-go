@@ -47,6 +47,8 @@ export type RelayMessage = {
     conversationId: number;
     /** Internal sender association used for topology routing. */
     senderId: number;
+    /** Registered provider window that originated this route, when known. */
+    senderSessionId?: number;
     /** Sender display name available from relay metadata. */
     sender: string;
     /** Wire protocol label used to describe transport encryption status. */
@@ -56,13 +58,26 @@ export type RelayMessage = {
     /** Recipients without an acknowledgement for this route. */
     pendingCount: number;
     /** Delivery acknowledgement state by recipient. */
-    recipients: { id: number; name: string; acknowledged: boolean }[];
+    recipients: { id: number; sessionId?: number; name: string; acknowledged: boolean }[];
+};
+
+/** Provider window/thread currently or recently registered with the relay. */
+export type RelaySession = {
+    id: number;
+    agentId: number;
+    agent: string;
+    name: string;
+    client: string;
+    lastSeenAt?: string;
+    online: boolean;
 };
 
 /** The complete dashboard payload returned by the local monitoring route. */
 export type RelayDashboard = {
     /** Registered agents and bounded inbox metadata. */
     agents: Agent[];
+    /** Recently seen provider windows; online means heartbeat within 90 seconds. */
+    sessions: RelaySession[];
     /** Conversation membership and operator-assigned names. */
     conversations: Conversation[];
     /** Latest encrypted message routing metadata. */

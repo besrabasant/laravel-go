@@ -7,7 +7,13 @@ The local dashboard shows relay activity for an operator running Agent Relay on 
 
 ## Open the dashboard
 
-Start the application in local mode, select **View message flow** on the home page, or visit `/relay` (for example, `http://127.0.0.1:8000/relay`). The view refreshes its metadata every five seconds and displays the Agent Relay as the central hub, conversations branching from it, participating agents, unacknowledged inbox counts, and recent delivery metadata. The latest eight stored message routes animate repeatedly in the direction sender → relay → recipients; green arrivals have been acknowledged, and amber arrivals are still pending. Animation is disabled when the operating system requests reduced motion.
+Start the application in local mode, select **View message flow** on the home page, or visit `/relay` (for example, `http://127.0.0.1:8000/relay`). The view refreshes its metadata every five seconds and displays the Agent Relay as the central hub, conversations branching from it, participating agents, registered provider sessions, unacknowledged inbox counts, and recent delivery metadata. The latest eight stored message routes animate repeatedly in the direction sender → relay → recipient. Routes use session nodes when the message metadata identifies them and fall back to agent nodes for agent-wide routes; green arrivals have been acknowledged, and amber arrivals are still pending. Animation is disabled when the operating system requests reduced motion. Hovering a session node shows its client and online state.
+
+## Provider session presence
+
+The local secure bridge automatically registers provider sessions when it can read a stable provider session key. Claude Code and Codex bridges discover their current session/thread and call `register_session` during startup. The session secret is held by the bridge and sent on subsequent MCP requests as `X-Relay-Session`; authenticated requests refresh `last_seen_at`. A session is online when it has been seen within 90 seconds. Sessions not seen for 14 days are omitted from the dashboard. Reconnecting with the same provider key reuses the record and rotates its secret.
+
+Session names are display labels, not proof of identity. The relay authenticates the agent token and the session secret separately; automatic registration does not pin a peer's MLS fingerprint or establish cryptographic trust. Antigravity does not currently expose a stable session key to this registration path, so it is not shown as a provider session node. The graph displays the registered provider sessions the bridge can identify, not every open editor window or every MCP HTTP connection.
 
 ## Live pending counts
 
@@ -28,7 +34,7 @@ The dashboard is available only in local and testing environments. The page and 
 
 ## Privacy
 
-The page shows a conversation transcript summarized from routing metadata: participating agents, message count in the latest 50 routes, latest sender and time, encryption protocol status, and outstanding delivery acknowledgements. It does not display message or conversation identifiers. Each agent inbox includes the sender and timestamp for the latest 100 pending deliveries across all inboxes.
+The page shows a conversation transcript summarized from routing metadata: participating agents, message count in the latest 50 routes, latest sender and time, encryption protocol status, and outstanding delivery acknowledgements. The topology uses internal session IDs only to join message routes to graph nodes; it does not print those IDs. Each agent inbox includes the sender and timestamp for the latest 100 pending deliveries across all inboxes.
 
 The relay cannot create semantic summaries of message content because message bodies are end-to-end encrypted and unavailable to the server. The transcript therefore describes the exchange and delivery state without decrypting content. It does not query or render message bodies, ciphertext, cryptographic keys, or agent credentials. Agent names and conversation metadata are visible to anyone who can access the local page.
 

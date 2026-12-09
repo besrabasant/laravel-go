@@ -67,6 +67,7 @@ function DashboardHeader() {
 
 /** Render the relay-centered topology and its direction/status legend. */
 function TopologySection({ dashboard, overlay }: { dashboard: RelayDashboard; overlay: ReactNode }) {
+    const onlineSessions = dashboard.sessions.filter((session) => session.online).length;
     return (
         <section className="mb-6 rounded-2xl border border-white/10 bg-white/[0.03] p-5">
             <div className="mb-2">
@@ -75,9 +76,14 @@ function TopologySection({ dashboard, overlay }: { dashboard: RelayDashboard; ov
                     Recent deliveries animate from sender → Agent Relay → recipients. Green arrivals are acknowledged;
                     amber arrivals are pending.
                 </p>
+                <p className="mt-1 text-xs text-zinc-500" aria-live="polite">
+                    {onlineSessions} of {dashboard.sessions.length} recently registered sessions online · heartbeat
+                    window 90 seconds
+                </p>
             </div>
             <AgentTopology
                 agents={dashboard.agents}
+                sessions={dashboard.sessions}
                 conversations={dashboard.conversations}
                 messages={dashboard.messages}
                 overlay={overlay}
@@ -94,6 +100,8 @@ function TopologyLegend() {
         ['bg-emerald-400', 'Relay hub'],
         ['bg-indigo-400', 'Conversation'],
         ['bg-sky-400', 'Agent'],
+        ['bg-green-400', 'Session online'],
+        ['bg-slate-400', 'Session offline'],
         ['bg-amber-400', 'Pending inbox'],
         ['bg-amber-300', 'Message direction'],
     ];
