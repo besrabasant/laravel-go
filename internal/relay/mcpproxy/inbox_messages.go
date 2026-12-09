@@ -124,6 +124,13 @@ const (
 	mlsSenderFingerprintField = "mls_sender_fingerprint"
 )
 
+// routeReplies records where replies and questions to message's sender go.
+func routeReplies(message map[string]any, header plaintextHeader) {
+	markSessionRequest(message, header)
+	rememberReplyTarget(message)
+	markAskUserVia(message)
+}
+
 // decryptedApplicationMessage removes ciphertext after local MLS
 // authentication succeeds and records the proven sender, empty when unknown.
 func decryptedApplicationMessage(message map[string]any, decrypted DecryptedMessage) map[string]any {
@@ -135,8 +142,7 @@ func decryptedApplicationMessage(message map[string]any, decrypted DecryptedMess
 	if header.session != "" {
 		message[senderSessionField] = header.session
 	}
-	markSessionRequest(message, header)
-	rememberReplyTarget(message)
+	routeReplies(message, header)
 	message[mlsSenderIdentityField] = decrypted.Sender.Identity
 	message[mlsSenderFingerprintField] = decrypted.Sender.Fingerprint
 	delete(message, "ciphertext")
