@@ -14,6 +14,7 @@ var All = []laravel.Command{
 	&RelayAgentTokens{},
 	&RelayAgentRevokeToken{},
 	&RelayMessagePurge{},
+	&AgentRelaySetup{},
 	&RelayAgentEnroll{},
 	&RelayAgentCryptoRefresh{},
 	&RelayAgentProxy{},

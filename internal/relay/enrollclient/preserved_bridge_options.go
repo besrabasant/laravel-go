@@ -6,7 +6,6 @@ package enrollclient
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"app/internal/relay"
@@ -25,7 +24,7 @@ var liveSessionValueFlags = map[string]bool{"live-session-peer": true, "live-ses
 // client's MCP configuration; a missing or unreadable entry reads as none.
 var existingArgumentReaders = map[relay.AgentClient]func(home string) []string{
 	relay.ClientCodex:       func(home string) []string { return codexEntryArguments(codexConfigurationPath(home)) },
-	relay.ClientClaude:      func(home string) []string { return jsonEntryArguments(filepath.Join(home, ".claude.json")) },
+	relay.ClientClaude:      func(home string) []string { return jsonEntryArguments(claudeUserConfigPath(home)) },
 	relay.ClientAntigravity: func(home string) []string { return jsonEntryArguments(antigravityConfigurationPath(home)) },
 }
 

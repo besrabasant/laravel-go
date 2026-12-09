@@ -66,6 +66,14 @@ func (command *RelayAgentHook) Run(_ context.Context, c *console.Console) error 
 
 // answer builds the JSON for the event.
 func (command *RelayAgentHook) answer(input io.Reader) (map[string]any, error) {
+	if format, ok := hookFormats[command.client]; ok {
+		return format(command.event)
+	}
+	return command.defaultAnswer(input)
+}
+
+// defaultAnswer answers in the Antigravity-style format.
+func (command *RelayAgentHook) defaultAnswer(input io.Reader) (map[string]any, error) {
 	hook, err := command.hook()
 	if err != nil {
 		return nil, err

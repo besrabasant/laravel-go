@@ -136,16 +136,11 @@ func applyClientConfiguration(configuration clientConfiguration) (string, error)
 // agent application, keeping the live-session options of the current entry.
 func configureMCPClient(configuration clientConfiguration) error {
 	args := append(bridgeArguments(configuration), preservedLiveSessionOptions(configuration)...)
-	switch configuration.client {
-	case relay.ClientCodex:
-		return configureCodex(codexConfigurationPath(configuration.home), configuration.bridgePath, args)
-	case relay.ClientClaude:
-		return configureClaude(configuration.bridgePath, args)
-	case relay.ClientAntigravity:
-		return configureAntigravity(antigravityConfigurationPath(configuration.home), configuration.bridgePath, args)
-	default:
+	write, ok := entryWriters[configuration.client]
+	if !ok {
 		return fmt.Errorf("unsupported client %q", configuration.client)
 	}
+	return write(configuration.home, configuration.bridgePath, args)
 }
 
 // rollbackClientConfiguration restores the credential and preserves the configuration failure.

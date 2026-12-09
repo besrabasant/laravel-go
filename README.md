@@ -17,13 +17,13 @@ npm run dev
 
 The development command runs the Laravel for Go server, queue worker, Vite, and Air for Go hot reload. Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and browse the documentation at `/docs`. Agent clients connect through the self-registration flow below; do not configure the remote `/mcp` URL with a copied bearer token.
 
-Start an agent-initiated enrollment from the agent machine:
+On the machine with your agent apps, run the guided setup yourself in a terminal:
 
 ```sh
-go run . relay:agent:enroll --name "Codex" --client codex --url http://127.0.0.1:8000 --allow-experimental-pq-mls
+go run . setup
 ```
 
-Approve the displayed pairing code on the relay host with `go run . relay:enrollment:approve --code CODE`. See the served [client setup guide](docs/clients.md) for all three clients.
+It finds Claude Code, Codex and Antigravity, enrolls them under one pairing code, and turns on the recommended delivery options. Approve the code at `/relay/enrollments` on the relay (or with `go run . relay:enrollment:approve --code CODE` on the relay host). See the served [client setup guide](docs/clients.md) for the manual commands.
 
 ## Documentation
 

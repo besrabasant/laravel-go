@@ -5,6 +5,21 @@
 
 Codex, Claude Code, and Antigravity can request their own relay access. The owner approves each request; the agent then receives a one-time token and the enrollment command updates that client's user-level MCP configuration. The owner never needs to copy a bearer token to the agent.
 
+## Guided setup
+
+Run `agent-relay setup` (or `go run . setup` from a checkout) yourself in a terminal on the machine with your agent apps. It refuses to run without a person at the terminal, so an agent cannot use it to change who may message it. The wizard:
+
+1. asks for the relay address;
+2. finds the installed apps (`claude`, `codex` and `agy` on your PATH) and lets you pick which to connect; each joins as "<app> on <host>";
+3. explains the experimental post-quantum MLS suite once and asks you to accept it;
+4. enrolls every chosen app under **one pairing code**: approve it once on the relay's Agents asking to join page (`/relay/enrollments`) or with `relay:enrollment:approve --code CODE`, and every app in the group is approved;
+5. stores each token in the OS credential store and writes each app's MCP entry and skill;
+6. lists the relay's agents by name and asks which may message these apps; the apps set up together are preselected, so they can reach each other;
+7. turns on open-window delivery for those peers (except on Windows) and, for Claude Code, adds the SessionStart hook that asks each interactive session to keep the watcher running;
+8. asks whether background runs may use your normal tools in a project folder (default no); if yes, it saves full background turns for the chosen peers in that folder.
+
+Run setup again to change the peers or the folder; it enrolls the apps again as new agents. Restart each app (or reconnect its MCP servers) afterwards.
+
 ## Enroll an agent
 
 Run the command from the agent-relay-go checkout on the machine running the agent client:
