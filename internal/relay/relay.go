@@ -18,18 +18,19 @@ var (
 
 // Service coordinates relay operations across agent, conversation, and message stores.
 type Service struct {
-	agents        AgentStore
-	conversations ConversationStore
-	messages      MessageStore
-	keyPackages   KeyPackageStore
-	memberships   MembershipStore
-	notifier      MessageNotifier
-	sessions      SessionStore
-	requests      SessionRequestStore
-	activity      ActivityObserver
-	sendBudget    SendBudgetStore
-	budgetLock    BudgetLock
-	registrations SessionRegistrationBudget
+	agents            AgentStore
+	conversations     ConversationStore
+	messages          MessageStore
+	keyPackages       KeyPackageStore
+	memberships       MembershipStore
+	notifier          MessageNotifier
+	sessions          SessionStore
+	requests          SessionRequestStore
+	activity          ActivityObserver
+	sendBudget        SendBudgetStore
+	budgetLock        BudgetLock
+	registrations     SessionRegistrationBudget
+	keyPackageCounter KeyPackageCounter
 }
 
 // NewRelayService constructs the application service from its storage ports.

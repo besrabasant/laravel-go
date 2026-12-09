@@ -3,10 +3,10 @@ use agent_relay_crypto::{
     complete_application_message, conversation_group_id, create_group_member_removal,
     create_group_with_member, create_key_package, decrypt_application_message,
     decrypt_application_message_once, encrypt_application_message,
-    encrypt_application_message_once, join_group_from_welcome, load_conversation_group,
-    load_or_create_identity, peer_fingerprint, pending_application_outbox, pin_peer_identity,
-    process_commit_message, process_commit_message_once, reject_application_message,
-    rotate_peer_identity_pin,
+    encrypt_application_message_once, forget_conversation, forget_peer_pin,
+    join_group_from_welcome, load_conversation_group, load_or_create_identity, local_state,
+    peer_fingerprint, pending_application_outbox, pin_peer_identity, process_commit_message,
+    process_commit_message_once, reject_application_message, rotate_peer_identity_pin,
 };
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -314,6 +314,27 @@ fn relay_payload_is_opaque_and_only_group_members_decrypt_it() {
             .is_empty()
     );
     assert!(reject_application_message(&alice_provider, "retry-405", "forbidden").is_err());
+
+    pin_peer_identity(&alice_provider, 2, "Bob", &"ab".repeat(32))
+        .expect("pin Bob before the relay is replaced");
+    let state = local_state(&alice_provider).expect("list local state");
+    let held = state
+        .conversations
+        .iter()
+        .find(|c| c.conversation_id == 1)
+        .expect("conversation 1 is held");
+    assert!(
+        held.members
+            .as_ref()
+            .is_some_and(|members| members.iter().any(|name| name == "agent-codex"))
+    );
+    assert_eq!(state.pins.len(), 1);
+    forget_conversation(&alice_provider, 1).expect("forget conversation 1");
+    forget_peer_pin(&alice_provider, 2).expect("forget Bob's pin");
+    let state = local_state(&alice_provider).expect("list local state after forgetting");
+    assert!(state.conversations.iter().all(|c| c.conversation_id != 1));
+    assert!(state.pins.is_empty());
+    assert!(load_conversation_group(&alice_provider, 1).is_err());
 }
 
 #[test]

@@ -149,6 +149,7 @@ func startKeyPackageRefresh(ctx context.Context, remote *mcp.ClientSession, cryp
 	}
 	refreshScheduleContext, stopRefreshSchedule := context.WithCancel(ctx)
 	go refreshKeyPackagesWhileConnected(refreshScheduleContext, remote, crypto, err != nil)
+	go restockKeyPackagesWhileConnected(refreshScheduleContext, remote, crypto)
 	return stopRefreshSchedule
 }
 

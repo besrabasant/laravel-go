@@ -10,9 +10,10 @@ use agent_relay_crypto::{
     complete_peer_inspection, conversation_group_id, create_group_invitation,
     create_group_invitation_once, create_group_member_removal, create_key_package,
     decrypt_application_message, decrypt_authenticated_message_once, encrypt_application_message,
-    encrypt_application_message_once, group_member_identities, identity_fingerprint,
-    join_group_from_welcome, join_group_from_welcome_once, load_conversation_group, load_identity,
-    load_or_create_identity, load_storage_key, peer_fingerprint, pending_application_outbox,
+    encrypt_application_message_once, forget_conversation, forget_peer_pin,
+    group_member_identities, identity_fingerprint, join_group_from_welcome,
+    join_group_from_welcome_once, load_conversation_group, load_identity, load_or_create_identity,
+    load_storage_key, local_state, peer_fingerprint, pending_application_outbox,
     pending_group_invitations, pin_peer_identity, pinned_peer_identity, prepare_group_invitation,
     prepare_peer_inspection, process_commit_message_once, provision_storage_key,
     reject_application_message, rotate_agent_identity, rotate_peer_identity_pin,
@@ -97,6 +98,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("application-outbox-list") if arguments.len() == 4 => application_outbox_list_command(&arguments),
         Some("application-outbox-complete") if arguments.len() == 6 => application_outbox_complete_command(&arguments),
         Some("application-outbox-reject") if arguments.len() == 6 => application_outbox_reject_command(&arguments),
+        Some("local-state") if arguments.len() == 4 => local_state_command(&arguments),
+        Some("forget-conversation") if arguments.len() == 5 => forget_conversation_command(&arguments),
+        Some("forget-peer-pin") if arguments.len() == 5 => forget_peer_pin_command(&arguments),
         Some("message-sent-cache") if arguments.len() == 6 => sent_message_cache_command(&arguments),
         Some("message-ack") if arguments.len() == 5 => acknowledge_message_command(&arguments),
         Some("outbox-list") if arguments.len() == 4 => outbox_list_command(&arguments),
@@ -106,7 +110,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("encrypt-stdin") if arguments.len() == 6 => encrypt_stdin_command(&arguments),
         Some("decrypt-stdin") if arguments.len() == 5 => decrypt_stdin_command(&arguments),
         _ => Err(
-            "invalid command arguments; use key-package, key-package-existing, peer-pin-get, identity-rotate, identity-rotation-complete, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, encrypt-application-message-stdin, application-outbox-list, application-outbox-complete, application-outbox-reject, message-sent-cache, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
+            "invalid command arguments; use key-package, key-package-existing, peer-pin-get, identity-rotate, identity-rotation-complete, invite-stdin, join-welcome-stdin, process-commit-stdin, decrypt-message-stdin, encrypt-application-message-stdin, application-outbox-list, application-outbox-complete, application-outbox-reject, local-state, forget-conversation, forget-peer-pin, message-sent-cache, message-ack, encrypt-stdin, outbox-list, or outbox-ack"
                 .into(),
         ),
     }
@@ -393,6 +397,28 @@ fn application_outbox_reject_command(arguments: &[String]) -> Result<(), Box<dyn
     let (provider, _) = open_existing_provider(installation_id, database_path)?;
     reject_application_message(&provider, &arguments[4], &arguments[5])?;
     println!("{{\"rejected\":true}}");
+    Ok(())
+}
+
+fn local_state_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let (provider, _) = open_existing_provider(&arguments[2], Path::new(&arguments[3]))?;
+    println!("{}", serde_json::to_string(&local_state(&provider)?)?);
+    Ok(())
+}
+
+fn forget_conversation_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let conversation_id = parse_conversation_id(&arguments[4])? as i64;
+    let (provider, _) = open_existing_provider(&arguments[2], Path::new(&arguments[3]))?;
+    forget_conversation(&provider, conversation_id)?;
+    println!("{{\"forgotten\":true}}");
+    Ok(())
+}
+
+fn forget_peer_pin_command(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let agent_id = parse_agent_id(&arguments[4])? as i64;
+    let (provider, _) = open_existing_provider(&arguments[2], Path::new(&arguments[3]))?;
+    forget_peer_pin(&provider, agent_id)?;
+    println!("{{\"forgotten\":true}}");
     Ok(())
 }
 

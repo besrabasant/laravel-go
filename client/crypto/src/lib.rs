@@ -20,6 +20,7 @@ use tls_codec::{Deserialize, Serialize as TlsSerialize};
 
 mod application_outbox;
 mod groups;
+mod local_state;
 mod message_sender;
 mod outbox;
 mod receipts;
@@ -35,6 +36,9 @@ pub use groups::{
     load_conversation_group, peer_fingerprint, pending_group_invitations, pin_peer_identity,
     pinned_peer_identity, prepare_group_invitation, prepare_peer_inspection,
     rotate_peer_identity_pin,
+};
+pub use local_state::{
+    LocalConversation, LocalPeerPin, LocalState, forget_conversation, forget_peer_pin, local_state,
 };
 pub use message_sender::{AuthenticatedMessage, MessageSender};
 pub use outbox::LifecycleOutboxEntry;

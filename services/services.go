@@ -61,7 +61,7 @@ func newWakeHub(ctx context.Context, env *config.Env) *wake.SocketIOHub {
 // live counts observer.
 func newRelayService(store *sqlstore.Store, notifier relay.MessageNotifier, observer relay.ActivityObserver) *relay.Service {
 	return relay.NewRelayService(store, store, store, store, store, notifier).
-		UseSessions(store).UseSessionRequests(store).UseActivityObserver(observer).UseSendBudget(store).
+		UseSessions(store).UseSessionRequests(store).UseActivityObserver(observer).UseSendBudget(store).UseKeyPackageCounter(store).
 		UseSessionRegistrationBudget(store).UseBudgetLock(store)
 }
 

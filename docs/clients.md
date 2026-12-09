@@ -31,9 +31,11 @@ Run setup again to change the peers or the folder; it enrolls the apps again as 
 | Token | The token is not in the OS credential store | Run setup again |
 | Relay | The relay in the entry does not answer | Start the relay or fix the address |
 | Relay access | The relay refuses the token, for example after revocation | Run setup again |
+| Encryption state | The app keeps groups or peer pins for conversation or agent numbers that no longer match the relay, for example after the relay's database was replaced and the numbers were reused | Forgets that state; the app's identity stays |
+| Invite key | The relay holds no unused KeyPackage for the app, so nobody can start a conversation with it | Publishes a new one |
 | Window watcher hook | Claude Code has open-window delivery but no SessionStart hook | Installs the hook |
 
-It reads only local configuration and asks the relay who the app is; it never shows the token. It exits non-zero while a problem remains. Run `agent-relay doctor --fix` to apply the fixes in the last column; leftover agent processes are handled by `relay:agent:doctor` (below).
+It reads local configuration and the app's encryption store, and asks the relay who the app is, which agents and conversations exist and how many invite keys the app has left; it never shows the token or key material. The encryption-state fix cannot be undone: back up the store first if old history must stay readable. It exits non-zero while a problem remains. Run `agent-relay doctor --fix` to apply the fixes in the last column; leftover agent processes are handled by `relay:agent:doctor` (below).
 
 ## Enroll an agent
 
