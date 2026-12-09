@@ -44,7 +44,8 @@ func (releases GitHubReleases) Tagged(ctx context.Context, version selfupdate.Ve
 func (releases GitHubReleases) read(ctx context.Context, url string) (selfupdate.Release, error) {
 	body, err := releases.Download.Fetch(ctx, url)
 	if errors.Is(err, ErrNotFound) {
-		return selfupdate.Release{}, errors.New("no such Agent Relay release is published at github.com/" + releases.Repository)
+		return selfupdate.Release{}, errors.New("no such Agent Relay release is published at github.com/" + releases.Repository +
+			" (pre-releases are installed only by name, for example --version 1.2.0-rc.1)")
 	}
 	if err != nil {
 		return selfupdate.Release{}, fmt.Errorf("find the release: %w", err)

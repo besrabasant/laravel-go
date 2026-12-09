@@ -89,7 +89,7 @@ func (command *AgentRelayUpdate) pinned() (*selfupdate.Version, error) {
 // reportPlan says whether an update is available.
 func reportPlan(c *console.Console, plan selfupdate.Plan) {
 	if plan.UpToDate {
-		c.Successf("Agent Relay %s is the newest release.", plan.Current)
+		c.Successf("Agent Relay %s is installed; there is nothing newer to install.", plan.Current)
 		return
 	}
 	c.Infof("Agent Relay %s is available (this is %s). Run agent-relay update to install it.", plan.Target.Version, plan.Current)

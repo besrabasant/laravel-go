@@ -45,8 +45,21 @@ func (updater *Updater) Check(ctx context.Context, pinned *Version) (Plan, error
 	if _, ok := release.Assets[plan.Archive]; !ok {
 		return plan, ErrNoBuildForPlatform
 	}
-	plan.UpToDate = pinned == nil && !updater.behind(release.Version)
+	plan.UpToDate = updater.has(release.Version, pinned != nil)
 	return plan, nil
+}
+
+// has reports whether the running build needs no change: the pinned
+// version is the running one, or nothing newer is published.
+func (updater *Updater) has(target Version, pinned bool) bool {
+	current, err := ParseVersion(updater.current)
+	if err != nil {
+		return false
+	}
+	if pinned {
+		return current.String() == target.String()
+	}
+	return !target.Newer(current)
 }
 
 // find is the pinned or latest release.
@@ -55,13 +68,6 @@ func (updater *Updater) find(ctx context.Context, pinned *Version) (Release, err
 		return updater.releases.Tagged(ctx, *pinned)
 	}
 	return updater.releases.Latest(ctx)
-}
-
-// behind reports whether the running build is older than latest; a
-// source build is always behind a release.
-func (updater *Updater) behind(latest Version) bool {
-	current, err := ParseVersion(updater.current)
-	return err != nil || latest.Newer(current)
 }
 
 // Apply downloads, verifies and installs the planned archive, returning

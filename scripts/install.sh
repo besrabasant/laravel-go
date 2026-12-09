@@ -46,7 +46,7 @@ latest_version() {
         fail "could not reach GitHub"
     case "$final_url" in
         */tag/v*) echo "${final_url##*/tag/v}" ;;
-        *) fail "no Agent Relay release is published at github.com/$repository yet" ;;
+        *) fail "no Agent Relay release is published at github.com/$repository yet (to install a pre-release, set AGENT_RELAY_VERSION, for example AGENT_RELAY_VERSION=1.2.0-rc.1)" ;;
     esac
 }
 

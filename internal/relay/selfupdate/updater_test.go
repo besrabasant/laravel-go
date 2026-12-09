@@ -101,3 +101,12 @@ func TestVersionsOrderPrereleasesFirst(t *testing.T) {
 		t.Fatal("accepted 1.2")
 	}
 }
+
+// TestPinningTheRunningVersionChangesNothing reports it as installed.
+func TestPinningTheRunningVersionChangesNothing(t *testing.T) {
+	host := newFakeHost(t)
+	pinned, _ := ParseVersion("1.2.0")
+	if plan, err := host.updater("1.2.0").Check(context.Background(), &pinned); err != nil || !plan.UpToDate {
+		t.Fatalf("plan %+v, err %v", plan, err)
+	}
+}
