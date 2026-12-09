@@ -8,8 +8,11 @@ import { SVGRenderer } from 'echarts/renderers';
 import type { EChartsCoreOption } from 'echarts/core';
 import ReactECharts from 'echarts-for-react/lib/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { projectionTransform } from './chartProjection';
 import { GraphViewportControls } from './GraphViewportControls';
 import type { Agent, Conversation, RelayMessage } from './types';
+import { useChartProjection } from './useChartProjection';
+import { useFullscreen } from './useFullscreen';
 import { useGraphViewport } from './useGraphViewport';
 
 // SVG keeps the graph sharp when the view is zoomed with a CSS transform.
@@ -48,21 +51,31 @@ export function AgentTopology({
     useEffect(() => observeTopologySize(container, setSize), []);
     useEffect(() => observeMotionPreference(setReducedMotion), []);
     const viewport = useGraphViewport(container);
+    const fullscreen = useFullscreen(container);
+    const { projection, chartEvents } = useChartProjection();
     const option = useMemo(() => createTopologyOption(agents, conversations, size), [agents, conversations, size]);
     const flows = useMemo(() => createAnimatedFlows(agents, messages, size), [agents, messages, size]);
     return (
         <div
             ref={container}
-            className="relative h-[430px] w-full cursor-grab touch-none overflow-hidden active:cursor-grabbing"
+            className={`${fullscreen.windowed ? 'fixed inset-0 z-50 h-screen bg-slate-950' : 'relative h-[430px]'} w-full cursor-grab touch-none overflow-hidden active:cursor-grabbing [&:fullscreen]:h-screen [&:fullscreen]:bg-slate-950`}
             {...viewport.panHandlers}
         >
             <div className="absolute inset-0 origin-top-left" style={{ transform: viewport.transform }}>
-                {!reducedMotion && <FlowOverlay flows={flows} size={size} />}
+                {!reducedMotion && (
+                    <div
+                        className="pointer-events-none absolute inset-0 origin-top-left"
+                        style={{ transform: projectionTransform(projection) }}
+                    >
+                        <FlowOverlay flows={flows} size={size} />
+                    </div>
+                )}
                 <ReactECharts
                     echarts={echarts}
                     option={option}
                     style={{ height: '100%', position: 'relative', width: '100%', zIndex: 1 }}
                     opts={{ renderer: 'svg' }}
+                    onEvents={chartEvents}
                 />
             </div>
             <GraphViewportControls
@@ -70,6 +83,7 @@ export function AgentTopology({
                 onZoomIn={viewport.zoomIn}
                 onZoomOut={viewport.zoomOut}
                 onReset={viewport.reset}
+                fullscreen={fullscreen}
             />
         </div>
     );
