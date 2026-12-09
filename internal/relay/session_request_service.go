@@ -20,11 +20,11 @@ func (s *Service) OpenSessionRequest(ctx context.Context, agentID, sessionID, qu
 	if err != nil {
 		return SessionRequest{}, err
 	}
-	question, err := s.askable(ctx, agentID, sessionID, questionMessageID)
-	if err != nil {
-		return SessionRequest{}, err
-	}
-	opened, err := s.openFor(ctx, question, correlationID, expiresIn)
+	var opened SessionRequest
+	err = s.underBudgetLock(ctx, agentID, func(ctx context.Context) (err error) {
+		opened, err = s.openWithinBudget(ctx, agentID, sessionID, questionMessageID, correlationID, expiresIn)
+		return err
+	})
 	if err != nil {
 		return SessionRequest{}, err
 	}
@@ -40,6 +40,16 @@ func (s *Service) askable(ctx context.Context, agentID, sessionID, questionMessa
 		return RoutedMessage{}, errorOr(err, fmt.Errorf("%w: the question must target one session", ErrInvalid))
 	}
 	return question, s.withinAskBudget(ctx, question)
+}
+
+// openWithinBudget opens the request for a question the session sent,
+// within its asking budget.
+func (s *Service) openWithinBudget(ctx context.Context, agentID, sessionID, questionMessageID int64, correlationID string, expiresIn time.Duration) (SessionRequest, error) {
+	question, err := s.askable(ctx, agentID, sessionID, questionMessageID)
+	if err != nil {
+		return SessionRequest{}, err
+	}
+	return s.openFor(ctx, question, correlationID, expiresIn)
 }
 
 // requestFor returns the open request the caller session must answer for

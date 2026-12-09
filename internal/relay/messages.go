@@ -41,18 +41,29 @@ func encryptedMessage(ciphertext string) (Message, error) {
 // notice; neither can turn a stored message into a failed send.
 func (s *Service) send(ctx context.Context, senderID, conversationID int64, key string, message Message) (Message, error) {
 	outbound := outgoing(senderID, conversationID, key, message)
-	if err := s.sendable(ctx, outbound); err != nil {
-		return Message{}, err
-	}
-	recipients, err := s.conversations.Recipients(ctx, conversationID, senderID)
-	if err != nil {
-		return Message{}, err
-	}
-	stored, err := s.messages.Send(ctx, outbound, recipients)
+	var stored Message
+	var recipients []int64
+	err := s.underBudgetLock(ctx, senderID, func(ctx context.Context) (err error) {
+		stored, recipients, err = s.store(ctx, outbound)
+		return err
+	})
 	if err == nil {
 		s.announceSend(ctx, recipients)
 	}
 	return stored, err
+}
+
+// store saves an accepted message for every recipient of its conversation.
+func (s *Service) store(ctx context.Context, message Message) (Message, []int64, error) {
+	if err := s.sendable(ctx, message); err != nil {
+		return Message{}, nil, err
+	}
+	recipients, err := s.conversations.Recipients(ctx, message.ConversationID, message.SenderID)
+	if err != nil {
+		return Message{}, nil, err
+	}
+	stored, err := s.messages.Send(ctx, message, recipients)
+	return stored, recipients, err
 }
 
 // sendable accepts an opaque MLS envelope from a member, within its

@@ -28,6 +28,8 @@ type Service struct {
 	requests      SessionRequestStore
 	activity      ActivityObserver
 	sendBudget    SendBudgetStore
+	budgetLock    BudgetLock
+	registrations SessionRegistrationBudget
 }
 
 // NewRelayService constructs the application service from its storage ports.

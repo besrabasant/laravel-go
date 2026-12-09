@@ -72,8 +72,20 @@ func (s *Service) RegisterSession(ctx context.Context, agentID int64, providerKe
 	if err != nil {
 		return IssuedSession{}, err
 	}
-	session, err := s.sessions.RegisterSession(ctx, agentID, providerKey, name, client, hash)
+	var session Session
+	err = s.underBudgetLock(ctx, agentID, func(ctx context.Context) (err error) {
+		session, err = s.storeSession(ctx, agentID, providerKey, name, client, hash)
+		return err
+	})
 	return IssuedSession{Session: session, Secret: secret}, err
+}
+
+// storeSession saves the registration within the agent's new-session budget.
+func (s *Service) storeSession(ctx context.Context, agentID int64, providerKey, name, client, hash string) (Session, error) {
+	if err := s.withinRegistrationBudget(ctx, agentID, providerKey); err != nil {
+		return Session{}, err
+	}
+	return s.sessions.RegisterSession(ctx, agentID, providerKey, name, client, hash)
 }
 
 // AuthenticateSession checks that the secret proves sessionID, a live

@@ -32,4 +32,9 @@ func (*Store) SentSince(ctx context.Context, origin relay.SendOrigin, since time
 	return query.WhereNull("sender_session_id").Count(ctx)
 }
 
+// AgentSentSince counts all of the agent's messages created at or after since.
+func (*Store) AgentSentSince(ctx context.Context, agentID int64, since time.Time) (int, error) {
+	return db.Table("relay_messages").WhereEq("sender_id", agentID).Where("created_at", ">=", since).Count(ctx)
+}
+
 var _ relay.SendBudgetStore = (*Store)(nil)
