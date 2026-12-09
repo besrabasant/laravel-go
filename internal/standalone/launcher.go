@@ -16,15 +16,33 @@ import (
 	"app/internal/webassets"
 )
 
-// Applies reports whether this start uses the standalone data folder: it
-// runs outside a source checkout, with no .env in the working folder and no
-// APP_KEY in the environment (as a deployment with its own configuration
-// has).
-func Applies() bool {
-	_, inCheckout := os.Stat(filepath.Join(config.Root(), "go.mod"))
-	_, hasEnv := os.Stat(".env")
-	_, hasKey := os.LookupEnv("APP_KEY")
-	return inCheckout != nil && hasEnv != nil && !hasKey
+// startPlace describes where the binary was started.
+type startPlace struct {
+	inCheckout bool // inside the relay's source checkout
+	hasEnvFile bool // the working folder has a .env
+	hasAppKey  bool // APP_KEY is set in the environment
+}
+
+// Applies reports whether the command in args uses the standalone data
+// folder; see [usesDataFolder].
+func Applies(args []string) bool {
+	_, checkout := os.Stat(filepath.Join(config.Root(), "go.mod"))
+	_, envFile := os.Stat(".env")
+	_, appKey := os.LookupEnv("APP_KEY")
+	place := startPlace{inCheckout: checkout == nil, hasEnvFile: envFile == nil, hasAppKey: appKey}
+	return usesDataFolder(place, args)
+}
+
+// usesDataFolder is true outside a source checkout with no APP_KEY set (as a
+// deployment with its own configuration has), unless the working folder has
+// a .env for a server command. An agent-side command ignores a .env in the
+// working folder: it is the project the agent was opened in, such as another
+// Laravel application, not the relay's configuration.
+func usesDataFolder(place startPlace, args []string) bool {
+	if place.inCheckout || place.hasAppKey {
+		return false
+	}
+	return !place.hasEnvFile || ClientCommand(args)
 }
 
 // Serving reports whether args start the server.
@@ -46,7 +64,7 @@ func Run(options laravel.Options, args []string) error {
 	if err := useFolder(directory); err != nil {
 		return err
 	}
-	return runApp(options, Serving(args))
+	return runApp(options, directory, Serving(args))
 }
 
 // useFolder loads the folder's .env and makes it the base path, when it
@@ -61,9 +79,11 @@ func useFolder(directory string) error {
 	return os.Setenv("APP_BASE_PATH", directory)
 }
 
-// runApp builds the application, migrates when serving, then runs the
-// command line.
-func runApp(options laravel.Options, serving bool) error {
+// runApp builds the application from the process environment and the data
+// folder's .env, never a .env in the working folder, migrates when serving,
+// then runs the command line.
+func runApp(options laravel.Options, directory string, serving bool) error {
+	options.Env = config.ReadEnv(directory)
 	app, err := laravel.New(options)
 	if err != nil {
 		return err
