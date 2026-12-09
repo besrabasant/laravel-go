@@ -99,6 +99,9 @@ type ProviderSessionGuard interface {
 // open-session-first ports (Background, FullLauncher, ConversationLocks,
 // Notes); leaving those nil keeps the behaviour from before they existed.
 type ReplyDeliveryPorts struct {
+	// RateLimits are the per-peer hourly budgets; the zero value keeps the
+	// defaults. It is settings, not a port.
+	RateLimits   PeerRateLimits
 	Inbox        RelayInbox
 	Reachability RelayReachability
 	Launcher     ReplyTurnLauncher

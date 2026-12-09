@@ -126,6 +126,7 @@ func (systemClock) Now() time.Time { return time.Now() }
 func newAutonomousReplyDelivery(session *mcp.ClientSession, bridge autonomousBridge, files autonomousWatcherFiles) (*replydelivery.ReplyDelivery, error) {
 	listing := inboxListingFor(bridge)
 	ports := replydelivery.ReplyDeliveryPorts{
+		RateLimits:   bridge.rateLimits,
 		Inbox:        newSecureRelayInbox(session, listing),
 		Reachability: newChildBridgeProbe(newChildBridgeCommand(bridge)),
 		Launcher:     newProviderTurnLauncher(bridge),

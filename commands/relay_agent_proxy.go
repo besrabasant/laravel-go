@@ -33,6 +33,7 @@ type RelayAgentProxy struct {
 	livePeers replydelivery.PeerAllowlist
 	// liveClaimTimeout is how long an offered message may stay unacknowledged.
 	liveClaimTimeout time.Duration
+	testRateLimits   bool
 	// onlyConversation limits a reply-turn child bridge to one relay
 	// conversation; the bridge refuses it outside such a child.
 	onlyConversation int64
@@ -59,6 +60,7 @@ func (command *RelayAgentProxy) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&command.liveSessionDelivery, "live-session-delivery", false, "Offer relay messages from the peers named at registration to the registered open session first (Claude channel; Codex app-server is EXPERIMENTAL; desktop notification); see docs/security.md before enabling")
 	flags.Func("live-session-peer", "Relay agent ID whose messages may be pushed into the session that started this bridge; repeat for each peer. With --live-session-delivery the bridge registers its own session at start and clears it at exit", command.addLivePeer)
 	flags.DurationVar(&command.liveClaimTimeout, "live-session-claim-timeout", replydelivery.DefaultLiveClaimTimeout, "How long a message offered to the open session may stay unacknowledged before a background turn answers it")
+	flags.BoolVar(&command.testRateLimits, "test-rate-limits", false, "Testing only: allow 100 instead of 10 live offers and background turns per peer per hour")
 	flags.Int64Var(&command.onlyConversation, mcpproxy.OnlyConversationFlag, 0, "Internal: limit a reply-turn child bridge to one relay conversation")
 	flags.Int64Var(&command.onlyPeer, mcpproxy.OnlyPeerFlag, 0, "Internal: the sender a reply-turn child bridge answers")
 }
@@ -90,6 +92,7 @@ func (command *RelayAgentProxy) bridgeOptions() mcpproxy.SecureBridgeOptions {
 		LiveSessionDelivery:     command.liveSessionDelivery,
 		LivePeers:               command.livePeers,
 		LiveClaimTimeout:        command.liveClaimTimeout,
+		TestRateLimits:          command.testRateLimits,
 		OnlyConversation:        replydelivery.ConversationID(command.onlyConversation),
 		OnlyPeer:                replydelivery.PeerID(command.onlyPeer),
 	}

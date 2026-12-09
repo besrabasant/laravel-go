@@ -52,6 +52,8 @@ type autonomousBridge struct {
 	// liveClaimTimeout is how long an offered message may stay
 	// unacknowledged; zero selects the core default.
 	liveClaimTimeout time.Duration
+	// rateLimits are the delivery core's per-peer hourly budgets.
+	rateLimits replydelivery.PeerRateLimits
 	// roster supplies the sender pins that prove the MLS sender of forks
 	// and live pushes and label the pushes.
 	roster      groupRoster

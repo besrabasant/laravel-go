@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"app/internal/relay"
+	"app/internal/relay/replydelivery"
 )
 
 type bearerTransport struct {
@@ -129,7 +130,17 @@ func newWatcherBridge(relayURL, token string, client relay.AgentClient, crypto C
 		allowExperimentalPQMLS: crypto.AllowExperimentalPQMLS, replyFromWorkingSession: options.ReplyFromWorkingSession,
 		membership:          newLocalDirectConversation(crypto, crypto.AgentIdentity),
 		liveSessionDelivery: options.LiveSessionDelivery, liveClaimTimeout: options.LiveClaimTimeout, roster: crypto,
+		rateLimits: options.rateLimits(),
 	}
+}
+
+// rateLimits selects the delivery budgets: the test budgets only when
+// --test-rate-limits was given, the defaults otherwise.
+func (options SecureBridgeOptions) rateLimits() replydelivery.PeerRateLimits {
+	if options.TestRateLimits {
+		return replydelivery.TestPeerRateLimits()
+	}
+	return replydelivery.PeerRateLimits{}
 }
 
 // runSecureBridgeLifetime cancels every bridge-owned worker when the MCP session ends.

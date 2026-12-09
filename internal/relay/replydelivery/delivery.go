@@ -42,10 +42,11 @@ func NewReplyDelivery(ports ReplyDeliveryPorts) (*ReplyDelivery, error) {
 	if schedule == nil {
 		schedule = DeliverySchedule{}
 	}
+	limits := ports.RateLimits.effective()
 	return &ReplyDelivery{
 		ports: ports, schedule: schedule,
-		forkBudget: newPeerRateLimiter(MaxForkedTurnsPerPeerPerHour), liveBudget: newPeerRateLimiter(MaxLiveOffersPerPeerPerHour),
-		fullBudget: newPeerRateLimiter(MaxFullTurnsPerPeerPerHour),
+		forkBudget: newPeerRateLimiter(limits.ForkedTurns), liveBudget: newPeerRateLimiter(limits.LiveOffers),
+		fullBudget: newPeerRateLimiter(limits.FullTurns),
 	}, nil
 }
 
