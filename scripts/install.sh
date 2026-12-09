@@ -6,8 +6,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/besrabasant/laravel-go/0.x/scripts/install.sh | sh
 # It downloads this platform's archive, checks it against the release's
 # SHA256SUMS, and puts agent-relay and its MLS helper in ~/.local/bin.
+# When a person is at the terminal it then runs agent-relay setup.
 # Optional: AGENT_RELAY_VERSION=1.2.0 pins a release; AGENT_RELAY_BIN_DIR
-# changes the folder.
+# changes the folder; AGENT_RELAY_NO_SETUP=1 skips the setup step.
 
 set -eu
 
@@ -92,7 +93,23 @@ main() {
         *":$bin_dir:"*) ;;
         *) printf 'Add %s to your PATH to run agent-relay by name.\n' "$bin_dir" ;;
     esac
-    printf 'Next, run: agent-relay setup\n'
+    run_setup
+}
+
+# has_terminal reports whether a person can answer questions: output goes
+# to a terminal and the controlling terminal opens (stdin may be curl's pipe).
+has_terminal() {
+    [ -t 1 ] && [ -r /dev/tty ] && (: </dev/tty) 2>/dev/null
+}
+
+run_setup() {
+    if [ -n "${AGENT_RELAY_NO_SETUP:-}" ] || ! has_terminal; then
+        printf 'Next, run: agent-relay setup\n'
+        return
+    fi
+    printf 'Starting agent-relay setup.\n'
+    "$bin_dir/agent-relay" setup </dev/tty ||
+        printf 'Setup did not finish. Run it again with: agent-relay setup\n'
 }
 
 main "$@"
