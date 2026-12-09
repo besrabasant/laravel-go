@@ -2,14 +2,17 @@
 // Version: 1.0.0
 
 // Package bridgeupgrade moves a running MCP bridge onto a newly installed
-// binary without the agent reconnecting: the old process starts the new
-// binary as its child, replays the session's MCP handshake to it, and then
-// forwards every message between the agent and the child.
+// binary without the agent reconnecting. On Linux the bridge replaces its
+// own process image ([InPlaceUpgrade]): the new image keeps the PID and the
+// agent's stdin and stdout ([StdioTransport]), replays the saved handshake
+// into its own server and reads the input the old image had not processed.
+// Where that is not possible the old process starts the new binary as its
+// child, replays the handshake to it and then forwards every message
+// between the agent and the child ([Connection.HandOver]).
 package bridgeupgrade
 
 import (
 	"context"
-	"errors"
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -22,16 +25,14 @@ import (
 // to the child.
 type Connection struct {
 	mcp.Connection
-	mu          sync.Mutex
-	pending     pendingRequests
-	initialize  *jsonrpc.Request
-	initialized *jsonrpc.Request
-	child       mcp.Connection
+	session *sessionTracker
+	mu      sync.Mutex
+	child   mcp.Connection
 }
 
 // NewConnection wraps base.
 func NewConnection(base mcp.Connection) *Connection {
-	return &Connection{Connection: base, pending: pendingRequests{}}
+	return &Connection{Connection: base, session: newSessionTracker()}
 }
 
 // Read returns the agent's next message for the local server, or forwards
@@ -44,7 +45,7 @@ func (conn *Connection) Read(ctx context.Context) (jsonrpc.Message, error) {
 		}
 		child := conn.handedTo()
 		if child == nil {
-			conn.observe(message)
+			conn.session.received(message)
 			return message, nil
 		}
 		if err := child.Write(ctx, message); err != nil {
@@ -55,12 +56,12 @@ func (conn *Connection) Read(ctx context.Context) (jsonrpc.Message, error) {
 
 // Write sends the local server's message to the agent.
 func (conn *Connection) Write(ctx context.Context, message jsonrpc.Message) error {
-	if response, ok := message.(*jsonrpc.Response); ok {
-		conn.mu.Lock()
-		conn.pending.answered(response)
-		conn.mu.Unlock()
+	conn.session.beforeSend(message)
+	if err := conn.Connection.Write(ctx, message); err != nil {
+		return err
 	}
-	return conn.Connection.Write(ctx, message)
+	conn.session.afterSend(message)
+	return nil
 }
 
 // Close closes the agent's connection and the child's.
@@ -71,29 +72,10 @@ func (conn *Connection) Close() error {
 	return conn.Connection.Close()
 }
 
-// Idle reports whether the handshake is done, no request waits for an
-// answer, and the connection was not handed over yet.
+// Idle reports whether no request waits for an answer and the connection
+// was not handed over yet.
 func (conn *Connection) Idle() bool {
-	conn.mu.Lock()
-	defer conn.mu.Unlock()
-	return conn.initialize != nil && len(conn.pending) == 0 && conn.child == nil
-}
-
-// observe records the handshake and counts requests that need an answer.
-func (conn *Connection) observe(message jsonrpc.Message) {
-	request, ok := message.(*jsonrpc.Request)
-	if !ok {
-		return
-	}
-	conn.mu.Lock()
-	defer conn.mu.Unlock()
-	switch {
-	case request.Method == "initialize":
-		conn.initialize = request
-	case request.Method == "notifications/initialized":
-		conn.initialized = request
-	}
-	conn.pending.observe(request)
+	return conn.session.idle() && conn.handedTo() == nil
 }
 
 // handedTo returns the child once the connection was handed over.
@@ -102,6 +84,3 @@ func (conn *Connection) handedTo() mcp.Connection {
 	defer conn.mu.Unlock()
 	return conn.child
 }
-
-// errNoHandshake refuses a handover before the agent initialized.
-var errNoHandshake = errors.New("the agent has not initialized the MCP session yet")
