@@ -29,6 +29,7 @@ type Summary struct {
 func summary(apps configuredApps, answers choices, checked []checkedApp) Summary {
 	done := append(connectionLines(apps), deliveryLines(answers)...)
 	passed, problems := healthLines(checked)
+	problems = append(skippedLines(apps.skipped), problems...)
 	return Summary{Done: append(done, passed...), Problems: problems, Next: reloadLine(apps.all())}
 }
 
@@ -69,8 +70,22 @@ func healthLines(checked []checkedApp) (passed, problems []string) {
 	return passed, problems
 }
 
-// reloadLine names every configured app and how it loads its settings.
+// skippedLines say which apps were left untouched and what to do.
+func skippedLines(skipped []Unchecked) []string {
+	lines := make([]string, 0, len(skipped))
+	for _, one := range skipped {
+		lines = append(lines, one.Client.Label+" is set up for this relay but could not be checked: "+one.Reason+
+			". Run agent-relay doctor, then setup again; nothing was changed for it.")
+	}
+	return lines
+}
+
+// reloadLine names every configured app and how it loads its settings;
+// "" when no app was configured.
 func reloadLine(all []Installed) string {
+	if len(all) == 0 {
+		return ""
+	}
 	steps := make([]string, 0, len(all))
 	for _, one := range all {
 		steps = append(steps, reloadAdvice[one.Client.Kind])

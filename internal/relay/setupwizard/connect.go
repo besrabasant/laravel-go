@@ -9,10 +9,12 @@ import (
 )
 
 // configuredApps are the chosen apps sorted by what one run does with
-// them: kept because already connected, or enrolled now.
+// them: kept because already connected, enrolled now, or skipped because
+// they are set up for this relay but could not be checked.
 type configuredApps struct {
 	kept     []Connection
 	enrolled []Installed
+	skipped  []Unchecked
 }
 
 // all is every app the run configures, kept ones first.
@@ -24,16 +26,17 @@ func (apps configuredApps) all() []Installed {
 	return append(all, apps.enrolled...)
 }
 
-// toEnroll is the clients not kept.
+// toEnroll is the clients neither kept nor skipped.
 func (apps configuredApps) toEnroll(clients []Client) []Client {
 	return slices.DeleteFunc(slices.Clone(clients), func(client Client) bool {
-		return slices.ContainsFunc(apps.kept, func(one Connection) bool { return one.Client.Kind == client.Kind })
+		kept := slices.ContainsFunc(apps.kept, func(one Connection) bool { return one.Client.Kind == client.Kind })
+		return kept || slices.ContainsFunc(apps.skipped, func(one Unchecked) bool { return one.Client.Kind == client.Kind })
 	})
 }
 
-// connect keeps the connected apps and enrolls the rest under one code;
-// with nothing to enroll no code is shown. An app ticked for reconnecting
-// is enrolled either way.
+// connect keeps the connected apps, skips the ones that could not be
+// checked, and enrolls the rest under one code; with nothing to enroll no
+// code is shown. An app ticked for reconnecting is enrolled either way.
 func (wizard *Wizard) connect(ctx context.Context, relayURL string, clients []Client) (configuredApps, error) {
 	found, err := wizard.connections.Connected(ctx, relayURL, clients)
 	if err != nil {
@@ -43,12 +46,12 @@ func (wizard *Wizard) connect(ctx context.Context, relayURL string, clients []Cl
 	if err != nil {
 		return configuredApps{}, err
 	}
-	apps := configuredApps{kept: notTicked(found.Connected, again, Connection.client)}
+	apps := configuredApps{kept: notTicked(found.Connected, again, Connection.client), skipped: notTicked(found.Unchecked, again, Unchecked.client)}
 	apps.enrolled, err = wizard.enrollNew(ctx, relayURL, apps.toEnroll(clients))
 	return apps, err
 }
 
-// askReconnect asks only when some app is connected.
+// askReconnect asks only when some app is set up for this relay.
 func (wizard *Wizard) askReconnect(ctx context.Context, found Found) ([]Client, error) {
 	if found.Empty() {
 		return nil, nil
@@ -83,6 +86,9 @@ func (wizard *Wizard) installAll(ctx context.Context, relayURL string, enrolled 
 
 // client is the connected app's client.
 func (connection Connection) client() Client { return connection.Client }
+
+// client is the unchecked app's client.
+func (unchecked Unchecked) client() Client { return unchecked.Client }
 
 // notTicked keeps the apps whose client was not ticked in again.
 func notTicked[App any](apps []App, again []Client, clientOf func(App) Client) []App {

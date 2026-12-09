@@ -61,10 +61,11 @@ func (prompt terminalPrompter) AwaitApproval(code, approveURL string) {
 	prompt.c.Line("Waiting for approval (up to 15 minutes; Ctrl+C cancels)...")
 }
 
-// Reconnect asks which connected apps to enroll again as new agents; none
-// is ticked, because a new agent gets a new ID its peers must add again.
+// Reconnect asks which apps set up for this relay to enroll again as new
+// agents; none is ticked, because a new agent gets a new ID its peers
+// must add again.
 func (prompt terminalPrompter) Reconnect(ctx context.Context, found setupwizard.Found) ([]setupwizard.Client, error) {
-	chosen := make([]relay.AgentClient, 0, len(found.Connected))
+	chosen := make([]relay.AgentClient, 0, len(found.Connected)+len(found.Unchecked))
 	err := runSetupForm(ctx, reconnectSelectionField(found, &chosen))
 	return selectedClients(foundClients(found), chosen), err
 }
@@ -104,7 +105,9 @@ func (prompt terminalPrompter) Done(summary setupwizard.Summary) {
 	for _, problem := range summary.Problems {
 		prompt.c.Warn(problem)
 	}
-	prompt.c.Info(summary.Next)
+	if summary.Next != "" {
+		prompt.c.Info(summary.Next)
+	}
 }
 
 // runSetupForm shows one form on the terminal and waits for it to be submitted.

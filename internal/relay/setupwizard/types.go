@@ -33,14 +33,22 @@ type Connection struct {
 	Current DeliveryPlan
 }
 
-// Found is what [Connections] found among the chosen apps; an app not
-// listed is not connected to this relay on this machine.
-type Found struct {
-	Connected []Connection
+// Unchecked is a chosen app set up for this relay whose connection could
+// not be checked (missing token, relay unreachable, unreadable settings).
+type Unchecked struct {
+	Client Client
+	Reason string
 }
 
-// Empty reports whether no chosen app is connected to this relay here.
-func (found Found) Empty() bool { return len(found.Connected) == 0 }
+// Found is what [Connections] found among the chosen apps; an app in
+// neither list is not set up for this relay on this machine.
+type Found struct {
+	Connected []Connection
+	Unchecked []Unchecked
+}
+
+// Empty reports whether no chosen app is set up for this relay here.
+func (found Found) Empty() bool { return len(found.Connected) == 0 && len(found.Unchecked) == 0 }
 
 // Agent is one agent registered on the relay.
 type Agent struct {

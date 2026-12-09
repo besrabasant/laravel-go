@@ -5,6 +5,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -14,16 +15,26 @@ import (
 	"app/internal/relay/setupwizard"
 )
 
-// localConnections (adapter) finds the chosen apps connected to a relay on
-// this machine: a registered installation, an entry for the same relay, a
-// stored token the relay answers who_am_i with, and readable settings.
+// errTokenMissing explains an app whose token is not stored.
+var errTokenMissing = errors.New("its token is not in the OS credential store")
+
+// localConnections (adapter) sorts the chosen apps: not set up for this
+// relay here (no registered installation, or an entry for another relay),
+// connected (a stored token the relay answers who_am_i with), or set up
+// for this relay but not checkable.
 type localConnections struct{}
 
-// Connected returns the connected apps under their relay names.
+// Connected returns the connected apps under their relay names and the
+// apps that could not be checked, with the reason.
 func (localConnections) Connected(ctx context.Context, relayURL string, clients []setupwizard.Client) (setupwizard.Found, error) {
 	var found setupwizard.Found
 	for _, client := range clients {
-		if connection, setUp, err := lookUpConnection(ctx, relayURL, client); setUp && err == nil {
+		connection, setUp, err := lookUpConnection(ctx, relayURL, client)
+		switch {
+		case !setUp:
+		case err != nil:
+			found.Unchecked = append(found.Unchecked, setupwizard.Unchecked{Client: client, Reason: err.Error()})
+		default:
 			found.Connected = append(found.Connected, connection)
 		}
 	}
@@ -46,7 +57,7 @@ func lookUpConnection(ctx context.Context, relayURL string, client setupwizard.C
 func checkedConnection(ctx context.Context, relayURL string, client setupwizard.Client, installationID string) (setupwizard.Connection, error) {
 	token, err := enrollclient.LoadToken(enrollclient.SystemCredentialStore{}, installationID)
 	if err != nil {
-		return setupwizard.Connection{}, err
+		return setupwizard.Connection{}, errTokenMissing
 	}
 	self, err := agentOfToken(ctx, relayURL, token)
 	if err != nil {

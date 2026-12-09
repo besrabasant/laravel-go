@@ -15,8 +15,8 @@ type Prompter interface {
 	RelayURL(ctx context.Context, suggested string) (string, error)
 	Clients(ctx context.Context, found []Client) ([]Client, error)
 	AcceptDraftMLS(ctx context.Context) (bool, error)
-	// Reconnect asks which connected apps to enroll again as new agents
-	// anyway; none is the default.
+	// Reconnect asks which apps set up for this relay (connected or not
+	// checkable) to enroll again as new agents anyway; none is the default.
 	Reconnect(ctx context.Context, found Found) ([]Client, error)
 	// AwaitApproval shows the code; approveURL is "" when no page opens.
 	AwaitApproval(code, approveURL string)
@@ -38,7 +38,7 @@ type Detector interface {
 // Connections (port) finds which of the chosen clients are already
 // connected to this relay on this machine (an installation, a stored token
 // the relay still accepts, the agent it belongs to and its current
-// delivery).
+// delivery), and which are set up for this relay but could not be checked.
 type Connections interface {
 	Connected(ctx context.Context, relayURL string, clients []Client) (Found, error)
 }

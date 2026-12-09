@@ -18,6 +18,10 @@ type checkedApp struct {
 // in one write each, checks every app and shows the summary.
 func (wizard *Wizard) turnOnDefaults(ctx context.Context, relayURL string, apps configuredApps) error {
 	all := apps.all()
+	if len(all) == 0 {
+		wizard.prompt.Done(summary(apps, choices{}, nil))
+		return nil
+	}
 	answers, err := wizard.askChoices(ctx, relayURL, apps)
 	if err != nil {
 		return err

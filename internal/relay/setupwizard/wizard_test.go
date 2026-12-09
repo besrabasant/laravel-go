@@ -101,6 +101,26 @@ func TestAConnectedAppKeepsItsDeliveryWhenDefaultsAreAccepted(t *testing.T) {
 	}
 }
 
+// TestAnAppThatCouldNotBeCheckedIsLeftAlone skips it with a problem line,
+// unless the person ticks it to reconnect as a new agent.
+func TestAnAppThatCouldNotBeCheckedIsLeftAlone(t *testing.T) {
+	skipped := newFakeMachine()
+	skipped.connections.Unchecked = []Unchecked{{Client: skipped.found[1], Reason: "the relay is unreachable"}}
+	if err := skipped.run(); err != nil || len(skipped.enrolled) != 1 || len(skipped.saved[relay.ClientCodex]) != 0 {
+		t.Fatalf("err %v, enrolled %v, saved %v", err, skipped.enrolled, skipped.saved)
+	}
+	want := "Codex is set up for this relay but could not be checked: the relay is unreachable. Run agent-relay doctor, then setup again; nothing was changed for it."
+	if !slices.Contains(skipped.summary.Problems, want) {
+		t.Fatalf("problems = %q", skipped.summary.Problems)
+	}
+	ticked := newFakeMachine()
+	ticked.connections.Unchecked = skipped.connections.Unchecked
+	ticked.reconnect = []Client{ticked.found[1]}
+	if err := ticked.run(); err != nil || len(ticked.enrolled) != 2 {
+		t.Fatalf("ticked: err %v, enrolled %v", err, ticked.enrolled)
+	}
+}
+
 // TestSetupStopsBeforeEnrolling when nothing is installed or the person
 // declines the experimental suite.
 func TestSetupStopsBeforeEnrolling(t *testing.T) {

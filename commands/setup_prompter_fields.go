@@ -54,22 +54,28 @@ func selectedClients(found []setupwizard.Client, selected []relay.AgentClient) [
 	return clients
 }
 
-// reconnectSelectionField asks which connected apps to enroll again as
-// new agents.
+// reconnectSelectionField asks which apps set up for this relay to
+// enroll again as new agents.
 func reconnectSelectionField(found setupwizard.Found, selected *[]relay.AgentClient) *huh.MultiSelect[relay.AgentClient] {
-	options := make([]huh.Option[relay.AgentClient], 0, len(found.Connected))
+	options := make([]huh.Option[relay.AgentClient], 0, len(found.Connected)+len(found.Unchecked))
 	for _, one := range found.Connected {
 		options = append(options, huh.NewOption(one.Client.Label+" — connected as \""+one.Client.Name+"\"", one.Client.Kind))
 	}
+	for _, one := range found.Unchecked {
+		options = append(options, huh.NewOption(one.Client.Label+" — could not be checked: "+one.Reason, one.Client.Kind))
+	}
 	return huh.NewMultiSelect[relay.AgentClient]().Title("Reconnect any of these apps as new agents?").
-		Description("They are already connected to this relay. Unticked apps keep their agent and settings; a new agent gets a new ID that peers must add again.").
+		Description("They are set up for this relay. Unticked connected apps keep their agent and settings; unticked apps that could not be checked are left as they are. A new agent gets a new ID that peers must add again.").
 		Options(options...).Value(selected)
 }
 
-// foundClients is the client of each connected app.
+// foundClients is the client of each app set up for this relay.
 func foundClients(found setupwizard.Found) []setupwizard.Client {
-	clients := make([]setupwizard.Client, 0, len(found.Connected))
+	clients := make([]setupwizard.Client, 0, len(found.Connected)+len(found.Unchecked))
 	for _, one := range found.Connected {
+		clients = append(clients, one.Client)
+	}
+	for _, one := range found.Unchecked {
 		clients = append(clients, one.Client)
 	}
 	return clients
