@@ -7,40 +7,50 @@ import (
 	"strings"
 )
 
-// liveSessionFlagPrefix marks the bridge options a user adds to the
-// agent-relay entry by hand (--live-session-delivery, --live-session-peer,
-// --live-session-claim-timeout). Re-enrollment rewrites the entry, so these
-// are carried over instead of silently turning live delivery off.
+// liveSessionFlagPrefix marks the live-session bridge options
+// (--live-session-delivery, --live-session-peer,
+// --live-session-claim-timeout) that setup replaces as a set.
 const liveSessionFlagPrefix = "live-session-"
+
+// bridgeCommand is the subcommand every agent-relay entry runs.
+const bridgeCommand = "relay:agent:proxy"
 
 // liveSessionValueFlags take a value, given as --name=value or --name value.
 var liveSessionValueFlags = map[string]bool{"live-session-peer": true, "live-session-claim-timeout": true}
 
-// preservedLiveSessionOptions returns the live-session options of the
-// client's current entry, in their original order.
-//
-// Example: [... "--live-session-delivery" "--live-session-peer" "12"] keeps
-// "--live-session-delivery" "--live-session-peer" "12".
-func preservedLiveSessionOptions(configuration clientConfiguration) []string {
+// enrollmentOptions are the options bridgeArguments writes itself, and
+// whether each takes a value; every other option in an entry was added by
+// a person and is kept when the entry is rewritten.
+var enrollmentOptions = map[string]bool{"url": true, "installation-id": true, "client": true, "allow-experimental-pq-mls": false}
+
+// preservedBridgeOptions returns the options of the client's current entry
+// that enrollment does not set itself, in their original order, so
+// re-enrolling or refreshing keeps hand-added options such as
+// --reply-from-working-session and --live-session-peer=12.
+func preservedBridgeOptions(configuration clientConfiguration) []string {
 	read := entryReaders[configuration.client]
 	if read == nil {
 		return nil
 	}
-	return liveSessionOptions(read(configuration.home).Args)
+	return handAddedOptions(read(configuration.home).Args)
 }
 
-// liveSessionOptions filters arguments down to the live-session options.
-func liveSessionOptions(arguments []string) []string {
-	var kept []string
+// handAddedOptions drops the bridge command and the enrollment options
+// (with their values) from arguments and keeps everything else.
+//
+// Example: ["relay:agent:proxy" "--url" "https://r" "--reply-from-working-session"]
+// keeps ["--reply-from-working-session"].
+func handAddedOptions(arguments []string) []string {
+	kept := make([]string, 0, len(arguments))
 	for index := 0; index < len(arguments); index++ {
 		name, inline := flagName(arguments[index])
-		if !strings.HasPrefix(name, liveSessionFlagPrefix) {
-			continue
-		}
-		kept = append(kept, arguments[index])
-		if !inline && liveSessionValueFlags[name] && index+1 < len(arguments) {
-			index++
+		takesValue, owned := enrollmentOptions[name]
+		switch {
+		case arguments[index] == bridgeCommand:
+		case !owned:
 			kept = append(kept, arguments[index])
+		case takesValue && !inline:
+			index++
 		}
 	}
 	return kept

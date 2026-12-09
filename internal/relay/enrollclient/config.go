@@ -133,9 +133,9 @@ func applyClientConfiguration(configuration clientConfiguration) (string, error)
 }
 
 // configureMCPClient writes the local MCP server entry for the selected
-// agent application, keeping the live-session options of the current entry.
+// agent application, keeping the options a person added to the current entry.
 func configureMCPClient(configuration clientConfiguration) error {
-	args := append(bridgeArguments(configuration), preservedLiveSessionOptions(configuration)...)
+	args := append(bridgeArguments(configuration), preservedBridgeOptions(configuration)...)
 	write, ok := entryWriters[configuration.client]
 	if !ok {
 		return fmt.Errorf("unsupported client %q", configuration.client)
