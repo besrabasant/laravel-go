@@ -10,11 +10,11 @@ func routedAsEncrypted(message map[string]any, encryptedTarget int64) bool {
 	return routed == encryptedTarget
 }
 
-// refusedRerouted withholds the text of a message whose relay routing does
-// not match its encrypted target: the relay changed who may take it.
-func refusedRerouted(message map[string]any, decrypted DecryptedMessage) map[string]any {
+// refusedMessage withholds the text of a message the bridge will not
+// show, recording why in its history status.
+func refusedMessage(message map[string]any, decrypted DecryptedMessage, status string) map[string]any {
 	message["body"] = ""
-	message["history_status"] = "refused_relay_changed_target_session"
+	message["history_status"] = status
 	message[mlsSenderIdentityField] = decrypted.Sender.Identity
 	message[mlsSenderFingerprintField] = decrypted.Sender.Fingerprint
 	delete(message, "ciphertext")

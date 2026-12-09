@@ -131,12 +131,25 @@ func routeReplies(message map[string]any, header plaintextHeader) {
 	markAskUserVia(message)
 }
 
+// refusalOf names why a decrypted message must not be shown: the relay
+// changed its target session, or a header line failed to parse, which
+// could pass off an unchecked answer as a real one. Empty means show it.
+func refusalOf(message map[string]any, header plaintextHeader, body string) string {
+	switch {
+	case !routedAsEncrypted(message, header.target):
+		return "refused_relay_changed_target_session"
+	case malformedHeader(body):
+		return "refused_malformed_header"
+	}
+	return ""
+}
+
 // decryptedApplicationMessage removes ciphertext after local MLS
 // authentication succeeds and records the proven sender, empty when unknown.
 func decryptedApplicationMessage(message map[string]any, decrypted DecryptedMessage) map[string]any {
 	header, body := readPlaintextHeader(string(decrypted.Plaintext))
-	if !routedAsEncrypted(message, header.target) {
-		return refusedRerouted(message, decrypted)
+	if refusal := refusalOf(message, header, body); refusal != "" {
+		return refusedMessage(message, decrypted, refusal)
 	}
 	message["body"] = body
 	if header.session != "" {

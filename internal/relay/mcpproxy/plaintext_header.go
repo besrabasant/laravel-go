@@ -4,6 +4,7 @@
 package mcpproxy
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -82,6 +83,16 @@ func readPlaintextHeader(plaintext string) (plaintextHeader, string) {
 	}
 	header.answers, rest = idHeaderLine(rest, answersHeaderPrefix)
 	return header, rest
+}
+
+// malformedHeaderLine matches a header line that remains in the body
+// because it did not parse, such as "agent-relay-answers: 42 ".
+var malformedHeaderLine = regexp.MustCompile(`^agent-relay-[a-z]+:`)
+
+// malformedHeader reports whether body starts with a header line that
+// failed to parse or came out of order.
+func malformedHeader(body string) bool {
+	return malformedHeaderLine.MatchString(body)
 }
 
 // idHeaderLine reads one positive ID line, or leaves text as is.

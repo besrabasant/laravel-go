@@ -13,7 +13,9 @@ import (
 // answerVerifiedField tells the asking session whether an answer is the one
 // the relay bound to its request: "true", "pending" while the answering
 // session has not bound it yet, or "false". Only a "true" answer keeps its
-// text: until the relay confirms it, any member could have sent it.
+// text: until the relay confirms it, any member could have sent it. Every
+// other message is marked "not_an_answer", so a message that only claims
+// to answer a question, without the header, is never taken for one.
 const answerVerifiedField = "answer_verified"
 
 // answerBindings (port) returns the answer ID the relay bound to a
@@ -23,18 +25,32 @@ type answerBindings interface {
 	BoundAnswer(ctx context.Context, questionMessageID int64) int64
 }
 
-// verifyAnswers checks every answer among messages against its request.
+// notAnAnswer marks a message that answers no question of this session.
+const notAnAnswer = "not_an_answer"
+
+// verifyAnswers checks every answer among messages against its request and
+// marks every other message as not an answer.
 func verifyAnswers(ctx context.Context, bindings answerBindings, messages []any) {
 	for _, raw := range messages {
-		if message, ok := raw.(map[string]any); ok && message[answersQuestionField] != nil {
-			question, err := strconv.ParseInt(message[answersQuestionField].(string), 10, 64)
-			bound := int64(-1)
-			if err == nil {
-				bound = bindings.BoundAnswer(ctx, question)
-			}
-			markAnswer(message, bound)
+		message, ok := raw.(map[string]any)
+		switch {
+		case !ok:
+		case message[answersQuestionField] != nil:
+			markAnswer(message, boundAnswerOf(ctx, bindings, message))
+		default:
+			message[answerVerifiedField] = notAnAnswer
 		}
 	}
+}
+
+// boundAnswerOf returns the answer bound to the question message answers,
+// or -1 when its question ID does not parse.
+func boundAnswerOf(ctx context.Context, bindings answerBindings, message map[string]any) int64 {
+	question, err := strconv.ParseInt(message[answersQuestionField].(string), 10, 64)
+	if err != nil {
+		return -1
+	}
+	return bindings.BoundAnswer(ctx, question)
 }
 
 // mcpAnswerBindings (adapter) reads the binding with get_session_request.
