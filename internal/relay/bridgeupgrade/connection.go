@@ -23,7 +23,7 @@ import (
 type Connection struct {
 	mcp.Connection
 	mu          sync.Mutex
-	inFlight    int
+	pending     pendingRequests
 	initialize  *jsonrpc.Request
 	initialized *jsonrpc.Request
 	child       mcp.Connection
@@ -31,7 +31,7 @@ type Connection struct {
 
 // NewConnection wraps base.
 func NewConnection(base mcp.Connection) *Connection {
-	return &Connection{Connection: base}
+	return &Connection{Connection: base, pending: pendingRequests{}}
 }
 
 // Read returns the agent's next message for the local server, or forwards
@@ -55,9 +55,9 @@ func (conn *Connection) Read(ctx context.Context) (jsonrpc.Message, error) {
 
 // Write sends the local server's message to the agent.
 func (conn *Connection) Write(ctx context.Context, message jsonrpc.Message) error {
-	if _, response := message.(*jsonrpc.Response); response {
+	if response, ok := message.(*jsonrpc.Response); ok {
 		conn.mu.Lock()
-		conn.inFlight = max(0, conn.inFlight-1)
+		conn.pending.answered(response)
 		conn.mu.Unlock()
 	}
 	return conn.Connection.Write(ctx, message)
@@ -76,7 +76,7 @@ func (conn *Connection) Close() error {
 func (conn *Connection) Idle() bool {
 	conn.mu.Lock()
 	defer conn.mu.Unlock()
-	return conn.initialize != nil && conn.inFlight == 0 && conn.child == nil
+	return conn.initialize != nil && len(conn.pending) == 0 && conn.child == nil
 }
 
 // observe records the handshake and counts requests that need an answer.
@@ -93,9 +93,7 @@ func (conn *Connection) observe(message jsonrpc.Message) {
 	case request.Method == "notifications/initialized":
 		conn.initialized = request
 	}
-	if request.ID.IsValid() {
-		conn.inFlight++
-	}
+	conn.pending.observe(request)
 }
 
 // handedTo returns the child once the connection was handed over.

@@ -78,3 +78,25 @@ func TestHandOverForwardsTheSessionToTheChild(t *testing.T) {
 		t.Fatalf("answer = %v, %v", answer, err)
 	}
 }
+
+// TestACancelledRequestDoesNotBlockTheHandover becomes idle once the agent
+// cancels a request the server never answers.
+func TestACancelledRequestDoesNotBlockTheHandover(t *testing.T) {
+	ctx := context.Background()
+	agent, bridgeSide := connectedPair(t)
+	conn := NewConnection(bridgeSide)
+	_ = agent.Write(ctx, request(t, 1, "initialize"))
+	_, _ = conn.Read(ctx)
+	_ = conn.Write(ctx, &jsonrpc.Response{ID: request(t, 1, "").ID, Result: []byte(`{}`)})
+	_, _ = agent.Read(ctx)
+	_ = agent.Write(ctx, request(t, 7, "tools/call"))
+	_, _ = conn.Read(ctx)
+	if conn.Idle() {
+		t.Fatal("idle with a call in flight")
+	}
+	_ = agent.Write(ctx, &jsonrpc.Request{Method: "notifications/cancelled", Params: []byte(`{"requestId":7}`)})
+	_, _ = conn.Read(ctx)
+	if !conn.Idle() {
+		t.Fatal("a cancelled call kept the bridge busy")
+	}
+}
