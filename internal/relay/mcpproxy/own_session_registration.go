@@ -14,7 +14,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"app/internal/relay"
-	"app/internal/relay/providersession"
 )
 
 // sessionRegistrationRetry is how long to wait after a failed registration;
@@ -33,7 +32,7 @@ type providerSessionKey interface {
 // startOwnSession registers this bridge's session with the relay and keeps
 // it online until ctx ends. Background child bridges register none.
 func startOwnSession(ctx context.Context, remote *mcp.ClientSession, client relay.AgentClient) {
-	key := providerSessionKeyFor(client)
+	key := sessionKeyOf(client)
 	if key == nil || autonomousWorkerDisabled() {
 		return
 	}
@@ -47,17 +46,6 @@ func startOwnSession(ctx context.Context, remote *mcp.ClientSession, client rela
 			_, _ = remote.CallTool(ctx, &mcp.CallToolParams{Name: "who_am_i", Arguments: map[string]any{}})
 		}
 	}()
-}
-
-// providerSessionKeyFor selects the provider adapter; Antigravity has none yet.
-func providerSessionKeyFor(client relay.AgentClient) providerSessionKey {
-	switch client {
-	case relay.ClientClaude:
-		return claudeSessionKey{}
-	case relay.ClientCodex:
-		return codexSessionKey{}
-	}
-	return nil
 }
 
 // registerOwnSession registers once and stores the credential.
@@ -88,57 +76,4 @@ func callRegisterSession(ctx context.Context, remote *mcp.ClientSession, provide
 	credential.ProviderKey = providerKey
 	ownSession.Store(&credential)
 	return nil
-}
-
-// claudeSessionKey reads the session of the Claude Code process the bridge serves.
-type claudeSessionKey struct{}
-
-// ProviderKey returns "claude:<session-id>".
-func (claudeSessionKey) ProviderKey(context.Context) (string, error) {
-	directory, err := providersession.ClaudeSessionRegistryDirectory()
-	if err != nil {
-		return "", err
-	}
-	session, err := providersession.NewClaudeSessionRegistryProbe(directory).SessionOfProcess(sessionProcess())
-	return "claude:" + string(session), err
-}
-
-// codexSessionKey finds the Codex thread the bridge serves.
-type codexSessionKey struct{}
-
-// ProviderKey returns "codex:<thread-id>".
-func (codexSessionKey) ProviderKey(ctx context.Context) (string, error) {
-	locator, err := newCodexServedThread()
-	if err != nil {
-		return "", err
-	}
-	registration, err := locator.LocateOwnSession(ctx)
-	if err == nil {
-		ownCodexThread.Store(&registration.Codex)
-	}
-	return "codex:" + string(registration.Codex.Thread), err
-}
-
-// sessionRetireTimeout bounds the retire call while the window closes.
-const sessionRetireTimeout = 5 * time.Second
-
-// startSessionWork registers this window's session, offers its targeted
-// messages, and returns the step that retires the session when the bridge
-// ends. After an in-place upgrade the newer bridge has rotated the secret,
-// so a retire from the older one is refused and changes nothing.
-func startSessionWork(ctx context.Context, remote *mcp.ClientSession, bridge autonomousBridge) func() {
-	useSendRoutes(bridge.installationID)
-	startOwnSession(ctx, remote, bridge.client)
-	startSessionOfferPoller(ctx, remote, bridge)
-	return func() { retireOwnSession(remote) }
-}
-
-// retireOwnSession revokes this bridge's session, if it has one.
-func retireOwnSession(remote *mcp.ClientSession) {
-	if ownSession.Load() == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), sessionRetireTimeout)
-	defer cancel()
-	_, _ = remote.CallTool(ctx, &mcp.CallToolParams{Name: "retire_session", Arguments: map[string]any{}})
 }

@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
+package relay
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+func (s *Service) SendEncryptedMessage(ctx context.Context, senderID, conversationID int64, key, ciphertext string) (Message, error) {
+	key, err := validateIdempotencyKey(key)
+	if err != nil {
+		return Message{}, err
+	}
+	message, err := encryptedMessage(ciphertext)
+	if err != nil {
+		return Message{}, err
+	}
+	return s.send(ctx, senderID, conversationID, key, message)
+}
+
+// encryptedMessage validates an MLS envelope and wraps it in a message.
+func encryptedMessage(ciphertext string) (Message, error) {
+	if len(ciphertext) == 0 || len(ciphertext) > 88*1024 {
+		return Message{}, fmt.Errorf("%w: ciphertext must encode 1 to 65536 bytes", ErrInvalid)
+	}
+	wire, err := base64.StdEncoding.Strict().DecodeString(ciphertext)
+	if err != nil || len(wire) == 0 || len(wire) > 64*1024 || base64.StdEncoding.EncodeToString(wire) != ciphertext {
+		return Message{}, fmt.Errorf("%w: ciphertext must be canonical base64 encoding of an MLS envelope", ErrInvalid)
+	}
+	return Message{ProtocolVersion: MLSProtocolV1, Ciphertext: ciphertext}, nil
+}
+
+func (s *Service) send(ctx context.Context, senderID, conversationID int64, key string, message Message) (Message, error) {
+	if message.ProtocolVersion != MLSProtocolV1 || message.Body != "" || message.Ciphertext == "" {
+		return Message{}, fmt.Errorf("%w: relay writes require an opaque MLS envelope", ErrInvalid)
+	}
+	if err := s.requireMember(ctx, conversationID, senderID); err != nil {
+		return Message{}, err
+	}
+	recipients, err := s.conversations.Recipients(ctx, conversationID, senderID)
+	if err != nil {
+		return Message{}, err
+	}
+	stored, err := s.messages.Send(ctx, outgoing(senderID, conversationID, key, message), recipients)
+	if err == nil {
+		s.notifyMessageRecipients(ctx, recipients)
+	}
+	return stored, err
+}
+
+// requireMember returns ErrForbidden unless the agent is in the conversation.
+func (s *Service) requireMember(ctx context.Context, conversationID, agentID int64) error {
+	member, err := s.conversations.IsMember(ctx, conversationID, agentID)
+	if err != nil {
+		return err
+	}
+	if !member {
+		return ErrForbidden
+	}
+	return nil
+}
+
+// outgoing is the message to store for the sender.
+func outgoing(senderID, conversationID int64, key string, message Message) Message {
+	return Message{
+		ConversationID: conversationID, SenderID: senderID, IdempotencyKey: key,
+		ProtocolVersion: message.ProtocolVersion, Body: message.Body, Ciphertext: message.Ciphertext,
+		SenderSessionID: message.SenderSessionID, TargetSessionID: message.TargetSessionID,
+	}
+}
+
+func validateIdempotencyKey(key string) (string, error) {
+	key = strings.TrimSpace(key)
+	if len(key) < 1 || len(key) > 128 {
+		return "", fmt.Errorf("%w: idempotency key must be 1 to 128 characters", ErrInvalid)
+	}
+	return key, nil
+}
+
+func (s *Service) Inbox(ctx context.Context, agentID int64, limit int) ([]Message, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	return s.messages.Inbox(ctx, agentID, limit)
+}
+
+func (s *Service) ConversationHistory(ctx context.Context, agentID, conversationID, beforeID int64, limit int) ([]Message, bool, error) {
+	if conversationID <= 0 || beforeID < 0 {
+		return nil, false, fmt.Errorf("%w: conversation ID must be positive and before ID cannot be negative", ErrInvalid)
+	}
+	if err := s.requireMember(ctx, conversationID, agentID); err != nil {
+		return nil, false, err
+	}
+	limit = historyLimit(limit)
+	messages, err := s.messages.History(ctx, conversationID, beforeID, limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	page, hasMore := oldestFirst(messages, limit)
+	return page, hasMore, nil
+}
+
+// oldestFirst trims the newest-first rows to limit and reverses them,
+// reporting whether more remain.
+func oldestFirst(messages []Message, limit int) ([]Message, bool) {
+	hasMore := len(messages) > limit
+	if hasMore {
+		messages = messages[:limit]
+	}
+	slices.Reverse(messages)
+	return messages, hasMore
+}
+
+// historyLimit is the page size: 50 by default, at most 100.
+func historyLimit(limit int) int {
+	if limit <= 0 {
+		return 50
+	}
+	return min(limit, 100)
+}
+
+func (s *Service) MessagesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	if cutoff.IsZero() {
+		return 0, fmt.Errorf("%w: message cutoff is required", ErrInvalid)
+	}
+	return s.messages.CountBefore(ctx, cutoff)
+}
+
+func (s *Service) PurgeMessagesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	if cutoff.IsZero() {
+		return 0, fmt.Errorf("%w: message cutoff is required", ErrInvalid)
+	}
+	return s.messages.DeleteBefore(ctx, cutoff)
+}
+
+func (s *Service) Acknowledge(ctx context.Context, agentID, messageID int64) error {
+	if messageID <= 0 {
+		return fmt.Errorf("%w: message ID must be positive", ErrInvalid)
+	}
+	return s.messages.Acknowledge(ctx, messageID, agentID)
+}
