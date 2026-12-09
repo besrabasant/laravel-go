@@ -67,7 +67,8 @@ type EnrollmentStore interface {
 }
 
 type EnrollmentService struct {
-	store EnrollmentStore
+	store    EnrollmentStore
+	activity ActivityObserver
 }
 
 func NewEnrollmentService(store EnrollmentStore) *EnrollmentService {
@@ -109,11 +110,13 @@ func (s *EnrollmentService) Pending(ctx context.Context) ([]EnrollmentRequest, e
 }
 
 func (s *EnrollmentService) Approve(ctx context.Context, userCode string) (EnrollmentRequest, error) {
-	return s.decideGroup(ctx, userCode, s.store.ApproveEnrollment)
+	request, err := s.decideGroup(ctx, userCode, s.store.ApproveEnrollment)
+	return request, s.observed(ctx, ActivityEnrollmentDecided, err)
 }
 
 func (s *EnrollmentService) Reject(ctx context.Context, userCode string) (EnrollmentRequest, error) {
-	return s.decideGroup(ctx, userCode, s.store.RejectEnrollment)
+	request, err := s.decideGroup(ctx, userCode, s.store.RejectEnrollment)
+	return request, s.observed(ctx, ActivityEnrollmentDecided, err)
 }
 
 func (s *EnrollmentService) Prune(ctx context.Context, retention time.Duration) (int64, error) {

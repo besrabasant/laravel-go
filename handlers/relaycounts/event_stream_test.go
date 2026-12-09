@@ -14,8 +14,8 @@ import (
 
 // twoCountsEvents is the stream for two updates and a closed channel.
 const twoCountsEvents = "retry: 3000\n\n" +
-	"event: counts\nid: 1\ndata: {\"pendingDeliveries\":2,\"pendingRequests\":1}\n\n" +
-	"event: counts\nid: 2\ndata: {\"pendingDeliveries\":1,\"pendingRequests\":1}\n\n"
+	"event: counts\nid: 1\ndata: {\"pendingDeliveries\":2,\"pendingRequests\":1,\"pendingEnrollments\":0}\n\n" +
+	"event: counts\nid: 2\ndata: {\"pendingDeliveries\":1,\"pendingRequests\":1,\"pendingEnrollments\":0}\n\n"
 
 // TestEventStreamWritesRetryThenNumberedCountsEvents checks the wire format
 // and that a closed update channel ends the stream.

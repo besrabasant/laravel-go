@@ -17,14 +17,15 @@ Session names are display labels, not proof of identity. The relay authenticates
 
 ## Live pending counts
 
-The **Waiting now** panel shows two totals that the server pushes instead of the page polling for them:
+The server pushes three totals instead of the page polling for them. The **Waiting now** panel shows the first two, and the **Agents asking to join** button shows the third next to its label while it is above zero:
 
 - **Pending deliveries**: delivery receipts not yet acknowledged, one per message and recipient.
 - **Pending requests**: session requests still waiting for an answer that have not expired. An expired request is reported as expired, never stored as such, so it leaves the count at its expiry time.
+- **Agents asking to join**: join requests still waiting for the owner's decision that have not expired. A request leaves the count when it is approved or rejected, or at its expiry time.
 
-The page reads them from `GET /relay/counts/stream`, a server-sent events stream. On connect it sends `retry: 3000` and an `event: counts` snapshot such as `{"pendingDeliveries":2,"pendingRequests":1}`, then one event (with an increasing `id`) each time a total changes, and a `: keepalive` comment every 25 seconds. Only the two numbers are sent: no message content, ciphertext, session names or identifiers.
+The page reads them from `GET /relay/counts/stream`, a server-sent events stream. On connect it sends `retry: 3000` and an `event: counts` snapshot such as `{"pendingDeliveries":2,"pendingRequests":1,"pendingEnrollments":0}`, then one event (with an increasing `id`) each time a total changes, and a `: keepalive` comment every 25 seconds. Only the three numbers are sent: no message content, ciphertext, agent or session names, or identifiers.
 
-The relay core reports each committed change that can move a total (sending a message on any path, removing a member, acknowledging, opening, answering or cancelling a session request, and a retention purge that deleted messages). The server waits 250 ms after a change so a burst costs one database read, sends the totals only when they changed, and sets one timer at the earliest request expiry. The panel shows **Live** while the stream is open and **Reconnecting** after a drop; the browser reconnects after three seconds and gets a fresh snapshot.
+The relay core reports each committed change that can move a total (sending a message on any path, removing a member, acknowledging, opening, answering or cancelling a session request, an agent asking to join or being approved or rejected, and a retention purge that deleted messages). The server waits 250 ms after a change so a burst costs one database read, sends the totals only when they changed, and sets one timer at the earliest session request or join request expiry. The panel shows **Live** while the stream is open and **Reconnecting** after a drop; the browser reconnects after three seconds and gets a fresh snapshot.
 
 The totals are pushed in-process. With several relay instances behind one address, each instance sees only its own changes, and a purge run by the `relay:messages:purge` command (a separate process) shows on the next change or reconnect. Sharing changes between processes needs a shared bus adapter, such as Postgres `LISTEN/NOTIFY`, behind the same activity observer port. When the server stops, an open stream ends at the shutdown timeout and the browser reconnects to the next server.
 

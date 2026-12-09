@@ -30,6 +30,10 @@ const (
 	ActivityRequestAnswered ActivityChange = "request_answered"
 	// ActivityRequestCancelled follows a withdrawn session request.
 	ActivityRequestCancelled ActivityChange = "request_cancelled"
+	// ActivityEnrollmentRequested follows a stored request from an agent asking to join.
+	ActivityEnrollmentRequested ActivityChange = "enrollment_requested"
+	// ActivityEnrollmentDecided follows the owner approving or rejecting an agent asking to join.
+	ActivityEnrollmentDecided ActivityChange = "enrollment_decided"
 )
 
 // ActivityObserver is the driven port (observer pattern) told after each
@@ -47,13 +51,17 @@ type PendingCounts struct {
 	Deliveries int64
 	// Requests counts pending session requests that have not expired.
 	Requests int64
-	// NextExpiry is the earliest expiry among the counted requests, or nil
-	// when none of them has a time limit.
+	// Enrollments counts agents asking to join whose request is pending and
+	// has not expired.
+	Enrollments int64
+	// NextExpiry is the earliest expiry among the counted session requests
+	// and join requests, or nil when none of them has a time limit.
 	NextExpiry *time.Time
 }
 
-// PendingCountStore is the read-model port behind [PendingCounts]. A request
-// pending with expires_at before now is expired and is not counted.
+// PendingCountStore is the read-model port behind [PendingCounts]. A session
+// request pending with expires_at before now is expired and is not counted,
+// nor is a join request whose expires_at is not after now.
 type PendingCountStore interface {
 	PendingCounts(ctx context.Context, now time.Time) (PendingCounts, error)
 }

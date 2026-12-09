@@ -38,7 +38,7 @@ func NewApplicationServices(env *config.Env, app *laravel.App) Services {
 	liveCounts := livecounts.NewLiveCountsBroker(appContext, store, livecounts.NewSystemClock())
 	relayService := newRelayService(store, wakeHub, liveCounts)
 	wakeHub.SetAuthenticator(relayService)
-	enrollmentService := relay.NewEnrollmentService(store)
+	enrollmentService := relay.NewEnrollmentService(store).UseActivityObserver(liveCounts)
 	return Services{
 		Relay:      relayService,
 		MCP:        mcpserver.NewMCPServer(relayService),

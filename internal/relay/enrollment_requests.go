@@ -68,7 +68,7 @@ func (s *EnrollmentService) request(ctx context.Context, name string, client Age
 	for range 5 {
 		challenge, err := s.createRequest(ctx, EnrollmentRequest{Name: name, Client: client, GroupID: groupID, State: EnrollmentPending, CreatedAt: now, ExpiresAt: now.Add(enrollmentLifetime)})
 		if !errors.Is(err, ErrConflict) {
-			return challenge, err
+			return challenge, s.observed(ctx, ActivityEnrollmentRequested, err)
 		}
 	}
 	return EnrollmentChallenge{}, fmt.Errorf("%w: could not allocate a unique enrollment code", ErrConflict)

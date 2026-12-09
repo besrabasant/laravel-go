@@ -23,7 +23,7 @@ func TestCountsStreamStartsWithTheSnapshot(t *testing.T) {
 	response := brief.Get("/relay/counts/stream").AssertOK().
 		AssertHeaderContains("Content-Type", "text/event-stream").
 		AssertHeader("Cache-Control", "no-cache").AssertHeader("X-Accel-Buffering", "no")
-	want := "retry: 3000\n\nevent: counts\nid: 1\ndata: {\"pendingDeliveries\":1,\"pendingRequests\":0}\n\n"
+	want := "retry: 3000\n\nevent: counts\nid: 1\ndata: {\"pendingDeliveries\":1,\"pendingRequests\":0,\"pendingEnrollments\":0}\n\n"
 	if !strings.HasPrefix(response.Body, want) || strings.Contains(response.Body, "Codex") {
 		t.Fatalf("stream = %q, want prefix %q and no names", response.Body, want)
 	}

@@ -20,7 +20,7 @@ import (
 //
 //	event: counts
 //	id: 1
-//	data: {"pendingDeliveries":2,"pendingRequests":1}
+//	data: {"pendingDeliveries":2,"pendingRequests":1,"pendingEnrollments":0}
 //
 //	: keepalive
 //
