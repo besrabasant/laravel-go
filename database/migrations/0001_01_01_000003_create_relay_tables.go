@@ -67,6 +67,8 @@ func createRelayTables(ctx context.Context) error {
 		table.Timestamp("acknowledged_at").Nullable()
 		table.Timestamps()
 		table.Unique("message_id", "recipient_id")
-		table.Index("recipient_id", "acknowledged_at", "message_id")
+		// Named explicitly: the generated name is over the 64-character
+		// identifier limit of MySQL and MariaDB.
+		table.Index("recipient_id", "acknowledged_at", "message_id").Name("relay_receipts_recipient_ack_message_index")
 	})
 }
