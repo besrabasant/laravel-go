@@ -17,7 +17,7 @@ permissions:
 jobs:
   build:
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025]
     runs-on: ${{ matrix.runner }}
@@ -29,10 +29,18 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
       - uses: dtolnay/rust-toolchain@stable
+      - name: Use Strawberry Perl for the bundled OpenSSL build
+        if: runner.os == 'Windows'
+        run: echo "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe" >> "$GITHUB_ENV"
       - name: Build the archive
         id: package
-        run: echo "archive=$(scripts/package-release.sh "${GITHUB_REF_NAME#v}")" >> "$GITHUB_OUTPUT"
+        run: |
+          scripts/package-release.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/archive-path"
+          echo "archive=$(tail -n 1 "$RUNNER_TEMP/archive-path")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v5
         with:
           name: archive-${{ matrix.runner }}

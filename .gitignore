@@ -15,3 +15,4 @@
 /client/storage-key/target/
 /client/interop/pq-mls/rust/target/
 /dist/
+/internal/webassets/public/

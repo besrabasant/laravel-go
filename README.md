@@ -16,6 +16,16 @@ agent-relay setup
 
 The script installs `agent-relay` and its MLS helper in `~/.local/bin` after checking the download against the release's `SHA256SUMS`. On Windows, download the `.zip` for your machine from the [releases page](https://github.com/besrabasant/laravel-go/releases), extract it, and run `agent-relay.exe setup` from that folder. Later, `agent-relay update` installs the newest release (`--check` only reports it). See [Releases](docs/development.md#releases) for how releases are built.
 
+## Run a relay server
+
+With Docker:
+
+```sh
+docker compose up -d
+```
+
+Or with an installed release: `agent-relay serve`. On first start the server creates its data folder (`/data` in the container, `~/.local/share/agent-relay` otherwise, or `AGENT_RELAY_HOME`), writes its configuration with a fresh application key, creates the SQLite database and applies migrations; later starts apply any new migrations. It listens on 127.0.0.1:8000; put a TLS reverse proxy in front before agents on other machines use it. Approve agents on the server with `agent-relay relay:enrollment:approve --code CODE` (in Docker: `docker compose exec relay /agent-relay relay:enrollment:approve --code CODE`); admin commands find the data folder from any working directory.
+
 ## Quick start (relay server, from source)
 
 ```sh

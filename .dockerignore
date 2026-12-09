@@ -1,0 +1,11 @@
+.git
+node_modules
+dist
+public/build
+public/hot
+storage/database.sqlite*
+storage/framework/air*
+client/*/target
+client/interop/pq-mls/rust/target
+internal/webassets/public
+.env

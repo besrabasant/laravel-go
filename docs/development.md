@@ -43,3 +43,7 @@ Push a `v<major>.<minor>.<patch>` tag (for example `v1.2.0`, or `v1.2.0-rc.1` fo
 
 `scripts/install.sh` and `agent-relay update` both refuse an archive that does not match `SHA256SUMS`, download only over HTTPS, and install into `~/.local/bin` (`%LOCALAPPDATA%\Programs\AgentRelay` on Windows), the folder enrollment uses. `update` puts the new helper beside the bridge and installs it where bridges run it; running bridges keep the old program until their app restarts. The checksums come from the same release as the archives, so they guard against corrupt or partial downloads, not against a compromised release.
 
+## Standalone server
+
+A release binary carries the built web interface (`-tags release`, from `internal/webassets`), so it serves with no checkout. When the binary runs outside a source checkout, with no `.env` in the working folder and no `APP_KEY` in the environment, `internal/standalone` uses the data folder: `serve` writes its `.env` on first start (production settings, generated key, SQLite in the folder, sync queue), unpacks the web interface when the build's version changed, and applies migrations before serving; every other command loads that `.env` and uses the folder as `APP_BASE_PATH` when it exists, without changing the working directory. A deployment that supplies its own configuration, such as the systemd unit's environment file, keeps the normal path. The `Dockerfile` builds the same binary and keeps the data folder in the `/data` volume.
+
