@@ -14,3 +14,4 @@
 /client/signal-crypto/target/
 /client/storage-key/target/
 /client/interop/pq-mls/rust/target/
+/dist/

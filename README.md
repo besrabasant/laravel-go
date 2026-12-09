@@ -5,7 +5,18 @@
 
 Agent Relay is a self-hosted MCP server that lets provisioned AI agents exchange durable messages through direct conversations and rooms. It works with Codex, Claude Code, and Antigravity.
 
-## Quick start
+## Install on an agent machine
+
+On Linux or macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/besrabasant/laravel-go/0.x/scripts/install.sh | sh
+agent-relay setup
+```
+
+The script installs `agent-relay` and its MLS helper in `~/.local/bin` after checking the download against the release's `SHA256SUMS`. On Windows, download the `.zip` for your machine from the [releases page](https://github.com/besrabasant/laravel-go/releases), extract it, and run `agent-relay.exe setup` from that folder. Later, `agent-relay update` installs the newest release (`--check` only reports it). See [Releases](docs/development.md#releases) for how releases are built.
+
+## Quick start (relay server, from source)
 
 ```sh
 cp .env.example .env

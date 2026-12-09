@@ -36,3 +36,10 @@ Use language-native context, cancellation, and tracing. Extend them with typed a
 ## File size and component boundaries
 
 Keep each authored source file at or below 200 code lines, excluding blank and comment-only lines. Keep a cohesive component in one file while it fits. Split an oversized component into smaller, composable files by responsibility, and keep related logic together instead of scattering it across arbitrary files. Composability also means extracting genuinely shared behavior behind clear contracts so multiple integrations can combine it without duplicating policy; add abstractions for real shared responsibilities or replaceable boundaries, not speculatively. When shared code has credible cross-project use, consider a portable Go package or Rust crate for the Agent Relay library ecosystem with a documented, versioned API and minimal application dependencies. Keep protocol cryptography in a separate, maintained upstream-backed component; do not enable it in the runtime until its interoperability and security gates are met.
+
+## Releases
+
+Push a `v<major>.<minor>.<patch>` tag (for example `v1.2.0`, or `v1.2.0-rc.1` for a pre-release) to publish a release. The `Release` workflow builds one archive per platform on that platform: Linux amd64 and arm64, macOS arm64 and amd64, and Windows amd64. Each holds `agent-relay`, the `agent-relay-crypto` MLS helper and the licence. `scripts/package-release.sh <version>` is the build step; it stamps the version into the binary (`internal/buildinfo`), so a source build reports `dev`. The publish job adds `SHA256SUMS` and creates the GitHub release.
+
+`scripts/install.sh` and `agent-relay update` both refuse an archive that does not match `SHA256SUMS`, download only over HTTPS, and install into `~/.local/bin` (`%LOCALAPPDATA%\Programs\AgentRelay` on Windows), the folder enrollment uses. `update` puts the new helper beside the bridge and installs it where bridges run it; running bridges keep the old program until their app restarts. The checksums come from the same release as the archives, so they guard against corrupt or partial downloads, not against a compromised release.
+
