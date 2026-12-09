@@ -38,7 +38,7 @@ func (codexSessionKey) ProviderKey(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	registration, err := locator.LocateOwnSession(ctx)
+	registration, err := locateConfirmed(ctx, locator, selfRegistrationAttempts, selfRegistrationRetryDelay)
 	if err == nil {
 		ownCodexThread.Store(&registration.Codex)
 	}
