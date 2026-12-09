@@ -26,8 +26,9 @@ func printBridges(c *console.Console, scanner bridgescan.Scanner, installationID
 	c.Linef("  Watcher:      %s", watcherText(holder, bridges))
 }
 
-// staleNote names bridges on a replaced binary: those forwarding to a
-// newer bridge they started, and those that still need a reconnect.
+// staleNote names bridges on a replaced binary: forwarders that an older
+// binary left in front of a newer bridge, and bridges that still have to
+// move (current ones replace their own image; older ones need a reconnect).
 func staleNote(bridges []bridgescan.Bridge) string {
 	var forwarding, stale []string
 	for _, bridge := range bridges {
@@ -43,12 +44,13 @@ func staleNote(bridges []bridgescan.Bridge) string {
 	return forwardingText(forwarding) + staleText(stale)
 }
 
-// forwardingText lists bridges forwarding to a newer bridge.
+// forwardingText lists forwarders left by older binaries, which upgraded
+// by starting a child; current bridges replace their own image instead.
 func forwardingText(forwarding []string) string {
 	if len(forwarding) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(", %d forwarding to a bridge on the new binary (PID %s)", len(forwarding), strings.Join(forwarding, ", "))
+	return fmt.Sprintf(", %d forwarding to a bridge on the new binary (PID %s; left by an older agent-relay or a failed in-place upgrade, they end when the agent restarts or reconnects its MCP server)", len(forwarding), strings.Join(forwarding, ", "))
 }
 
 // staleText lists bridges still on a replaced binary.
@@ -56,7 +58,7 @@ func staleText(stale []string) string {
 	if len(stale) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(", %d on a replaced binary (PID %s; they move over within a minute, or reconnect the agent's MCP server if they predate in-place upgrades)", len(stale), strings.Join(stale, ", "))
+	return fmt.Sprintf(", %d on a replaced binary (PID %s; they replace themselves with the new binary within a minute, or reconnect the agent's MCP server if they predate in-place upgrades)", len(stale), strings.Join(stale, ", "))
 }
 
 // watcherText describes the lock holder.
