@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"app/internal/relay"
+	"app/internal/relay/bridgeupgrade"
 	"app/internal/relay/livesession"
 )
 
@@ -22,6 +23,9 @@ import (
 // the installation's watcher forwards to it.
 type bridgeTransport struct {
 	transport mcp.Transport
+	// stdio is the agent's stdio connection under any wrapper, which an
+	// in-place upgrade freezes.
+	stdio *bridgeupgrade.StdioTransport
 	// serverOptions adjusts the MCP server options; identity by default.
 	serverOptions func(mcp.ServerOptions) mcp.ServerOptions
 	// channel is set only for a live-delivery Claude bridge.
@@ -29,12 +33,14 @@ type bridgeTransport struct {
 }
 
 // newBridgeTransport selects the transport for this bridge's client and options.
+// It resumes the session in options when an earlier image saved one.
 func newBridgeTransport(client relay.AgentClient, options SecureBridgeOptions) bridgeTransport {
+	stdio := bridgeupgrade.NewStdioTransport(options.resume)
 	if !options.LiveSessionDelivery || client != relay.ClientClaude {
-		return bridgeTransport{transport: &mcp.StdioTransport{}, serverOptions: plainServerOptions}
+		return bridgeTransport{transport: stdio, stdio: stdio, serverOptions: plainServerOptions}
 	}
-	channel := livesession.NewChannelTransport(&mcp.StdioTransport{})
-	return bridgeTransport{transport: channel, serverOptions: livesession.WithClaudeChannel, channel: channel}
+	channel := livesession.NewChannelTransport(stdio)
+	return bridgeTransport{transport: channel, stdio: stdio, serverOptions: livesession.WithClaudeChannel, channel: channel}
 }
 
 // plainServerOptions leaves the server options unchanged.

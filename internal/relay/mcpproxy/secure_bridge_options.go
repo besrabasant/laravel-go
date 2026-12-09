@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"app/internal/relay/bridgeupgrade"
 	"app/internal/relay/replydelivery"
 )
 
@@ -46,6 +47,10 @@ type SecureBridgeOptions struct {
 	// OnlyConversation: send_message is refused unless the local MLS group
 	// is still exactly this agent and this peer.
 	OnlyPeer replydelivery.PeerID
+	// resume is the MCP session an earlier image of this process saved when
+	// it replaced itself with a newly installed binary; nil for a fresh
+	// start. Set by [RunSecure] only.
+	resume *bridgeupgrade.ResumeState
 }
 
 // validate rejects a conversation scope outside a reply-turn child. The

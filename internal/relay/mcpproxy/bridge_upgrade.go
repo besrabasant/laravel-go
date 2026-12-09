@@ -5,6 +5,7 @@ package mcpproxy
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"strconv"
@@ -12,33 +13,55 @@ import (
 	"app/internal/relay/bridgeupgrade"
 )
 
+// errNotConnected means the agent has not connected to the bridge yet.
+var errNotConnected = errors.New("the agent has not connected to this bridge yet")
+
 // bridgeUpgrade moves this bridge onto a newly installed binary in place,
-// so a session keeps its tools and delivery without reconnecting.
+// so a session keeps its tools and delivery without reconnecting. It first
+// replaces the process image; when that is not possible it starts the new
+// binary as a child and forwards to it.
 type bridgeUpgrade struct {
 	transport *bridgeupgrade.Transport
+	stdio     *bridgeupgrade.StdioTransport
 	binary    binaryReplacement
-	starter   func() (bridgeupgrade.ChildStarter, error)
+	// replaceImage replaces this process; it returns only on failure.
+	replaceImage func(stdio *bridgeupgrade.StdioTransport, stopWorkers func()) error
+	starter      func() (bridgeupgrade.ChildStarter, error)
 }
 
 // newBridgeUpgrade wraps the bridge's transport for a later handover.
 func newBridgeUpgrade(stdio *bridgeTransport) bridgeUpgrade {
 	transport := bridgeupgrade.NewTransport(stdio.transport)
 	stdio.transport = transport
-	return bridgeUpgrade{transport: transport, binary: runningBinary, starter: newBridgeChild}
+	return bridgeUpgrade{transport: transport, stdio: stdio.stdio, binary: runningBinary,
+		replaceImage: replaceBridgeImage, starter: newBridgeChild}
 }
 
 // watch waits until the binary was replaced and the connection is idle,
-// then stops this bridge's workers (so the new bridge can take the watcher
-// lock, the live socket and the registration) and hands over.
+// then moves the bridge onto it. A session that turned busy meanwhile is
+// left alone until the next check.
 func (upgrade bridgeUpgrade) watch(ctx context.Context, stopWorkers func()) {
 	for waitFor(ctx, binaryHandoverInterval) {
 		conn := upgrade.transport.Connection()
-		if conn != nil && conn.Idle() && upgrade.binary.Replaced() {
-			stopWorkers()
-			upgrade.handOver(ctx, conn)
+		if conn != nil && conn.Idle() && upgrade.binary.Replaced() && upgrade.moveOnto(ctx, conn, stopWorkers) {
 			return
 		}
 	}
+}
+
+// moveOnto replaces the image or, failing that, stops this bridge's workers
+// (so the new bridge can take the watcher lock, the live socket and the
+// registration) and hands over to a child. It reports false only for a
+// busy session, which the next check retries.
+func (upgrade bridgeUpgrade) moveOnto(ctx context.Context, conn *bridgeupgrade.Connection, stopWorkers func()) bool {
+	err := upgrade.replaceImage(upgrade.stdio, stopWorkers)
+	if errors.Is(err, bridgeupgrade.ErrBusy) {
+		return false
+	}
+	slog.Info("could not replace this bridge's image; starting the new agent-relay binary as a child", "error", err)
+	stopWorkers()
+	upgrade.handOver(ctx, conn)
+	return true
 }
 
 // handOver starts the new bridge and forwards the connection to it; on
@@ -68,10 +91,31 @@ func startAndHandOver(ctx context.Context, starter bridgeupgrade.ChildStarter, c
 	return nil
 }
 
+// replaceBridgeImage runs the installed binary in this process, with this
+// bridge's arguments and the agent's stdio, resuming its session.
+func replaceBridgeImage(stdio *bridgeupgrade.StdioTransport, stopWorkers func()) error {
+	session := stdio.Connection()
+	path, err := os.Executable()
+	if session == nil || err != nil {
+		return errors.Join(errNotConnected, err)
+	}
+	return bridgeupgrade.InPlaceUpgrade{
+		Session: session, Store: bridgeupgrade.InheritedResumeStore{},
+		Image:       bridgeupgrade.ProcessImage{Path: path, Args: os.Args},
+		Environment: bridgeEnvironment(), StopWorkers: stopWorkers,
+	}.Replace()
+}
+
 // newBridgeChild runs the installed binary with this bridge's arguments,
 // naming the agent process so the child serves the same session.
 func newBridgeChild() (bridgeupgrade.ChildStarter, error) {
 	path, err := os.Executable()
-	env := append(os.Environ(), sessionProcessEnvironment+"="+strconv.Itoa(sessionProcess()))
-	return bridgeupgrade.ExecChild{Path: path, Args: os.Args[1:], Env: env}, err
+	return bridgeupgrade.ExecChild{Path: path, Args: os.Args[1:], Env: bridgeEnvironment()}, err
+}
+
+// bridgeEnvironment is this process's environment naming the agent process
+// in AGENT_RELAY_SESSION_PID, for a bridge started from the new binary.
+func bridgeEnvironment() []string {
+	entry := sessionProcessEnvironment + "=" + strconv.Itoa(sessionProcess())
+	return bridgeupgrade.WithEnvironmentEntry(os.Environ(), entry)
 }
