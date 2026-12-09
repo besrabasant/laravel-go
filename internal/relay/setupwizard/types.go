@@ -25,6 +25,23 @@ type Installed struct {
 	InstallationID string
 }
 
+// Connection is a chosen app already connected to this relay on this
+// machine, with the delivery it has now; Current.Peers joins its
+// live-session peers and its background peers.
+type Connection struct {
+	Installed
+	Current DeliveryPlan
+}
+
+// Found is what [Connections] found among the chosen apps; an app not
+// listed is not connected to this relay on this machine.
+type Found struct {
+	Connected []Connection
+}
+
+// Empty reports whether no chosen app is connected to this relay here.
+func (found Found) Empty() bool { return len(found.Connected) == 0 }
+
 // Agent is one agent registered on the relay.
 type Agent struct {
 	ID   int64  `json:"id"`

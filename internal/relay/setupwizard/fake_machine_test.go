@@ -12,7 +12,7 @@ import (
 // fakeMachine stands behind every port and records what the wizard did.
 type fakeMachine struct {
 	found       []Client
-	connected   []Installed
+	connections Found
 	reconnect   []Client
 	acceptDraft bool
 	directory   string
@@ -47,7 +47,7 @@ func (m *fakeMachine) Clients(_ context.Context, found []Client) ([]Client, erro
 func (m *fakeMachine) AcceptDraftMLS(context.Context) (bool, error) { return m.acceptDraft, nil }
 
 // Reconnect picks the configured clients.
-func (m *fakeMachine) Reconnect(context.Context, []Installed) ([]Client, error) {
+func (m *fakeMachine) Reconnect(context.Context, Found) ([]Client, error) {
 	return m.reconnect, nil
 }
 
@@ -63,12 +63,20 @@ func (m *fakeMachine) Peers(_ context.Context, _ []Agent, preselected []int64) (
 	return preselected, nil
 }
 
-// WorkPeers answers as configured.
-func (m *fakeMachine) WorkPeers(context.Context, []Agent) ([]int64, error) { return m.workPeers, nil }
+// WorkPeers answers as configured, or accepts the preselection.
+func (m *fakeMachine) WorkPeers(_ context.Context, _ []Agent, preselected []int64) ([]int64, error) {
+	if m.workPeers != nil {
+		return m.workPeers, nil
+	}
+	return preselected, nil
+}
 
-// FullTurnDirectory answers as configured.
-func (m *fakeMachine) FullTurnDirectory(context.Context, string) (string, error) {
-	return m.directory, nil
+// FullTurnDirectory answers as configured, or accepts the default.
+func (m *fakeMachine) FullTurnDirectory(_ context.Context, suggested string, on bool) (string, error) {
+	if m.directory != "" || !on {
+		return m.directory, nil
+	}
+	return suggested, nil
 }
 
 // Done records the summary.
@@ -78,8 +86,8 @@ func (m *fakeMachine) Done(summary Summary) { m.summary = summary }
 func (m *fakeMachine) Installed() []Client { return m.found }
 
 // Connected returns the configured connections.
-func (m *fakeMachine) Connected(context.Context, string, []Client) ([]Installed, error) {
-	return m.connected, nil
+func (m *fakeMachine) Connected(context.Context, string, []Client) (Found, error) {
+	return m.connections, nil
 }
 
 // Enroll approves every client, agent IDs from 1, under code ABCD-EFGH.
@@ -98,9 +106,9 @@ func (m *fakeMachine) Install(_ context.Context, _ string, enrolled Enrolled) (I
 	return Installed{Enrolled: enrolled, InstallationID: string(enrolled.Client.Kind)}, nil
 }
 
-// Agents lists the two new agents, a connected one and one other.
+// Agents lists the two new agents, a connected one and two others.
 func (m *fakeMachine) Agents(context.Context, string, string) ([]Agent, error) {
-	return []Agent{{ID: 1, Name: "Claude Code"}, {ID: 2, Name: "Codex"}, {ID: 7, Name: "Codex old"}, {ID: 9, Name: "Someone else"}}, nil
+	return []Agent{{ID: 1, Name: "Claude Code"}, {ID: 2, Name: "Codex"}, {ID: 3, Name: "Helper"}, {ID: 7, Name: "Codex old"}, {ID: 9, Name: "Someone else"}}, nil
 }
 
 // OpenWindow records the peers.
@@ -126,8 +134,9 @@ func (m *fakeMachine) run() error {
 	return wizard.Run(context.Background())
 }
 
-// connectCodex marks Codex as already connected as agent 7.
-func (m *fakeMachine) connectCodex() {
+// connectCodex marks Codex as already connected as agent 7, with the
+// given current delivery.
+func (m *fakeMachine) connectCodex(current DeliveryPlan) {
 	codex := Installed{Enrolled: Enrolled{Client: m.found[1], AgentID: 7, Token: "kept"}, InstallationID: "codex-id"}
-	m.connected = []Installed{codex}
+	m.connections.Connected = []Connection{{Installed: codex, Current: current}}
 }

@@ -54,29 +54,30 @@ func selectedClients(found []setupwizard.Client, selected []relay.AgentClient) [
 	return clients
 }
 
-// reconnectSelectionField asks which connected apps to enroll again.
-func reconnectSelectionField(connected []setupwizard.Installed, selected *[]relay.AgentClient) *huh.MultiSelect[relay.AgentClient] {
-	options := make([]huh.Option[relay.AgentClient], 0, len(connected))
-	for _, one := range connected {
+// reconnectSelectionField asks which connected apps to enroll again as
+// new agents.
+func reconnectSelectionField(found setupwizard.Found, selected *[]relay.AgentClient) *huh.MultiSelect[relay.AgentClient] {
+	options := make([]huh.Option[relay.AgentClient], 0, len(found.Connected))
+	for _, one := range found.Connected {
 		options = append(options, huh.NewOption(one.Client.Label+" — connected as \""+one.Client.Name+"\"", one.Client.Kind))
 	}
 	return huh.NewMultiSelect[relay.AgentClient]().Title("Reconnect any of these apps as new agents?").
-		Description("They are already connected to this relay. Unticked apps keep their agent and only get the settings below; a new agent gets a new ID that peers must add again.").
+		Description("They are already connected to this relay. Unticked apps keep their agent and settings; a new agent gets a new ID that peers must add again.").
 		Options(options...).Value(selected)
 }
 
-// connectedClients is the client of each connected app.
-func connectedClients(connected []setupwizard.Installed) []setupwizard.Client {
-	clients := make([]setupwizard.Client, 0, len(connected))
-	for _, one := range connected {
+// foundClients is the client of each connected app.
+func foundClients(found setupwizard.Found) []setupwizard.Client {
+	clients := make([]setupwizard.Client, 0, len(found.Connected))
+	for _, one := range found.Connected {
 		clients = append(clients, one.Client)
 	}
 	return clients
 }
 
-// workPeerSelectionField asks which chosen peers may also assign work.
-func workPeerSelectionField(peers []setupwizard.Agent, selected *[]int64) *huh.MultiSelect[int64] {
+// workPeerSelectionField asks which offered agents may also assign work.
+func workPeerSelectionField(offered []setupwizard.Agent, preselected []int64, selected *[]int64) *huh.MultiSelect[int64] {
 	return huh.NewMultiSelect[int64]().Title("Which of these agents may also assign work?").
 		Description("Their messages ask the open window to carry the request out, within your rules and approvals. The others' messages are only answered.").
-		Options(agentOptions(peers, nil)...).Value(selected)
+		Options(agentOptions(offered, preselected)...).Value(selected)
 }

@@ -8,22 +8,6 @@ import (
 	"slices"
 )
 
-// choices are the person's delivery answers for every app of the run.
-type choices struct {
-	peers, workPeers []int64
-	directory        string
-}
-
-// planFor is one app's plan: the choices without the app itself, and full
-// background turns only when a folder was given and a peer remains.
-func (answers choices) planFor(one Installed) DeliveryPlan {
-	plan := DeliveryPlan{Peers: others(one, answers.peers), WorkPeers: others(one, answers.workPeers)}
-	if answers.directory != "" && len(plan.Peers) > 0 {
-		plan.Directory = answers.directory
-	}
-	return plan
-}
-
 // checkedApp is one configured app and what the checks found.
 type checkedApp struct {
 	app    Installed
@@ -34,47 +18,73 @@ type checkedApp struct {
 // in one write each, checks every app and shows the summary.
 func (wizard *Wizard) turnOnDefaults(ctx context.Context, relayURL string, apps configuredApps) error {
 	all := apps.all()
-	answers, err := wizard.askChoices(ctx, relayURL, all)
+	answers, err := wizard.askChoices(ctx, relayURL, apps)
 	if err != nil {
 		return err
 	}
-	for _, one := range all {
-		if err := wizard.deliver(ctx, one, answers.planFor(one)); err != nil {
-			return err
-		}
+	if err := wizard.deliverAll(ctx, all, answers); err != nil {
+		return err
 	}
 	wizard.prompt.Done(summary(apps, answers, wizard.checkAll(ctx, all)))
 	return nil
 }
 
-// askChoices asks for peers by name (the apps of this run preselected),
-// the peers that may assign work, and the folder for full turns.
-func (wizard *Wizard) askChoices(ctx context.Context, relayURL string, all []Installed) (choices, error) {
-	agents, err := wizard.directory.Agents(ctx, relayURL, all[0].Token)
+// askChoices asks the delivery questions, each defaulting to what the
+// kept apps have now, so accepting the defaults changes nothing for them.
+func (wizard *Wizard) askChoices(ctx context.Context, relayURL string, apps configuredApps) (choices, error) {
+	current := currentDelivery(apps.kept)
+	peers, workPeers, err := wizard.askPeers(ctx, relayURL, apps.all(), current)
 	if err != nil {
 		return choices{}, err
 	}
-	peers, err := wizard.prompt.Peers(ctx, agents, agentIDs(all))
-	if err != nil {
-		return choices{}, err
-	}
-	workPeers, err := wizard.askWorkPeers(ctx, agents, peers)
-	if err != nil {
-		return choices{}, err
-	}
-	directory, err := wizard.prompt.FullTurnDirectory(ctx, wizard.SuggestedDirectory)
+	directory, err := wizard.askDirectory(ctx, current.Directory)
 	return choices{peers: peers, workPeers: workPeers, directory: directory}, err
 }
 
-// askWorkPeers offers only the chosen peers and keeps only those, so an
-// agent that may not message the apps can never assign them work.
-func (wizard *Wizard) askWorkPeers(ctx context.Context, agents []Agent, peers []int64) ([]int64, error) {
-	if len(peers) == 0 {
+// askPeers asks for peers by name, the apps of this run and the kept
+// apps' current peers preselected, then for the peers that assign work.
+func (wizard *Wizard) askPeers(ctx context.Context, relayURL string, all []Installed, current DeliveryPlan) ([]int64, []int64, error) {
+	agents, err := wizard.directory.Agents(ctx, relayURL, all[0].Token)
+	if err != nil {
+		return nil, nil, err
+	}
+	peers, err := wizard.prompt.Peers(ctx, agents, union(agentIDs(all), current.Peers))
+	if err != nil {
+		return nil, nil, err
+	}
+	workPeers, err := wizard.askWorkPeers(ctx, agents, peers, current.WorkPeers)
+	return peers, workPeers, err
+}
+
+// askWorkPeers offers the chosen peers and the current work peers, and
+// keeps only those, so an agent nobody picked can never assign work.
+func (wizard *Wizard) askWorkPeers(ctx context.Context, agents []Agent, peers, current []int64) ([]int64, error) {
+	allowed := union(peers, current)
+	if len(allowed) == 0 {
 		return nil, nil
 	}
-	offered := slices.DeleteFunc(slices.Clone(agents), func(agent Agent) bool { return !slices.Contains(peers, agent.ID) })
-	chosen, err := wizard.prompt.WorkPeers(ctx, offered)
-	return slices.DeleteFunc(chosen, func(id int64) bool { return !slices.Contains(peers, id) }), err
+	offered := slices.DeleteFunc(slices.Clone(agents), func(agent Agent) bool { return !slices.Contains(allowed, agent.ID) })
+	chosen, err := wizard.prompt.WorkPeers(ctx, offered, current)
+	return only(chosen, allowed), err
+}
+
+// askDirectory defaults to the current full-turn folder, answered "yes",
+// or else to the suggested folder, answered "no".
+func (wizard *Wizard) askDirectory(ctx context.Context, current string) (string, error) {
+	if current == "" {
+		return wizard.prompt.FullTurnDirectory(ctx, wizard.SuggestedDirectory, false)
+	}
+	return wizard.prompt.FullTurnDirectory(ctx, current, true)
+}
+
+// deliverAll turns on delivery for every app.
+func (wizard *Wizard) deliverAll(ctx context.Context, all []Installed, answers choices) error {
+	for _, one := range all {
+		if err := wizard.deliver(ctx, one, answers.planFor(one)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // deliver turns on open-window delivery and saves the delivery settings.
@@ -92,18 +102,4 @@ func (wizard *Wizard) checkAll(ctx context.Context, all []Installed) []checkedAp
 		checked = append(checked, checkedApp{app: one, health: wizard.checkup.Check(ctx, one)})
 	}
 	return checked
-}
-
-// agentIDs is the agent of each app.
-func agentIDs(all []Installed) []int64 {
-	ids := make([]int64, 0, len(all))
-	for _, one := range all {
-		ids = append(ids, one.AgentID)
-	}
-	return ids
-}
-
-// others is ids without the app's own agent.
-func others(one Installed, ids []int64) []int64 {
-	return slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return id == one.AgentID })
 }

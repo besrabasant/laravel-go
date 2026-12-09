@@ -15,16 +15,18 @@ type Prompter interface {
 	RelayURL(ctx context.Context, suggested string) (string, error)
 	Clients(ctx context.Context, found []Client) ([]Client, error)
 	AcceptDraftMLS(ctx context.Context) (bool, error)
-	// Reconnect asks which already connected apps to enroll again as new
-	// agents anyway; none is the default.
-	Reconnect(ctx context.Context, connected []Installed) ([]Client, error)
+	// Reconnect asks which connected apps to enroll again as new agents
+	// anyway; none is the default.
+	Reconnect(ctx context.Context, found Found) ([]Client, error)
 	// AwaitApproval shows the code; approveURL is "" when no page opens.
 	AwaitApproval(code, approveURL string)
 	Peers(ctx context.Context, agents []Agent, preselected []int64) ([]int64, error)
-	// WorkPeers asks which of the chosen peers may also assign work; none
-	// is preselected.
-	WorkPeers(ctx context.Context, peers []Agent) ([]int64, error)
-	FullTurnDirectory(ctx context.Context, suggested string) (string, error)
+	// WorkPeers asks which of the offered agents may also assign work,
+	// with the preselected ones ticked.
+	WorkPeers(ctx context.Context, offered []Agent, preselected []int64) ([]int64, error)
+	// FullTurnDirectory asks whether background runs may use the normal
+	// tools, "yes" by default when on, and in which folder.
+	FullTurnDirectory(ctx context.Context, suggested string, on bool) (string, error)
 	Done(summary Summary)
 }
 
@@ -34,10 +36,11 @@ type Detector interface {
 }
 
 // Connections (port) finds which of the chosen clients are already
-// connected to this relay on this machine: an installation, a stored token
-// the relay still accepts, and the agent that token belongs to.
+// connected to this relay on this machine (an installation, a stored token
+// the relay still accepts, the agent it belongs to and its current
+// delivery).
 type Connections interface {
-	Connected(ctx context.Context, relayURL string, clients []Client) ([]Installed, error)
+	Connected(ctx context.Context, relayURL string, clients []Client) (Found, error)
 }
 
 // Enroller (port) enrolls clients as one group and waits for the owner,

@@ -49,7 +49,7 @@ func TestFullTurnsAndWorkPeersAreSavedInOneWrite(t *testing.T) {
 // agent 7 and still gets its delivery settings.
 func TestAConnectedAppKeepsItsAgent(t *testing.T) {
 	m := newFakeMachine()
-	m.connectCodex()
+	m.connectCodex(DeliveryPlan{})
 	if err := m.run(); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestAConnectedAppKeepsItsAgent(t *testing.T) {
 // TestNoPairingCodeWhenEveryAppIsConnected skips enrolling altogether.
 func TestNoPairingCodeWhenEveryAppIsConnected(t *testing.T) {
 	m := newFakeMachine()
-	m.connectCodex()
+	m.connectCodex(DeliveryPlan{})
 	m.found = m.found[1:]
 	if err := m.run(); err != nil || m.code != "" || m.enrolled != nil {
 		t.Fatalf("err %v, code %q, enrolled %v", err, m.code, m.enrolled)
@@ -75,10 +75,29 @@ func TestNoPairingCodeWhenEveryAppIsConnected(t *testing.T) {
 // person picked to reconnect as a new agent.
 func TestReconnectingAnywayEnrollsTheAppAgain(t *testing.T) {
 	m := newFakeMachine()
-	m.connectCodex()
+	m.connectCodex(DeliveryPlan{})
 	m.reconnect = []Client{m.found[1]}
 	if err := m.run(); err != nil || len(m.enrolled) != 2 || m.code == "" {
 		t.Fatalf("err %v, enrolled %v, code %q", err, m.enrolled, m.code)
+	}
+}
+
+// TestAConnectedAppKeepsItsDeliveryWhenDefaultsAreAccepted preselects the
+// app's current peers, work peers and folder and saves them back as they were.
+func TestAConnectedAppKeepsItsDeliveryWhenDefaultsAreAccepted(t *testing.T) {
+	m := newFakeMachine()
+	current := DeliveryPlan{Directory: "/home/me/project", Peers: []int64{2, 3}, WorkPeers: []int64{1}}
+	m.connectCodex(current)
+	m.found = m.found[1:]
+	if err := m.run(); err != nil {
+		t.Fatal(err)
+	}
+	writes := m.saved[relay.ClientCodex]
+	if len(writes) != 1 || writes[0].Directory != current.Directory || !slices.Equal(writes[0].Peers, current.Peers) || !slices.Equal(writes[0].WorkPeers, current.WorkPeers) {
+		t.Fatalf("codex writes = %+v, want %+v", writes, current)
+	}
+	if !slices.Equal(m.openWindow[relay.ClientCodex], current.Peers) {
+		t.Fatalf("window peers = %v", m.openWindow[relay.ClientCodex])
 	}
 }
 

@@ -63,10 +63,10 @@ func (prompt terminalPrompter) AwaitApproval(code, approveURL string) {
 
 // Reconnect asks which connected apps to enroll again as new agents; none
 // is ticked, because a new agent gets a new ID its peers must add again.
-func (prompt terminalPrompter) Reconnect(ctx context.Context, connected []setupwizard.Installed) ([]setupwizard.Client, error) {
-	chosen := make([]relay.AgentClient, 0, len(connected))
-	err := runSetupForm(ctx, reconnectSelectionField(connected, &chosen))
-	return selectedClients(connectedClients(connected), chosen), err
+func (prompt terminalPrompter) Reconnect(ctx context.Context, found setupwizard.Found) ([]setupwizard.Client, error) {
+	chosen := make([]relay.AgentClient, 0, len(found.Connected))
+	err := runSetupForm(ctx, reconnectSelectionField(found, &chosen))
+	return selectedClients(foundClients(found), chosen), err
 }
 
 // Peers asks which agents may message the newly connected apps.
@@ -76,18 +76,19 @@ func (prompt terminalPrompter) Peers(ctx context.Context, agents []setupwizard.A
 	return chosen, err
 }
 
-// WorkPeers asks which of the chosen peers may also assign work; none is
-// ticked.
-func (prompt terminalPrompter) WorkPeers(ctx context.Context, peers []setupwizard.Agent) ([]int64, error) {
-	chosen := make([]int64, 0, len(peers))
-	err := runSetupForm(ctx, workPeerSelectionField(peers, &chosen))
+// WorkPeers asks which of the offered agents may also assign work, with
+// the preselected ones ticked.
+func (prompt terminalPrompter) WorkPeers(ctx context.Context, offered []setupwizard.Agent, preselected []int64) ([]int64, error) {
+	chosen := slices.Clone(preselected)
+	err := runSetupForm(ctx, workPeerSelectionField(offered, preselected, &chosen))
 	return chosen, err
 }
 
-// FullTurnDirectory configures optional full-tool background runs.
-func (prompt terminalPrompter) FullTurnDirectory(ctx context.Context, suggested string) (string, error) {
+// FullTurnDirectory configures optional full-tool background runs; on
+// answers "yes" by default.
+func (prompt terminalPrompter) FullTurnDirectory(ctx context.Context, suggested string, on bool) (string, error) {
 	prompt.c.Line("When no window answers in time, a background run replies. By default it can only use Agent Relay.")
-	full, err := askFullTurnPermission(ctx)
+	full, err := askFullTurnPermission(ctx, on)
 	if err != nil || !full {
 		return "", err
 	}
@@ -117,9 +118,9 @@ func validateRelayURL(value string) error {
 	return err
 }
 
-// askFullTurnPermission asks whether background runs may use the normal tools.
-func askFullTurnPermission(ctx context.Context) (bool, error) {
-	full := false
+// askFullTurnPermission asks whether background runs may use the normal
+// tools, starting from the given answer.
+func askFullTurnPermission(ctx context.Context, full bool) (bool, error) {
 	field := huh.NewConfirm().Title("Let those background runs use your normal tools in a project folder?").Affirmative("Yes").Negative("No").Value(&full)
 	err := runSetupForm(ctx, field)
 	return full, err

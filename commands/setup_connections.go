@@ -5,6 +5,7 @@ package commands
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"app/internal/relay"
@@ -13,38 +14,48 @@ import (
 	"app/internal/relay/setupwizard"
 )
 
-// localConnections (adapter) finds the chosen apps already connected to a
-// relay on this machine: registered installation, an agent-relay entry for
-// the same relay, a stored token, and a who_am_i the relay answers with it.
+// localConnections (adapter) finds the chosen apps connected to a relay on
+// this machine: a registered installation, an entry for the same relay, a
+// stored token the relay answers who_am_i with, and readable settings.
 type localConnections struct{}
 
-// Connected returns each connected app under the name it has on the relay.
-func (localConnections) Connected(ctx context.Context, relayURL string, clients []setupwizard.Client) ([]setupwizard.Installed, error) {
-	connected := make([]setupwizard.Installed, 0, len(clients))
+// Connected returns the connected apps under their relay names.
+func (localConnections) Connected(ctx context.Context, relayURL string, clients []setupwizard.Client) (setupwizard.Found, error) {
+	var found setupwizard.Found
 	for _, client := range clients {
-		if one, ok := existingConnection(ctx, relayURL, client); ok {
-			connected = append(connected, one)
+		if connection, setUp, err := lookUpConnection(ctx, relayURL, client); setUp && err == nil {
+			found.Connected = append(found.Connected, connection)
 		}
 	}
-	return connected, nil
+	return found, nil
 }
 
-// existingConnection is the client's connection to relayURL, if it has one.
-func existingConnection(ctx context.Context, relayURL string, client setupwizard.Client) (setupwizard.Installed, bool) {
+// lookUpConnection reports whether the client is set up for relayURL here
+// and, if so, its checked connection or why it could not be checked.
+func lookUpConnection(ctx context.Context, relayURL string, client setupwizard.Client) (setupwizard.Connection, bool, error) {
 	installationID, err := enrollclient.InstallationIDForClient(client.Kind)
 	if err != nil || !entryUsesRelay(client.Kind, relayURL) {
-		return setupwizard.Installed{}, false
+		return setupwizard.Connection{}, false, nil
 	}
+	connection, err := checkedConnection(ctx, relayURL, client, installationID)
+	return connection, true, err
+}
+
+// checkedConnection proves the stored token with who_am_i and reads the
+// app's current delivery.
+func checkedConnection(ctx context.Context, relayURL string, client setupwizard.Client, installationID string) (setupwizard.Connection, error) {
 	token, err := enrollclient.LoadToken(enrollclient.SystemCredentialStore{}, installationID)
 	if err != nil {
-		return setupwizard.Installed{}, false
+		return setupwizard.Connection{}, err
 	}
 	self, err := agentOfToken(ctx, relayURL, token)
 	if err != nil {
-		return setupwizard.Installed{}, false
+		return setupwizard.Connection{}, fmt.Errorf("the relay did not answer who_am_i with its token (%w)", err)
 	}
 	client.Name = self.Name
-	return setupwizard.Installed{Enrolled: setupwizard.Enrolled{Client: client, AgentID: self.ID, Token: token}, InstallationID: installationID}, true
+	installed := setupwizard.Installed{Enrolled: setupwizard.Enrolled{Client: client, AgentID: self.ID, Token: token}, InstallationID: installationID}
+	current, err := currentDelivery(installed)
+	return setupwizard.Connection{Installed: installed, Current: current}, err
 }
 
 // entryUsesRelay reports whether the client's agent-relay entry points at relayURL.

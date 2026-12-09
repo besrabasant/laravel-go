@@ -8,40 +8,52 @@ import (
 	"slices"
 )
 
-// configuredApps are the apps one run configures: those it kept because
-// they were already connected, and those it enrolled now.
+// configuredApps are the chosen apps sorted by what one run does with
+// them: kept because already connected, or enrolled now.
 type configuredApps struct {
-	kept, enrolled []Installed
+	kept     []Connection
+	enrolled []Installed
 }
 
-// all is every configured app, kept ones first.
+// all is every app the run configures, kept ones first.
 func (apps configuredApps) all() []Installed {
-	return append(slices.Clone(apps.kept), apps.enrolled...)
+	all := make([]Installed, 0, len(apps.kept)+len(apps.enrolled))
+	for _, one := range apps.kept {
+		all = append(all, one.Installed)
+	}
+	return append(all, apps.enrolled...)
 }
 
-// connect keeps the chosen apps already connected to this relay and
-// enrolls the rest under one code; with nothing to enroll no code is shown.
+// toEnroll is the clients not kept.
+func (apps configuredApps) toEnroll(clients []Client) []Client {
+	return slices.DeleteFunc(slices.Clone(clients), func(client Client) bool {
+		return slices.ContainsFunc(apps.kept, func(one Connection) bool { return one.Client.Kind == client.Kind })
+	})
+}
+
+// connect keeps the connected apps and enrolls the rest under one code;
+// with nothing to enroll no code is shown. An app ticked for reconnecting
+// is enrolled either way.
 func (wizard *Wizard) connect(ctx context.Context, relayURL string, clients []Client) (configuredApps, error) {
-	kept, err := wizard.keptConnections(ctx, relayURL, clients)
+	found, err := wizard.connections.Connected(ctx, relayURL, clients)
 	if err != nil {
 		return configuredApps{}, err
 	}
-	enrolled, err := wizard.enrollNew(ctx, relayURL, withoutKept(clients, kept))
-	return configuredApps{kept: kept, enrolled: enrolled}, err
+	again, err := wizard.askReconnect(ctx, found)
+	if err != nil {
+		return configuredApps{}, err
+	}
+	apps := configuredApps{kept: notTicked(found.Connected, again, Connection.client)}
+	apps.enrolled, err = wizard.enrollNew(ctx, relayURL, apps.toEnroll(clients))
+	return apps, err
 }
 
-// keptConnections are the connected apps the person did not pick to
-// reconnect as new agents; the question is asked only when one exists.
-func (wizard *Wizard) keptConnections(ctx context.Context, relayURL string, clients []Client) ([]Installed, error) {
-	connected, err := wizard.connections.Connected(ctx, relayURL, clients)
-	if err != nil || len(connected) == 0 {
-		return nil, err
+// askReconnect asks only when some app is connected.
+func (wizard *Wizard) askReconnect(ctx context.Context, found Found) ([]Client, error) {
+	if found.Empty() {
+		return nil, nil
 	}
-	again, err := wizard.prompt.Reconnect(ctx, connected)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(connected, func(one Installed) bool { return containsKind(again, one.Client) }), nil
+	return wizard.prompt.Reconnect(ctx, found)
 }
 
 // enrollNew enrolls clients under one code and installs each one.
@@ -69,14 +81,12 @@ func (wizard *Wizard) installAll(ctx context.Context, relayURL string, enrolled 
 	return installed, nil
 }
 
-// withoutKept is the clients that still need enrolling.
-func withoutKept(clients []Client, kept []Installed) []Client {
-	return slices.DeleteFunc(slices.Clone(clients), func(client Client) bool {
-		return slices.ContainsFunc(kept, func(one Installed) bool { return one.Client.Kind == client.Kind })
-	})
-}
+// client is the connected app's client.
+func (connection Connection) client() Client { return connection.Client }
 
-// containsKind reports whether clients holds a client of the same kind.
-func containsKind(clients []Client, client Client) bool {
-	return slices.ContainsFunc(clients, func(one Client) bool { return one.Kind == client.Kind })
+// notTicked keeps the apps whose client was not ticked in again.
+func notTicked[App any](apps []App, again []Client, clientOf func(App) Client) []App {
+	return slices.DeleteFunc(slices.Clone(apps), func(app App) bool {
+		return slices.ContainsFunc(again, func(one Client) bool { return one.Kind == clientOf(app).Kind })
+	})
 }
