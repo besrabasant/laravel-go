@@ -150,3 +150,15 @@ Residual duplicate risk: a push the session receives after the watcher stopped w
 ## Design patterns
 
 Use adapters at real integration boundaries, such as MCP and database access. Use a strategy only if the product gains genuinely different delivery policies. Keep construction in the application wiring and pass dependencies explicitly. Avoid generic repositories, service locators, and pattern wrappers that do not express a current domain rule.
+
+## Adding an agent client
+
+Each agent client (Claude Code, Codex, Antigravity today) plugs into the bridge through ports with one adapter per client. The relay server and the delivery core never name a client. To support a new client, such as Kilo Code or Kimi Code:
+
+1. Add the client to the `AgentClient` values the relay accepts.
+2. Add a background turn runtime: the CLI command that starts or resumes a turn and how to read the thread ID it reports (`turnRuntime`, one `turn_runtime_<client>.go` file).
+3. Optionally add a full turn strategy (`fullTurnStrategies`), a fork process builder (`forkProcessBuilders`), and a live session locator (`ownSessionLocators`), if the client supports those.
+4. Optionally add a window provider (`windowProvider`, one `window_provider_<client>.go` file): how the bridge names the window it serves to the relay and how it tells that window about a message routed to it. Without one, the client still sends and receives messages, but none are targeted at one of its windows.
+
+A client without an adapter for an optional port simply does not get that feature. Each adapter is tested against its port on its own, and the core is tested with fakes behind the ports.
+

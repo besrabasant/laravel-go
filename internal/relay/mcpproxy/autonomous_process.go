@@ -22,18 +22,14 @@ func runAutonomousTurn(ctx context.Context, bridge autonomousBridge, message aut
 	return executeAutonomousCommand(ctx, providerProcess{executable: executable, arguments: arguments, directory: workspace}, bridge, message)
 }
 
-// autonomousCommand selects the provider CLI and resumes its local relay transcript.
+// autonomousCommand is the client runtime's CLI command, or "" for a
+// client without one.
 func autonomousCommand(bridge autonomousBridge, prompt, workspace, sessionID string) (string, []string) {
-	switch bridge.client {
-	case relay.ClientCodex:
-		return "codex", codexAutonomousArguments(prompt, workspace, bridge, sessionID)
-	case relay.ClientClaude:
-		return "claude", claudeAutonomousArguments(prompt, sessionID)
-	case relay.ClientAntigravity:
-		return "agy", antigravityAutonomousArguments(prompt, sessionID)
-	default:
+	runtime, ok := turnRuntimes[bridge.client]
+	if !ok {
 		return "", nil
 	}
+	return runtime.Command(bridge, prompt, workspace, sessionID)
 }
 
 // executeAutonomousCommand runs a per-conversation turn and persists the
@@ -66,16 +62,11 @@ func persistFirstSessionID(bridge autonomousBridge, message autonomousMessage, s
 
 // sessionIDFromOutput extracts only the known provider thread identifier field.
 func sessionIDFromOutput(client relay.AgentClient, line string) string {
-	switch client {
-	case relay.ClientCodex:
-		return codexSessionID(line)
-	case relay.ClientAntigravity:
-		return antigravitySessionID(line)
-	case relay.ClientClaude:
-		return claudeSessionID(line)
-	default:
+	runtime, ok := turnRuntimes[client]
+	if !ok {
 		return ""
 	}
+	return runtime.SessionID(line)
 }
 
 // persistProviderSessionID stores a discovered provider thread beside retry state.
