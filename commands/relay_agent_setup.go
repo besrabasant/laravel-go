@@ -51,7 +51,7 @@ func (command *AgentRelaySetup) Run(ctx context.Context, c *console.Console) err
 // wizard wires the core to this machine's adapters.
 func (command *AgentRelaySetup) wizard(c *console.Console) *setupwizard.Wizard {
 	installer := &localInstaller{c: c, source: command.source}
-	wizard := setupwizard.New(consolePrompter{c: c}, pathDetector{}, httpGroupEnroller{}, installer, relayDirectory{}, localDelivery{installer: installer})
+	wizard := setupwizard.New(terminalPrompter{c: c}, pathDetector{}, httpGroupEnroller{}, installer, relayDirectory{}, localDelivery{installer: installer})
 	wizard.WithApprovalPage(httpApprovalPage{})
 	wizard.SuggestedURL = command.relayURL
 	wizard.SuggestedDirectory, _ = os.Getwd()
