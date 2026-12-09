@@ -2,6 +2,7 @@
 // Version: 1.0.0
 
 import type { EChartsCoreOption } from 'echarts/core';
+import { chartSymbol } from './graphIcons';
 import { fanAround, sideToward, spokeLabel } from './sessionFan';
 import type { Agent, Conversation, RelaySession } from './types';
 
@@ -16,6 +17,9 @@ type GraphNode = {
     x: number;
     y: number;
     value?: string;
+    /** An icon from graphIcons; the relay hub keeps the default circle. */
+    symbol?: string;
+    symbolKeepAspect?: boolean;
     symbolSize: number;
     itemStyle: Record<string, string | number>;
     label: Record<string, string | number | boolean | number[] | undefined>;
@@ -76,6 +80,8 @@ function conversationNodes(conversations: Conversation[], center: Point, radius:
         id: `conversation:${item.id}`,
         name: item.name || item.members.join(' ↔ ') || 'Agent conversation',
         ...orbit(index, conversations.length, center, radius),
+        symbol: chartSymbol('conversation'),
+        symbolKeepAspect: true,
         symbolSize: 34,
         itemStyle: { color: '#6366f1', borderColor: '#c7d2fe', borderWidth: 1 },
         label: { show: true, color: '#c7d2fe', fontSize: 11 },
@@ -90,7 +96,9 @@ function agentNodes(agents: Agent[], center: Point, radius: number): GraphNode[]
             id: agentKey(agent.id),
             name: agent.pendingInboxCount ? `${agent.name} · ${agent.pendingInboxCount} pending` : agent.name,
             ...point,
-            symbolSize: 24,
+            symbol: chartSymbol('agent'),
+            symbolKeepAspect: true,
+            symbolSize: 28,
             itemStyle: { color: agent.pendingInboxCount ? '#f59e0b' : '#38bdf8' },
             label: {
                 show: true,
@@ -117,7 +125,9 @@ function sessionNodes(agents: Agent[], sessions: RelaySession[], center: Point, 
             name: session.name || `${session.client} session`,
             value: `${session.client} · ${session.online ? 'online' : 'offline'}`,
             ...point,
-            symbolSize: 13,
+            symbol: chartSymbol(session.online ? 'sessionOnline' : 'sessionOffline'),
+            symbolKeepAspect: true,
+            symbolSize: 18,
             itemStyle: {
                 color: session.online ? '#4ade80' : '#94a3b8',
                 borderColor: session.online ? '#bbf7d0' : '#cbd5e1',

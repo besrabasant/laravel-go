@@ -8,6 +8,7 @@ import { AgentTopology } from './AgentTopology';
 import { ConversationTranscript } from './ConversationTranscript';
 import { DashboardOverlayCards } from './DashboardOverlayCards';
 import { LiveCountsPanel } from './LiveCountsPanel';
+import { TopologyLegend } from './TopologyLegend';
 import type { Flight } from './trafficFlights';
 import type { RelayDashboard } from './types';
 import { useLiveTraffic } from './useLiveTraffic';
@@ -123,30 +124,6 @@ function TopologySection({ dashboard, overlay, flights, trafficLive }: TopologyS
             />
             <TopologyLegend />
         </section>
-    );
-}
-
-/** Explain the topology graph's node and delivery colors. */
-function TopologyLegend() {
-    const entries = [
-        ['bg-emerald-400', 'Relay hub'],
-        ['bg-indigo-400', 'Conversation'],
-        ['bg-sky-400', 'Agent'],
-        ['bg-green-400', 'Session online'],
-        ['bg-slate-400', 'Session offline'],
-        ['bg-amber-400', 'Pending inbox'],
-        ['bg-amber-300', 'Message in transit or waiting'],
-        ['bg-emerald-300', 'Message read'],
-    ];
-    return (
-        <div className="flex flex-wrap justify-center gap-5 text-xs text-zinc-500">
-            {entries.map(([color, label]) => (
-                <span key={label}>
-                    <i className={`mr-2 inline-block h-2 w-2 rounded-full ${color}`} />
-                    {label}
-                </span>
-            ))}
-        </div>
     );
 }
 

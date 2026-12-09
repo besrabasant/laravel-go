@@ -11,7 +11,7 @@ export type Flow = {
     path: string;
     /** Green once read, amber while waiting. */
     color: string;
-    /** A live send: an arrow travels the path once. A waiting one is a faint path only. */
+    /** A live send: an aeroplane travels the path once. A waiting one is a faint path only. */
     moving: boolean;
     /** Read: the path fades out. */
     read: boolean;

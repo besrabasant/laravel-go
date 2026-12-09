@@ -2,6 +2,7 @@
 // Version: 1.0.0
 
 import { useCallback } from 'react';
+import { aeroplanePath } from './graphIcons';
 import type { Flow } from './trafficFlows';
 
 /** How long a live message takes to travel from its sender to its recipient. */
@@ -25,7 +26,7 @@ export function FlowOverlay({ flows, size }: { flows: Flow[]; size: { width: num
                         strokeDasharray="4 7"
                         strokeOpacity={flow.moving ? 0.5 : 0.2}
                     />
-                    {flow.moving && <TravellingArrow path={flow.path} color={flow.color} />}
+                    {flow.moving && <TravellingPlane path={flow.path} color={flow.color} />}
                 </g>
             ))}
         </svg>
@@ -33,14 +34,16 @@ export function FlowOverlay({ flows, size }: { flows: Flow[]; size: { width: num
 }
 
 /**
- * An arrow that travels the path once and stays at the recipient. The animation starts when the
- * arrow is added: SVG would otherwise time it from when the page loaded, so it would already be over.
+ * An aeroplane that carries the message along the path once and stays at the recipient. The
+ * animation starts when the plane is added: SVG would otherwise time it from when the page loaded,
+ * so it would already be over.
  */
-function TravellingArrow({ path, color }: { path: string; color: string }) {
+function TravellingPlane({ path, color }: { path: string; color: string }) {
     // Stable, so a re-render does not start the journey again.
     const start = useCallback((motion: SVGAnimateMotionElement | null) => motion?.beginElement(), []);
     return (
-        <polygon points="-7,-4 7,0 -7,4" fill={color}>
+        <g>
+            <path d={aeroplanePath} fill={color} stroke="white" strokeWidth={0.6} strokeLinejoin="round" />
             <animateMotion
                 ref={start}
                 begin="indefinite"
@@ -49,6 +52,6 @@ function TravellingArrow({ path, color }: { path: string; color: string }) {
                 path={path}
                 rotate="auto"
             />
-        </polygon>
+        </g>
     );
 }
