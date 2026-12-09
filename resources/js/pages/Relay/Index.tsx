@@ -2,9 +2,11 @@
 // Version: 1.0.0
 
 import { Head, Link, usePoll } from '@inertiajs/react';
+import type { ReactNode } from 'react';
 import { AgentPanels } from './AgentPanels';
 import { AgentTopology } from './AgentTopology';
 import { ConversationTranscript } from './ConversationTranscript';
+import { DashboardOverlayCards } from './DashboardOverlayCards';
 import { LiveCountsPanel } from './LiveCountsPanel';
 import type { RelayDashboard } from './types';
 import { useRelayCounts } from './useRelayCounts';
@@ -22,7 +24,10 @@ export default function Index({ dashboard }: { dashboard: RelayDashboard }) {
             <div className="mx-auto max-w-7xl">
                 <DashboardHeader />
                 <LiveCountsPanel {...liveCounts} />
-                <TopologySection dashboard={dashboard} />
+                <TopologySection
+                    dashboard={dashboard}
+                    overlay={<DashboardOverlayCards dashboard={dashboard} liveCounts={liveCounts} />}
+                />
                 <div className="grid gap-6 lg:grid-cols-[0.8fr_1.2fr]">
                     <AgentPanels agents={dashboard.agents} conversations={dashboard.conversations} />
                     <ConversationTranscript conversations={dashboard.conversations} messages={dashboard.messages} />
@@ -61,7 +66,7 @@ function DashboardHeader() {
 }
 
 /** Render the relay-centered topology and its direction/status legend. */
-function TopologySection({ dashboard }: { dashboard: RelayDashboard }) {
+function TopologySection({ dashboard, overlay }: { dashboard: RelayDashboard; overlay: ReactNode }) {
     return (
         <section className="mb-6 rounded-2xl border border-white/10 bg-white/[0.03] p-5">
             <div className="mb-2">
@@ -75,6 +80,7 @@ function TopologySection({ dashboard }: { dashboard: RelayDashboard }) {
                 agents={dashboard.agents}
                 conversations={dashboard.conversations}
                 messages={dashboard.messages}
+                overlay={overlay}
             />
             <TopologyLegend />
         </section>

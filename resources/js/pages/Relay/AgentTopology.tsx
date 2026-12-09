@@ -7,9 +7,10 @@ import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
 import type { EChartsCoreOption } from 'echarts/core';
 import ReactECharts from 'echarts-for-react/lib/core';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { projectionTransform } from './chartProjection';
 import { GraphViewportControls } from './GraphViewportControls';
+import { TopologyOverlay } from './TopologyOverlay';
 import type { Agent, Conversation, RelayMessage } from './types';
 import { useChartProjection } from './useChartProjection';
 import { useFullscreen } from './useFullscreen';
@@ -40,10 +41,13 @@ export function AgentTopology({
     agents,
     conversations,
     messages,
+    overlay,
 }: {
     agents: Agent[];
     conversations: Conversation[];
     messages: RelayMessage[];
+    /** Cards shown over the graph in full screen. */
+    overlay?: ReactNode;
 }) {
     const container = useRef<HTMLDivElement>(null);
     const [size, setSize] = useState({ width: 800, height: 430 });
@@ -85,6 +89,7 @@ export function AgentTopology({
                 onReset={viewport.reset}
                 fullscreen={fullscreen}
             />
+            {fullscreen.active && overlay && <TopologyOverlay>{overlay}</TopologyOverlay>}
         </div>
     );
 }
