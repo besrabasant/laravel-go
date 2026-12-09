@@ -39,10 +39,7 @@ func (wizard *Wizard) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	show := func(code string) {
-		wizard.prompt.AwaitApproval(code, strings.TrimSuffix(relayURL, "/")+"/relay/enrollments")
-	}
-	enrolled, err := wizard.enroll.Enroll(ctx, relayURL, clients, show)
+	enrolled, err := wizard.enroll.Enroll(ctx, relayURL, clients, wizard.showCode(relayURL))
 	if err != nil {
 		return err
 	}
@@ -51,6 +48,13 @@ func (wizard *Wizard) Run(ctx context.Context) error {
 		return err
 	}
 	return wizard.turnOnDefaults(ctx, relayURL, installed)
+}
+
+// showCode shows the group's code and the relay page that approves it.
+func (wizard *Wizard) showCode(relayURL string) func(string) {
+	return func(code string) {
+		wizard.prompt.AwaitApproval(code, strings.TrimSuffix(relayURL, "/")+"/relay/enrollments")
+	}
 }
 
 // choose asks for the relay, the clients and the encryption opt-in.
