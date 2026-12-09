@@ -4,13 +4,16 @@
 import { GraphChart } from 'echarts/charts';
 import { TooltipComponent } from 'echarts/components';
 import * as echarts from 'echarts/core';
-import { CanvasRenderer } from 'echarts/renderers';
+import { SVGRenderer } from 'echarts/renderers';
 import type { EChartsCoreOption } from 'echarts/core';
 import ReactECharts from 'echarts-for-react/lib/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { GraphViewportControls } from './GraphViewportControls';
 import type { Agent, Conversation, RelayMessage } from './types';
+import { useGraphViewport } from './useGraphViewport';
 
-echarts.use([GraphChart, TooltipComponent, CanvasRenderer]);
+// SVG keeps the graph sharp when the view is zoomed with a CSS transform.
+echarts.use([GraphChart, TooltipComponent, SVGRenderer]);
 
 /** Cartesian coordinate used by graph nodes and animated routes. */
 type Point = { x: number; y: number };
@@ -44,16 +47,29 @@ export function AgentTopology({
     const [reducedMotion, setReducedMotion] = useState(false);
     useEffect(() => observeTopologySize(container, setSize), []);
     useEffect(() => observeMotionPreference(setReducedMotion), []);
+    const viewport = useGraphViewport(container);
     const option = useMemo(() => createTopologyOption(agents, conversations, size), [agents, conversations, size]);
     const flows = useMemo(() => createAnimatedFlows(agents, messages, size), [agents, messages, size]);
     return (
-        <div ref={container} className="relative h-[430px] w-full">
-            {!reducedMotion && <FlowOverlay flows={flows} size={size} />}
-            <ReactECharts
-                echarts={echarts}
-                option={option}
-                style={{ height: '100%', position: 'relative', width: '100%', zIndex: 1 }}
-                opts={{ renderer: 'canvas' }}
+        <div
+            ref={container}
+            className="relative h-[430px] w-full cursor-grab touch-none overflow-hidden active:cursor-grabbing"
+            {...viewport.panHandlers}
+        >
+            <div className="absolute inset-0 origin-top-left" style={{ transform: viewport.transform }}>
+                {!reducedMotion && <FlowOverlay flows={flows} size={size} />}
+                <ReactECharts
+                    echarts={echarts}
+                    option={option}
+                    style={{ height: '100%', position: 'relative', width: '100%', zIndex: 1 }}
+                    opts={{ renderer: 'svg' }}
+                />
+            </div>
+            <GraphViewportControls
+                scale={viewport.scale}
+                onZoomIn={viewport.zoomIn}
+                onZoomOut={viewport.zoomOut}
+                onReset={viewport.reset}
             />
         </div>
     );
