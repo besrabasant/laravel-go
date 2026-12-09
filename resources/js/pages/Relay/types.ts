@@ -23,6 +23,10 @@ export type InboxItem = {
     conversationId: number;
     /** Display name of the message sender. */
     sender: string;
+    /** Provider window the message was sent from, when known. */
+    senderSessionId?: number;
+    /** Provider window the message is addressed to; absent when any of the agent's windows may take it. */
+    targetSessionId?: number;
     /** Relay acceptance timestamp. */
     createdAt: string;
 };

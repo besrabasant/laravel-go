@@ -20,11 +20,14 @@ type Agent struct {
 	Inbox             []InboxItem `json:"inbox"`
 }
 
+// InboxItem is one delivery still waiting for an agent: routing metadata only, never content.
 type InboxItem struct {
-	ID             int64     `json:"id"`
-	ConversationID int64     `json:"conversationId"`
-	Sender         string    `json:"sender"`
-	CreatedAt      time.Time `json:"createdAt"`
+	ID              int64     `json:"id"`
+	ConversationID  int64     `json:"conversationId"`
+	Sender          string    `json:"sender"`
+	SenderSessionID *int64    `json:"senderSessionId,omitempty"`
+	TargetSessionID *int64    `json:"targetSessionId,omitempty"`
+	CreatedAt       time.Time `json:"createdAt"`
 }
 
 type Conversation struct {
@@ -84,7 +87,7 @@ func Show(r *web.Request) *web.Response {
 	inboxRows, err := db.Table("relay_message_receipts").
 		Join("relay_messages", "relay_messages.id", "=", "relay_message_receipts.message_id").
 		Join("relay_agents", "relay_agents.id", "=", "relay_messages.sender_id").
-		Select("relay_message_receipts.recipient_id", "relay_messages.id", "relay_messages.conversation_id", "relay_agents.name as sender", "relay_messages.created_at").
+		Select("relay_message_receipts.recipient_id", "relay_messages.id", "relay_messages.conversation_id", "relay_agents.name as sender", "relay_messages.sender_session_id", "relay_message_receipts.target_session_id", "relay_messages.created_at").
 		WhereNull("relay_message_receipts.acknowledged_at").
 		OrderByDesc("relay_message_receipts.id").
 		Limit(100).
@@ -94,7 +97,7 @@ func Show(r *web.Request) *web.Response {
 	}
 	inboxesByAgent := make(map[int64][]InboxItem)
 	for _, item := range inboxRows {
-		inboxesByAgent[item.RecipientID] = append(inboxesByAgent[item.RecipientID], InboxItem{ID: item.ID, ConversationID: item.ConversationID, Sender: item.Sender, CreatedAt: item.CreatedAt})
+		inboxesByAgent[item.RecipientID] = append(inboxesByAgent[item.RecipientID], InboxItem{ID: item.ID, ConversationID: item.ConversationID, Sender: item.Sender, SenderSessionID: item.SenderSessionID, TargetSessionID: item.TargetSessionID, CreatedAt: item.CreatedAt})
 	}
 	for _, agent := range agents {
 		data.Agents = append(data.Agents, Agent{ID: agent.ID, Name: agent.Name, CreatedAt: agent.CreatedAt, PendingInboxCount: pendingByAgent[agent.ID], Inbox: inboxesByAgent[agent.ID]})

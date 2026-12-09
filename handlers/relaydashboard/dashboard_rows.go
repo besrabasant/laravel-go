@@ -51,9 +51,11 @@ type messageRecipientRow struct {
 }
 
 type inboxRow struct {
-	RecipientID    int64     `db:"recipient_id"`
-	ID             int64     `db:"id"`
-	ConversationID int64     `db:"conversation_id"`
-	Sender         string    `db:"sender"`
-	CreatedAt      time.Time `db:"created_at"`
+	RecipientID     int64     `db:"recipient_id"`
+	ID              int64     `db:"id"`
+	ConversationID  int64     `db:"conversation_id"`
+	Sender          string    `db:"sender"`
+	SenderSessionID *int64    `db:"sender_session_id"`
+	TargetSessionID *int64    `db:"target_session_id"`
+	CreatedAt       time.Time `db:"created_at"`
 }

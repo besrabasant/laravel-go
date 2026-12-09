@@ -18,7 +18,11 @@ export function DashboardOverlayCards({
     return (
         <>
             <LiveCountsPanel {...liveCounts} />
-            <AgentPanels agents={dashboard.agents} conversations={dashboard.conversations} />
+            <AgentPanels
+                agents={dashboard.agents}
+                sessions={dashboard.sessions}
+                conversations={dashboard.conversations}
+            />
             <ConversationTranscript conversations={dashboard.conversations} messages={dashboard.messages} />
         </>
     );

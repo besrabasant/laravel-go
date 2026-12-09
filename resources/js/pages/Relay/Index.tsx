@@ -35,7 +35,11 @@ export default function Index({ dashboard }: { dashboard: RelayDashboard }) {
                     overlay={<DashboardOverlayCards dashboard={dashboard} liveCounts={liveCounts} />}
                 />
                 <div className="grid gap-6 lg:grid-cols-[0.8fr_1.2fr]">
-                    <AgentPanels agents={dashboard.agents} conversations={dashboard.conversations} />
+                    <AgentPanels
+                        agents={dashboard.agents}
+                        sessions={dashboard.sessions}
+                        conversations={dashboard.conversations}
+                    />
                     <ConversationTranscript conversations={dashboard.conversations} messages={dashboard.messages} />
                 </div>
                 <DashboardFooter />

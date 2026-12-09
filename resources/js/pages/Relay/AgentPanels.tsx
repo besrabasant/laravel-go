@@ -1,21 +1,29 @@
 // SPDX-License-Identifier: MIT
 // Version: 1.0.0
 
-import { formatRelayDate } from './formatDate';
-import type { Agent, Conversation } from './types';
+import type { Agent, Conversation, RelaySession } from './types';
+import { describeWaiting } from './waitingDelivery';
 
 /** Show registered agents, pending inbox metadata, and named conversation membership. */
-export function AgentPanels({ agents, conversations }: { agents: Agent[]; conversations: Conversation[] }) {
+export function AgentPanels({
+    agents,
+    sessions,
+    conversations,
+}: {
+    agents: Agent[];
+    sessions: RelaySession[];
+    conversations: Conversation[];
+}) {
     return (
         <div className="space-y-6">
-            <AgentInboxPanel agents={agents} />
+            <AgentInboxPanel agents={agents} sessions={sessions} conversations={conversations} />
             <ConversationDirectory conversations={conversations} />
         </div>
     );
 }
 
 /** Render pending deliveries without displaying database identifiers or message content. */
-function AgentInboxPanel({ agents }: { agents: Agent[] }) {
+function AgentInboxPanel({ agents, ...context }: { agents: Agent[] } & InboxContext) {
     return (
         <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
             <div className="mb-4 flex items-center justify-between">
@@ -23,14 +31,15 @@ function AgentInboxPanel({ agents }: { agents: Agent[] }) {
                 <span className="text-sm text-zinc-500">{agents.length} agents</span>
             </div>
             <p className="mb-4 text-xs text-zinc-500">
-                Inbox previews show sender and delivery metadata only, capped at the latest 100 pending deliveries.
+                Messages are end-to-end encrypted, so each waiting one shows who sent it, where it is going and why it
+                is still unread, never its content. Capped at the latest 100 pending deliveries.
             </p>
             {agents.length === 0 ? (
                 <EmptyNotice>No agents registered yet.</EmptyNotice>
             ) : (
                 <ul className="divide-y divide-white/10">
                     {agents.map((agent) => (
-                        <AgentInbox key={agent.id} agent={agent} />
+                        <AgentInbox key={agent.id} agent={agent} {...context} />
                     ))}
                 </ul>
             )}
@@ -38,8 +47,12 @@ function AgentInboxPanel({ agents }: { agents: Agent[] }) {
     );
 }
 
-/** Render one agent and its pending delivery summaries. */
-function AgentInbox({ agent }: { agent: Agent }) {
+/** Sessions and conversations used to explain waiting deliveries. */
+type InboxContext = { sessions: RelaySession[]; conversations: Conversation[] };
+
+/** Render one agent and why each of its pending deliveries is still waiting. */
+function AgentInbox({ agent, sessions, conversations }: { agent: Agent } & InboxContext) {
+    const now = new Date();
     return (
         <li className="py-4 first:pt-0 last:pb-0">
             <div className="flex items-center justify-between gap-4">
@@ -47,15 +60,24 @@ function AgentInbox({ agent }: { agent: Agent }) {
                 <PendingBadge count={agent.pendingInboxCount} />
             </div>
             {agent.inbox.map((item) => (
-                <div
+                <WaitingRow
                     key={`${agent.id}:${item.id}`}
-                    className="ml-3 mt-3 border-l border-white/10 py-1 pl-4 text-xs text-zinc-500"
-                >
-                    <span className="text-zinc-300">{item.sender} sent an encrypted message</span>
-                    <time className="mt-1 block">{formatRelayDate(item.createdAt)}</time>
-                </div>
+                    {...describeWaiting(item, agent, sessions, conversations, now)}
+                />
             ))}
         </li>
+    );
+}
+
+/** One waiting delivery: sender, conversation, reason and age. */
+function WaitingRow({ from, conversation, reason, stuck, age }: ReturnType<typeof describeWaiting>) {
+    return (
+        <div className="ml-3 mt-3 border-l border-white/10 py-1 pl-4 text-xs text-zinc-500">
+            <span className="text-zinc-300">From {from}</span> in {conversation}
+            <span className={`mt-1 block ${stuck ? 'text-amber-300' : ''}`}>
+                {reason} · waiting {age}
+            </span>
+        </div>
     );
 }
 
