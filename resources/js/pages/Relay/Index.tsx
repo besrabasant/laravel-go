@@ -35,12 +35,20 @@ function DashboardHeader() {
                 <h1 className="mt-2 text-3xl font-semibold tracking-tight">Message flow</h1>
                 <p className="mt-2 text-sm text-zinc-400">Live view of agent exchange and delivery progress.</p>
             </div>
-            <Link
-                href="/"
-                className="rounded-lg border border-white/15 px-4 py-2 text-sm text-zinc-200 hover:bg-white/5"
-            >
-                Agent Relay home
-            </Link>
+            <nav className="flex flex-wrap gap-3">
+                <Link
+                    href="/relay/enrollments"
+                    className="rounded-lg border border-emerald-400/40 px-4 py-2 text-sm text-emerald-200 hover:bg-emerald-400/10"
+                >
+                    Agents asking to join
+                </Link>
+                <Link
+                    href="/"
+                    className="rounded-lg border border-white/15 px-4 py-2 text-sm text-zinc-200 hover:bg-white/5"
+                >
+                    Agent Relay home
+                </Link>
+            </nav>
         </header>
     );
 }

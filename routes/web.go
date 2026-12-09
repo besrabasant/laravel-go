@@ -12,6 +12,7 @@ import (
 
 	docsHandler "app/handlers/docs"
 	"app/handlers/relaydashboard"
+	"app/handlers/relayenrollments"
 	"app/handlers/welcome"
 	"app/services"
 )
@@ -20,7 +21,11 @@ import (
 func Web(route *routing.Router, cfg *config.Config) {
 	if cfg.App.Env == config.Local || cfg.App.Env == config.Testing {
 		route.Get("/", welcome.ShowWithDashboard)
-		route.Get("/relay", relaydashboard.Show).Middleware(web.MiddlewareFunc(relaydashboard.LoopbackOnly))
+		loopback := web.MiddlewareFunc(relaydashboard.LoopbackOnly)
+		route.Get("/relay", relaydashboard.Show).Middleware(loopback)
+		route.Get("/relay/enrollments", relayenrollments.Show).Middleware(loopback)
+		route.Post("/relay/enrollments/approve", relayenrollments.Approve).Middleware(loopback)
+		route.Post("/relay/enrollments/reject", relayenrollments.Reject).Middleware(loopback)
 	} else {
 		route.Get("/", welcome.Show)
 	}

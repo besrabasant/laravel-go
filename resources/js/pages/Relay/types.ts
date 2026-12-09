@@ -68,3 +68,17 @@ export type RelayDashboard = {
     /** Latest encrypted message routing metadata. */
     messages: RelayMessage[];
 };
+
+/** One agent asking to join the relay; its pairing code is never sent to the page. */
+export type EnrollmentRequest = {
+    /** Internal request key, used to post the decision. */
+    id: string;
+    /** Name the agent asked to register under. */
+    name: string;
+    /** Agent client: claude, codex or antigravity. */
+    client: string;
+    /** When the agent asked. */
+    createdAt: string;
+    /** When the request lapses. */
+    expiresAt: string;
+};

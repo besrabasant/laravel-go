@@ -23,7 +23,9 @@ The command also installs the local MLS helper, creates a persistent MLS identit
 
 Use `--client codex` or `--client antigravity` for those clients. Set `--url` to the public HTTPS origin for a hosted relay, without `/mcp`. The command prints a short pairing code and waits up to 15 minutes. The device secret stays in memory and is never written to disk.
 
-On the relay host, review requests and approve the exact code shown by the agent:
+On the relay host, open the dashboard's **Agents asking to join** page (`/relay/enrollments`, local relays only, reachable from the relay's own machine). It lists each request by name and client, never by code. Type the code the agent shows and press **Approve**; a wrong code changes nothing. Reject any request whose code you cannot see on an agent you are setting up yourself. The page refuses cross-site form posts and requests from other machines.
+
+The same decisions are available from the relay host's shell; approve the exact code shown by the agent:
 
 ```sh
 go run . relay:enrollment:list
