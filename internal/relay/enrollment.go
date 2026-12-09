@@ -29,10 +29,13 @@ const (
 )
 
 type EnrollmentRequest struct {
-	ID        string          `json:"id" db:"request_id"`
-	Name      string          `json:"name"`
-	Client    AgentClient     `json:"client"`
-	UserCode  string          `json:"user_code"`
+	ID       string      `json:"id" db:"request_id"`
+	Name     string      `json:"name"`
+	Client   AgentClient `json:"client"`
+	UserCode string      `json:"user_code"`
+	// GroupID is the ID of the request leading this one's group, or empty:
+	// approving or rejecting the leader decides the whole group.
+	GroupID   string          `json:"group_id,omitempty" db:"group_id"`
 	State     EnrollmentState `json:"state"`
 	AgentID   *int64          `json:"agent_id,omitempty"`
 	ExpiresAt time.Time       `json:"expires_at"`
@@ -71,55 +74,6 @@ func NewEnrollmentService(store EnrollmentStore) *EnrollmentService {
 	return &EnrollmentService{store: store}
 }
 
-func (s *EnrollmentService) Request(ctx context.Context, name string, client AgentClient) (EnrollmentChallenge, error) {
-	name = strings.TrimSpace(name)
-	var err error
-	client, err = ParseAgentClient(string(client))
-	if err != nil {
-		return EnrollmentChallenge{}, err
-	}
-	if name == "" || len(name) > 80 {
-		return EnrollmentChallenge{}, fmt.Errorf("%w: agent name must be 1 to 80 characters", ErrInvalid)
-	}
-
-	now := date.Now(ctx)
-	if _, err := s.store.PruneEnrollments(ctx, now, now.Add(-24*time.Hour)); err != nil {
-		return EnrollmentChallenge{}, fmt.Errorf("clean up old enrollment requests: %w", err)
-	}
-	for range 5 {
-		requestID, err := randomText(24)
-		if err != nil {
-			return EnrollmentChallenge{}, fmt.Errorf("generate enrollment ID: %w", err)
-		}
-		userCode, err := randomUserCode()
-		if err != nil {
-			return EnrollmentChallenge{}, fmt.Errorf("generate enrollment code: %w", err)
-		}
-		deviceCode, err := randomText(32)
-		if err != nil {
-			return EnrollmentChallenge{}, fmt.Errorf("generate device code: %w", err)
-		}
-
-		request := EnrollmentRequest{
-			ID:        requestID,
-			Name:      name,
-			Client:    client,
-			UserCode:  userCode,
-			State:     EnrollmentPending,
-			ExpiresAt: now.Add(15 * time.Minute),
-			CreatedAt: now,
-		}
-		if err := s.store.CreateEnrollment(ctx, request, hashSecret(deviceCode)); err != nil {
-			if errors.Is(err, ErrConflict) {
-				continue
-			}
-			return EnrollmentChallenge{}, err
-		}
-		return EnrollmentChallenge{RequestID: requestID, UserCode: userCode, DeviceCode: deviceCode, ExpiresAt: request.ExpiresAt}, nil
-	}
-	return EnrollmentChallenge{}, fmt.Errorf("%w: could not allocate a unique enrollment code", ErrConflict)
-}
-
 func (s *EnrollmentService) Status(ctx context.Context, requestID, deviceCode string) (EnrollmentResult, error) {
 	if requestID == "" || deviceCode == "" {
 		return EnrollmentResult{}, ErrNotFound
@@ -155,11 +109,11 @@ func (s *EnrollmentService) Pending(ctx context.Context) ([]EnrollmentRequest, e
 }
 
 func (s *EnrollmentService) Approve(ctx context.Context, userCode string) (EnrollmentRequest, error) {
-	return s.store.ApproveEnrollment(ctx, normalizeUserCode(userCode), date.Now(ctx))
+	return s.decideGroup(ctx, userCode, s.store.ApproveEnrollment)
 }
 
 func (s *EnrollmentService) Reject(ctx context.Context, userCode string) (EnrollmentRequest, error) {
-	return s.store.RejectEnrollment(ctx, normalizeUserCode(userCode), date.Now(ctx))
+	return s.decideGroup(ctx, userCode, s.store.RejectEnrollment)
 }
 
 func (s *EnrollmentService) Prune(ctx context.Context, retention time.Duration) (int64, error) {
@@ -197,15 +151,12 @@ func (s *EnrollmentService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	var input struct {
-		Name   string      `json:"name"`
-		Client AgentClient `json:"client"`
-	}
+	var input enrollmentInput
 	if err := decodeEnrollmentBody(w, r, &input); err != nil {
 		writeEnrollmentError(w, http.StatusBadRequest, err)
 		return
 	}
-	challenge, err := s.Request(r.Context(), input.Name, input.Client)
+	challenge, err := s.requestFor(r.Context(), input)
 	if err != nil {
 		writeEnrollmentError(w, enrollmentStatus(err), err)
 		return

@@ -8,6 +8,7 @@
 package relayenrollments
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -28,13 +29,19 @@ type decisions interface {
 	RejectRequest(ctx context.Context, requestID string) (relay.EnrollmentRequest, error)
 }
 
-// pendingRow is one request as the page shows it: never its code.
+// pendingRow is one request, or one group set up together, as the page
+// shows it: never its code.
 type pendingRow struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Client    string    `json:"client"`
-	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
+	ID        string         `json:"id"`
+	Agents    []pendingAgent `json:"agents"`
+	CreatedAt time.Time      `json:"created_at"`
+	ExpiresAt time.Time      `json:"expires_at"`
+}
+
+// pendingAgent is one agent asking to join.
+type pendingAgent struct {
+	Name   string `json:"name"`
+	Client string `json:"client"`
 }
 
 // decisionsOf is the request's enrollment service.
@@ -46,11 +53,25 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	return inertia.Render("Relay/Enrollments", inertia.Props{"requests": groupedRows(pending)})
+}
+
+// groupedRows lists each group's leader with every agent of its group.
+func groupedRows(pending []relay.EnrollmentRequest) []pendingRow {
 	rows := make([]pendingRow, 0, len(pending))
+	index := map[string]int{}
 	for _, request := range pending {
-		rows = append(rows, pendingRow{ID: request.ID, Name: request.Name, Client: string(request.Client), CreatedAt: request.CreatedAt, ExpiresAt: request.ExpiresAt})
+		if request.GroupID == "" {
+			index[request.ID] = len(rows)
+			rows = append(rows, pendingRow{ID: request.ID, CreatedAt: request.CreatedAt, ExpiresAt: request.ExpiresAt})
+		}
 	}
-	return inertia.Render("Relay/Enrollments", inertia.Props{"requests": rows})
+	for _, request := range pending {
+		if at, ok := index[cmp.Or(request.GroupID, request.ID)]; ok {
+			rows[at].Agents = append(rows[at].Agents, pendingAgent{Name: request.Name, Client: string(request.Client)})
+		}
+	}
+	return rows
 }
 
 // ApproveForm is an approval: the request and the code the agent shows.
@@ -74,7 +95,7 @@ func Approve(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	request, err := decisionsOf(r).ApproveRequest(r.Context(), form.RequestID, form.Code)
-	return decided(r, err, "Approved "+request.Name+". It finishes setting up on its own.",
+	return decided(r, err, "Approved "+request.Name+" and any agents set up with it. They finish setting up on their own.",
 		"code", "This code does not match the request. Check the code shown by the agent.")
 }
 

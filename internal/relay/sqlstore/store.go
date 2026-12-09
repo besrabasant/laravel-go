@@ -154,7 +154,7 @@ func (*Store) PruneKeyPackages(ctx context.Context, expiredBefore time.Time) (in
 func (*Store) CreateEnrollment(ctx context.Context, request relay.EnrollmentRequest, deviceHash string) error {
 	_, err := db.Table("relay_agent_enrollments").InsertGetID(ctx, db.Values{
 		"request_id": request.ID, "name": request.Name, "client": request.Client,
-		"user_code": request.UserCode, "device_code_hash": deviceHash, "state": request.State,
+		"user_code": request.UserCode, "device_code_hash": deviceHash, "state": request.State, "group_id": request.GroupID,
 		"expires_at": request.ExpiresAt, "created_at": request.CreatedAt, "updated_at": request.CreatedAt,
 	})
 	if err != nil {
