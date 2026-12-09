@@ -57,7 +57,7 @@ func requestValues(request relay.SessionRequest) db.Values {
 		"executor_session_id": request.ExecutorSessionID, "requester_agent_id": request.RequesterAgentID,
 		"requester_session_id": request.RequesterSessionID, "correlation_id": request.CorrelationID,
 		"question_message_id": request.QuestionMessageID, "status": string(request.Status),
-		"created_at": request.CreatedAt, "updated_at": request.CreatedAt,
+		"created_at": request.CreatedAt, "updated_at": request.CreatedAt, "expires_at": request.ExpiresAt,
 	}
 }
 
@@ -100,4 +100,15 @@ func (*Store) RequestsOf(ctx context.Context, sessionID int64, role relay.Reques
 		return nil, fmt.Errorf("list session requests: %w", err)
 	}
 	return requests, nil
+}
+
+// CancelRequest marks a pending request cancelled; a request that is not
+// pending is returned as it is.
+func (store *Store) CancelRequest(ctx context.Context, requestID int64, at time.Time) (relay.SessionRequest, error) {
+	_, err := db.Table(requestTable).WhereEq("id", requestID).WhereEq("status", string(relay.RequestPending)).
+		Update(ctx, db.Values{"status": string(relay.RequestCancelled), "updated_at": at})
+	if err != nil {
+		return relay.SessionRequest{}, fmt.Errorf("cancel session request: %w", err)
+	}
+	return store.Request(ctx, requestID)
 }

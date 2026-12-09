@@ -15,7 +15,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"app/internal/relay"
-	"app/internal/relay/replydelivery"
 )
 
 type bearerTransport struct {
@@ -107,9 +106,7 @@ func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, r
 	defer stopWorkers()
 	stopKeyPackageRefresh := startKeyPackageRefresh(workers, remote, crypto)
 	defer stopKeyPackageRefresh()
-	useSendRoutes(crypto.InstallationID)
-	startOwnSession(workers, remote, client)
-	startSessionOfferPoller(workers, remote, client, crypto.InstallationID, crypto)
+	defer startSessionWork(workers, remote, client, crypto)()
 	bridge := newWatcherBridge(relayURL, token, client, crypto, options)
 	if err := startOptionalAutonomousInbox(workers, prepared.server, bridge, options.Autonomous); err != nil {
 		return err
@@ -120,27 +117,6 @@ func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, r
 	upgrade := newBridgeUpgrade(&prepared.stdio)
 	go upgrade.watch(ctx, func() { stopWorkers(); stopSelfRegistration() })
 	return serveSecureBridge(ctx, prepared)
-}
-
-// newWatcherBridge describes this bridge to its inbox watcher. The
-// working-session roster check reads this installation's own MLS state.
-func newWatcherBridge(relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions) autonomousBridge {
-	return autonomousBridge{
-		client: client, relayURL: relayURL, token: token, installationID: crypto.InstallationID,
-		allowExperimentalPQMLS: crypto.AllowExperimentalPQMLS, replyFromWorkingSession: options.ReplyFromWorkingSession,
-		membership:          newLocalDirectConversation(crypto, crypto.AgentIdentity),
-		liveSessionDelivery: options.LiveSessionDelivery, liveClaimTimeout: options.LiveClaimTimeout, roster: crypto,
-		rateLimits: options.rateLimits(),
-	}
-}
-
-// rateLimits selects the delivery budgets: the test budgets only when
-// --test-rate-limits was given, the defaults otherwise.
-func (options SecureBridgeOptions) rateLimits() replydelivery.PeerRateLimits {
-	if options.TestRateLimits {
-		return replydelivery.TestPeerRateLimits()
-	}
-	return replydelivery.PeerRateLimits{}
 }
 
 // runSecureBridgeLifetime cancels every bridge-owned worker when the MCP session ends.

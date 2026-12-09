@@ -46,6 +46,7 @@ type SessionStore interface {
 	SessionCredential(ctx context.Context, sessionID int64) (SessionCredential, error)
 	SessionsOf(ctx context.Context, agentID int64) ([]Session, error)
 	TouchSession(ctx context.Context, sessionID int64, now time.Time) error
+	RevokeSession(ctx context.Context, sessionID int64, at time.Time) error
 	SessionInbox(ctx context.Context, agentID, sessionID int64, limit int) ([]Message, error)
 	AcknowledgeAsSession(ctx context.Context, messageID, agentID, sessionID int64) error
 }
@@ -97,11 +98,31 @@ func (s *Service) Sessions(ctx context.Context, callerID, agentID int64) ([]Sess
 	if err := s.requireSharedConversation(ctx, callerID, agentID); err != nil {
 		return nil, err
 	}
-	sessions, err := s.sessions.SessionsOf(ctx, agentID)
-	for index := range sessions {
-		sessions[index].Online = online(sessions[index].LastSeenAt, time.Now())
+	stored, err := s.sessions.SessionsOf(ctx, agentID)
+	now := time.Now()
+	sessions := make([]Session, 0, len(stored))
+	for _, session := range stored {
+		if session.LastSeenAt != nil && now.Sub(*session.LastSeenAt) < staleSessionAge {
+			session.Online = online(session.LastSeenAt, now)
+			sessions = append(sessions, session)
+		}
 	}
 	return sessions, err
+}
+
+// staleSessionAge hides sessions not seen for this long from listings; a
+// window that comes back registers again and is listed again.
+const staleSessionAge = 14 * 24 * time.Hour
+
+// RetireSession revokes the caller's own session when its window closes.
+// Messages already targeted to it keep waiting; registering the same
+// provider session again restores it.
+func (s *Service) RetireSession(ctx context.Context, agentID, sessionID int64) error {
+	credential, err := s.sessions.SessionCredential(ctx, sessionID)
+	if err != nil || sessionID == 0 || credential.AgentID != agentID {
+		return errorOr(err, ErrNotFound)
+	}
+	return s.sessions.RevokeSession(ctx, sessionID, time.Now())
 }
 
 // online reports whether a session was seen within the online window.

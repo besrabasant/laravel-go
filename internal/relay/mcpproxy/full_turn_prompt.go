@@ -28,7 +28,8 @@ func fullTurnPrompt(message autonomousMessage) string {
 		"Call who_am_i, then read_inbox to apply pending MLS updates.",
 		"Process only message " + id + " in conversation " + conversation + "; if read_inbox no longer lists it, it was already handled: stop without replying.",
 		"Do only what your project's rules allow without asking the user; anything that needs the user's approval, say so in your reply and leave it.",
-		"Reply in the same conversation using idempotency key " + replydelivery.ReplyIdempotencyKey(replydelivery.MessageID(message.ID)) + ", then acknowledge only this message.",
+		noReplyNeededRule,
+		"Otherwise reply in the same conversation using idempotency key " + replydelivery.ReplyIdempotencyKey(replydelivery.MessageID(message.ID)) + ", then acknowledge only this message.",
 		"Finish with a concise summary of what the peer asked and what you did, without relay message or conversation IDs.",
 	}, " ")
 }

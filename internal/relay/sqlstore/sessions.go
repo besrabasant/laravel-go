@@ -82,3 +82,12 @@ func (*Store) TouchSession(ctx context.Context, sessionID int64, now time.Time) 
 func (row sessionRow) session() relay.Session {
 	return relay.Session{ID: row.ID, AgentID: row.AgentID, Name: row.Name, Client: row.Client, LastSeenAt: row.LastSeenAt}
 }
+
+// RevokeSession marks one session revoked.
+func (*Store) RevokeSession(ctx context.Context, sessionID int64, at time.Time) error {
+	_, err := db.Table("relay_sessions").WhereEq("id", sessionID).Update(ctx, db.Values{"revoked_at": at, "updated_at": at})
+	if err != nil {
+		return fmt.Errorf("revoke relay session: %w", err)
+	}
+	return nil
+}

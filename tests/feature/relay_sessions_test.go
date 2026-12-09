@@ -130,6 +130,12 @@ func TestSessionAuthenticationAndTargetChecks(t *testing.T) {
 	if err := f.service.AuthenticateSession(f.ctx, f.receiver.ID, f.windowA.ID, f.windowA.Secret); !errors.Is(err, relay.ErrForbidden) {
 		t.Fatalf("rotated-out secret error = %v, want forbidden", err)
 	}
+}
+
+// TestOnlyARecipientSessionCanBeTargeted refuses the sender's own session
+// as a target.
+func TestOnlyARecipientSessionCanBeTargeted(t *testing.T) {
+	f := newSessionFixture(t)
 	own, _ := f.service.RegisterSession(f.ctx, f.sender.ID, "codex-thread", "", "codex")
 	body := base64.StdEncoding.EncodeToString([]byte("x"))
 	if _, err := f.service.SendRoutedMessage(f.ctx, f.sender.ID, f.conversation.ID, "bad", body, relay.Route{TargetSession: own.ID}); !errors.Is(err, relay.ErrInvalid) {
@@ -149,4 +155,24 @@ func TestSessionListingNeedsASharedConversation(t *testing.T) {
 	if _, err := f.service.Sessions(f.ctx, stranger.ID, f.receiver.ID); !errors.Is(err, relay.ErrForbidden) {
 		t.Fatalf("stranger error = %v, want forbidden", err)
 	}
+}
+
+// TestRetiredSessionCanNoLongerBeTargetedUntilItRegistersAgain retires
+// window A: new messages may not target it until it registers again, and
+// another agent cannot retire it.
+func TestRetiredSessionCanNoLongerBeTargetedUntilItRegistersAgain(t *testing.T) {
+	f := newSessionFixture(t)
+	if err := f.service.RetireSession(f.ctx, f.sender.ID, f.windowA.ID); !errors.Is(err, relay.ErrNotFound) {
+		t.Fatalf("foreign retire error = %v", err)
+	}
+	must(t, f.service.RetireSession(f.ctx, f.receiver.ID, f.windowA.ID))
+	body := base64.StdEncoding.EncodeToString([]byte("after retire"))
+	if _, err := f.service.SendRoutedMessage(f.ctx, f.sender.ID, f.conversation.ID, "after-retire", body, relay.Route{TargetSession: f.windowA.ID}); !errors.Is(err, relay.ErrInvalid) {
+		t.Fatalf("target retired session error = %v", err)
+	}
+	again, err := f.service.RegisterSession(f.ctx, f.receiver.ID, "claude-session-a", "orchestrator", "claude")
+	if err != nil || again.ID != f.windowA.ID {
+		t.Fatalf("registered again = %+v, %v", again, err)
+	}
+	f.send(t, "after-return", relay.Route{TargetSession: f.windowA.ID})
 }

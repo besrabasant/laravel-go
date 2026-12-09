@@ -29,7 +29,7 @@ func newRequestFixture(t *testing.T) requestFixture {
 // ask sends a question from the executor session to window A and opens its request.
 func (f requestFixture) ask(t *testing.T, correlation string) (relay.Message, relay.SessionRequest) {
 	question := f.send(t, "question-"+correlation, relay.Route{SenderSession: f.executor.ID, TargetSession: f.windowA.ID})
-	request, err := f.service.OpenSessionRequest(f.ctx, f.sender.ID, f.executor.ID, question.ID, correlation)
+	request, err := f.service.OpenSessionRequest(f.ctx, f.sender.ID, f.executor.ID, question.ID, correlation, 0)
 	must(t, err)
 	return question, request
 }
@@ -105,14 +105,14 @@ func (f requestFixture) assertWindowBLockedOut(t *testing.T, question relay.Mess
 func TestRequestsNeedTheAskingSessionAndATargetedQuestion(t *testing.T) {
 	f := newRequestFixture(t)
 	question, _ := f.ask(t, "task-9")
-	if _, err := f.service.OpenSessionRequest(f.ctx, f.sender.ID, f.executor.ID, question.ID, "task-9"); err != nil {
+	if _, err := f.service.OpenSessionRequest(f.ctx, f.sender.ID, f.executor.ID, question.ID, "task-9", 0); err != nil {
 		t.Fatalf("repeated open error = %v", err)
 	}
 	untargeted := f.send(t, "untargeted", relay.Route{SenderSession: f.executor.ID})
-	if _, err := f.service.OpenSessionRequest(f.ctx, f.sender.ID, f.executor.ID, untargeted.ID, "task-10"); !errors.Is(err, relay.ErrInvalid) {
+	if _, err := f.service.OpenSessionRequest(f.ctx, f.sender.ID, f.executor.ID, untargeted.ID, "task-10", 0); !errors.Is(err, relay.ErrInvalid) {
 		t.Fatalf("untargeted question error = %v", err)
 	}
-	if _, err := f.service.OpenSessionRequest(f.ctx, f.sender.ID, 0, question.ID, "task-11"); !errors.Is(err, relay.ErrInvalid) {
+	if _, err := f.service.OpenSessionRequest(f.ctx, f.sender.ID, 0, question.ID, "task-11", 0); !errors.Is(err, relay.ErrInvalid) {
 		t.Fatalf("no session error = %v", err)
 	}
 }
@@ -123,7 +123,7 @@ func TestRequestsRefuseReusedIDsAndMisroutedAnswers(t *testing.T) {
 	f := newRequestFixture(t)
 	question, _ := f.ask(t, "task-9")
 	second := f.send(t, "question-2", relay.Route{SenderSession: f.executor.ID, TargetSession: f.windowA.ID})
-	if _, err := f.service.OpenSessionRequest(f.ctx, f.sender.ID, f.executor.ID, second.ID, "task-9"); !errors.Is(err, relay.ErrConflict) {
+	if _, err := f.service.OpenSessionRequest(f.ctx, f.sender.ID, f.executor.ID, second.ID, "task-9", 0); !errors.Is(err, relay.ErrConflict) {
 		t.Fatalf("reused correlation error = %v", err)
 	}
 	stray := f.reply(t, "stray", relay.Route{SenderSession: f.windowA.ID})

@@ -19,6 +19,7 @@ type sessionQuestion struct {
 	Options            []string `json:"options,omitempty" jsonschema:"The exact choices offered, if any"`
 	Context            string   `json:"context,omitempty" jsonschema:"What the user needs to know to decide"`
 	ApprovalScope      string   `json:"approval_scope,omitempty" jsonschema:"Exactly what a yes would authorize"`
+	ExpiresInMinutes   int      `json:"expires_in_minutes,omitempty" jsonschema:"Optional: minutes the question may wait (at most 7 days); cancel it with cancel_session_request"`
 }
 
 // validate requires the routing and the prompt.

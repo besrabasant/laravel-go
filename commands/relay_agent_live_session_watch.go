@@ -97,15 +97,13 @@ type relayWatch struct {
 	// session is this window's provider key; an offer meant for one
 	// window is printed only by that window's watch.
 	session string
+	// retries keeps repeated failed attempts of one message quiet.
+	retries *retryFilter
 }
 
 // newRelayWatch opens the followers of installationID.
 func newRelayWatch(installationID string, c *console.Console) (*relayWatch, error) {
-	offersPath, err := mcpproxy.LiveOffersPath(installationID)
-	if err != nil {
-		return nil, err
-	}
-	lockPath, err := mcpproxy.LiveWatchLockPath(installationID)
+	offersPath, lockPath, err := watchPaths(installationID)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +113,7 @@ func newRelayWatch(installationID string, c *console.Console) (*relayWatch, erro
 	}
 	return &relayWatch{
 		offers: livesession.NewWatchFileFollower(offersPath, 0), turns: turns, lockPath: lockPath, console: c,
-		session: mcpproxy.WatchingClaudeSessionKey(),
+		session: mcpproxy.WatchingClaudeSessionKey(), retries: newRetryFilter(),
 	}, nil
 }
 
@@ -128,7 +126,9 @@ func (watch *relayWatch) poll() error {
 		}
 	})
 	for _, turn := range watch.turns.Poll() {
-		watch.print(backgroundTurnLine(turn))
+		if watch.retries.show(turn) {
+			watch.print(backgroundTurnLine(turn))
+		}
 	}
 	return watch.err
 }
@@ -180,4 +180,14 @@ func waitInterval(ctx context.Context, interval time.Duration) bool {
 	case <-timer.C:
 		return true
 	}
+}
+
+// watchPaths returns the installation's offer file and watcher lock.
+func watchPaths(installationID string) (string, string, error) {
+	offersPath, err := mcpproxy.LiveOffersPath(installationID)
+	if err != nil {
+		return "", "", err
+	}
+	lockPath, err := mcpproxy.LiveWatchLockPath(installationID)
+	return offersPath, lockPath, err
 }

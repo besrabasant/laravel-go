@@ -237,7 +237,8 @@ A message can go to one session of an agent instead of any of them. Each Claude 
 - Only the target session lists and acknowledges the message. Other windows, background runs and bridges older than this feature never see it, and nothing answers it in the background: it waits while that session is closed and is delivered when it comes back.
 - In Claude Code, the target window's bridge offers the message to that window's watch command only, so the `relay:agent:live-session:watch` monitor of each window shows only its own messages and those for any window.
 - Messages without a target behave as before.
-- `list_sessions` lists an agent's sessions with their names and whether they are online, for agents you share a conversation with.
+- `list_sessions` lists an agent's sessions with their names and whether they are online, for agents you share a conversation with. Sessions not seen for 14 days are left out.
+- When a window closes, its bridge retires its session: it can no longer be targeted, and messages already sent to it keep waiting. Opening the same session again (for example `claude --resume`) registers it again and delivers them.
 
 ## Asking another session's user
 
@@ -246,8 +247,13 @@ A session can ask the user of one session of a peer to decide something for its 
 - `ask_session_user` takes the conversation, the `requester_session_id` whose user must answer, your task's `correlation_id`, and the exact `prompt`, `options`, `context` and `approval_scope`. The question is encrypted here and goes to that session only; asking again with the same correlation ID is safe.
 - The requester session reads it like any message, marked with `session_question`, shows it to its user as written, and calls `answer_session_question` with the user's own answer. Only that session can answer, and only once; the answer goes back to the asking session only.
 - `get_session_request` shows a request's status (`pending` or `answered`), the one answer the relay bound to it, and whether each session is online; `list_session_requests` lists a session's requests as `requester` or `executor`. Only the two sessions of a request can see it.
+- `ask_session_user` takes an optional `expires_in_minutes` (at most 7 days); a request past it reports `expired`. The asking session can withdraw a waiting question with `cancel_session_request`. Neither kind can be answered afterwards.
 - While either session is offline, the request and its messages wait. Nothing goes to another session, and background runs never ask or answer.
 - An answer is the peer session's report of what its user said. It is never your own user's approval.
+
+## Quiet background traffic
+
+Background turns do not reply to a message that only thanks, acknowledges or restates; they acknowledge it and stop, so two agents' background runs do not spend each other's hourly budget. The watch command prints "could not answer yet" once per message; later retries of the same message stay quiet until it is answered.
 
 ## Delivery status
 

@@ -16,6 +16,11 @@ const (
 	RequestPending RequestStatus = "pending"
 	// RequestAnswered holds the one answer bound to the request.
 	RequestAnswered RequestStatus = "answered"
+	// RequestCancelled was withdrawn by the asking session.
+	RequestCancelled RequestStatus = "cancelled"
+	// RequestExpired passed its time limit unanswered; it is never stored,
+	// only reported for a pending request past expires_at.
+	RequestExpired RequestStatus = "expired"
 )
 
 // SessionRequest binds a question an executor session asked to the
@@ -35,6 +40,7 @@ type SessionRequest struct {
 	Status             RequestStatus `json:"status"`
 	CreatedAt          time.Time     `json:"created_at"`
 	AnsweredAt         *time.Time    `json:"answered_at,omitempty"`
+	ExpiresAt          *time.Time    `json:"expires_at,omitempty"`
 	// ExecutorOnline and RequesterOnline show whether each session is
 	// connected now; a request waits while either is offline.
 	ExecutorOnline  bool `json:"executor_online" db:"-"`
@@ -67,6 +73,7 @@ type SessionRequestStore interface {
 	Request(ctx context.Context, requestID int64) (SessionRequest, error)
 	RequestByQuestion(ctx context.Context, questionMessageID int64) (SessionRequest, error)
 	AnswerRequest(ctx context.Context, requestID, answerMessageID int64, at time.Time) (SessionRequest, error)
+	CancelRequest(ctx context.Context, requestID int64, at time.Time) (SessionRequest, error)
 	RequestsOf(ctx context.Context, sessionID int64, role RequestRole, status RequestStatus) ([]SessionRequest, error)
 }
 
@@ -74,4 +81,14 @@ type SessionRequestStore interface {
 func (s *Service) UseSessionRequests(store SessionRequestStore) *Service {
 	s.requests = store
 	return s
+}
+
+// expiredAt reports whether the request is pending past its time limit.
+func (request SessionRequest) expiredAt(now time.Time) bool {
+	return request.Status == RequestPending && request.ExpiresAt != nil && now.After(*request.ExpiresAt)
+}
+
+// open reports whether the request can still be answered or cancelled.
+func (request SessionRequest) open(now time.Time) bool {
+	return request.Status == RequestPending && !request.expiredAt(now)
 }

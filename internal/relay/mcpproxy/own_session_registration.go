@@ -115,3 +115,27 @@ func (codexSessionKey) ProviderKey(ctx context.Context) (string, error) {
 	registration, err := locator.LocateOwnSession(ctx)
 	return "codex:" + string(registration.Codex.Thread), err
 }
+
+// sessionRetireTimeout bounds the retire call while the window closes.
+const sessionRetireTimeout = 5 * time.Second
+
+// startSessionWork registers this window's session, offers its targeted
+// messages, and returns the step that retires the session when the bridge
+// ends. After an in-place upgrade the newer bridge has rotated the secret,
+// so a retire from the older one is refused and changes nothing.
+func startSessionWork(ctx context.Context, remote *mcp.ClientSession, client relay.AgentClient, crypto CryptoHelper) func() {
+	useSendRoutes(crypto.InstallationID)
+	startOwnSession(ctx, remote, client)
+	startSessionOfferPoller(ctx, remote, client, crypto.InstallationID, crypto)
+	return func() { retireOwnSession(remote) }
+}
+
+// retireOwnSession revokes this bridge's session, if it has one.
+func retireOwnSession(remote *mcp.ClientSession) {
+	if ownSession.Load() == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sessionRetireTimeout)
+	defer cancel()
+	_, _ = remote.CallTool(ctx, &mcp.CallToolParams{Name: "retire_session", Arguments: map[string]any{}})
+}

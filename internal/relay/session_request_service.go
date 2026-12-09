@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"go.laravel.com/date"
 )
@@ -14,7 +15,7 @@ import (
 // OpenSessionRequest records that the caller's session asked, with the
 // already sent question message, the user of the session it targeted.
 // Repeating it with the same correlation ID and question is safe.
-func (s *Service) OpenSessionRequest(ctx context.Context, agentID, sessionID, questionMessageID int64, correlationID string) (SessionRequest, error) {
+func (s *Service) OpenSessionRequest(ctx context.Context, agentID, sessionID, questionMessageID int64, correlationID string, expiresIn time.Duration) (SessionRequest, error) {
 	correlationID, err := checkedCorrelation(sessionID, correlationID)
 	if err != nil {
 		return SessionRequest{}, err
@@ -23,20 +24,20 @@ func (s *Service) OpenSessionRequest(ctx context.Context, agentID, sessionID, qu
 	if err != nil || question.TargetSessionID == nil {
 		return SessionRequest{}, errorOr(err, fmt.Errorf("%w: the question must target one session", ErrInvalid))
 	}
-	opened, err := s.openFor(ctx, question, correlationID)
+	opened, err := s.openFor(ctx, question, correlationID, expiresIn)
 	if err != nil {
 		return SessionRequest{}, err
 	}
-	return s.withPresence(ctx, opened)
+	return s.asReported(ctx, opened)
 }
 
 // openFor stores the request for question, asking its target session's user.
-func (s *Service) openFor(ctx context.Context, question RoutedMessage, correlationID string) (SessionRequest, error) {
+func (s *Service) openFor(ctx context.Context, question RoutedMessage, correlationID string, expiresIn time.Duration) (SessionRequest, error) {
 	requester, err := s.sessions.SessionCredential(ctx, *question.TargetSessionID)
 	if err != nil {
 		return SessionRequest{}, err
 	}
-	return s.requests.OpenRequest(ctx, newRequest(ctx, question, requester, correlationID))
+	return s.requests.OpenRequest(ctx, newRequest(ctx, question, requester, correlationID).expiringIn(expiresIn))
 }
 
 // newRequest describes a pending request for question, asked by its
@@ -58,6 +59,9 @@ func (s *Service) AnswerSessionRequest(ctx context.Context, agentID, sessionID, 
 	if err != nil || request.RequesterSessionID != sessionID || request.RequesterAgentID != agentID {
 		return SessionRequest{}, errorOr(err, ErrNotFound)
 	}
+	if err := answerable(ctx, request); err != nil {
+		return SessionRequest{}, err
+	}
 	answer, err := s.sentBy(ctx, agentID, sessionID, answerMessageID)
 	if err != nil || !answers(answer, request) {
 		return SessionRequest{}, errorOr(err, fmt.Errorf("%w: the answer must go to the asking session in the same conversation", ErrInvalid))
@@ -66,7 +70,7 @@ func (s *Service) AnswerSessionRequest(ctx context.Context, agentID, sessionID, 
 	if err != nil {
 		return SessionRequest{}, err
 	}
-	return s.withPresence(ctx, answered)
+	return s.asReported(ctx, answered)
 }
 
 // answers reports whether message is a reply to request's executor session.
@@ -102,4 +106,13 @@ func checkedCorrelation(sessionID int64, correlationID string) (string, error) {
 		return "", fmt.Errorf("%w: a registered session and a correlation ID of 1 to 128 characters are required", ErrInvalid)
 	}
 	return correlationID, nil
+}
+
+// answerable refuses a request that was cancelled or expired; an answered
+// one passes, so repeating its answer stays safe.
+func answerable(ctx context.Context, request SessionRequest) error {
+	if request.Status != RequestAnswered && !request.open(date.Now(ctx)) {
+		return fmt.Errorf("%w: the request was cancelled or expired", ErrConflict)
+	}
+	return nil
 }

@@ -25,6 +25,7 @@ func createRelaySessionRequests(ctx context.Context) error {
 		table.BigInteger("answer_message_id").Nullable()
 		table.String("status").Length(16)
 		table.Timestamp("answered_at").Nullable()
+		table.Timestamp("expires_at").Nullable()
 		table.Timestamps()
 		table.Unique("question_message_id")
 		table.Unique("executor_agent_id", "correlation_id")

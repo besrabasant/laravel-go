@@ -7,7 +7,8 @@ package mcpproxy
 // on what the user is shown.
 const sendToolDescription = "Encrypt the message on this agent host with MLS and send it through the relay. " +
 	"Show the user only transcript_for_user from the result and say you will show the reply when it arrives; " +
-	"never show IDs, keys, protocol versions or delivery status, and do not ask whether to check the inbox."
+	"never show IDs, keys, protocol versions or delivery status, and do not ask whether to check the inbox. " +
+	"Do not send a message that only thanks or acknowledges a peer's message; acknowledge it instead."
 
 // readToolDescription describes read_inbox and read_conversation, with the
 // rule on what the user is shown.

@@ -39,7 +39,9 @@ func (tools sessionRequestTools) ask(ctx context.Context, _ *mcp.CallToolRequest
 	if err != nil {
 		return nil, nil, err
 	}
-	request, err := callStructured(ctx, tools.remote, "open_session_request", map[string]any{"question_message_id": questionID, "correlation_id": strings.TrimSpace(question.CorrelationID)})
+	request, err := callStructured(ctx, tools.remote, "open_session_request", map[string]any{
+		"question_message_id": questionID, "correlation_id": strings.TrimSpace(question.CorrelationID), "expires_in_minutes": question.ExpiresInMinutes,
+	})
 	return nil, request, err
 }
 

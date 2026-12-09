@@ -5,6 +5,7 @@ package relay
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -19,7 +20,7 @@ func (s *Service) SessionRequestFor(ctx context.Context, agentID, sessionID, req
 	if err != nil || !partyTo(request, agentID, sessionID) {
 		return SessionRequest{}, errorOr(err, ErrNotFound)
 	}
-	return s.withPresence(ctx, request)
+	return s.asReported(ctx, request)
 }
 
 // SessionRequestsFor lists the caller session's requests on one side.
@@ -27,13 +28,24 @@ func (s *Service) SessionRequestsFor(ctx context.Context, sessionID int64, role 
 	if sessionID == 0 || (role != RoleRequester && role != RoleExecutor) {
 		return nil, fmt.Errorf("%w: a registered session and role requester or executor are required", ErrInvalid)
 	}
-	requests, err := s.requests.RequestsOf(ctx, sessionID, role, status)
-	for index := range requests {
-		if err == nil {
-			requests[index], err = s.withPresence(ctx, requests[index])
+	stored, err := s.requests.RequestsOf(ctx, sessionID, role, storedStatus(status))
+	requests := make([]SessionRequest, 0, len(stored))
+	for _, request := range stored {
+		reported, reportErr := s.asReported(ctx, request)
+		if err = errors.Join(err, reportErr); status == "" || reported.Status == status {
+			requests = append(requests, reported)
 		}
 	}
 	return requests, err
+}
+
+// storedStatus maps a reported status to the stored one: expired requests
+// are stored as pending.
+func storedStatus(status RequestStatus) RequestStatus {
+	if status == RequestExpired {
+		return RequestPending
+	}
+	return status
 }
 
 // findRequest reads a request by ID, else by question message.
@@ -54,9 +66,13 @@ func partyTo(request SessionRequest, agentID, sessionID int64) bool {
 	return sessionID != 0 && (executor || requester)
 }
 
-// withPresence fills whether each session is online now.
-func (s *Service) withPresence(ctx context.Context, request SessionRequest) (SessionRequest, error) {
+// asReported fills whether each session is online now, and reports a
+// pending request past its time limit as expired.
+func (s *Service) asReported(ctx context.Context, request SessionRequest) (SessionRequest, error) {
 	now := date.Now(ctx)
+	if request.expiredAt(now) {
+		request.Status = RequestExpired
+	}
 	var err error
 	request.ExecutorOnline, err = s.sessionOnline(ctx, request.ExecutorAgentID, request.ExecutorSessionID, now)
 	if err == nil {

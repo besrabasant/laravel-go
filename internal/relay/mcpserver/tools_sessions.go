@@ -31,6 +31,7 @@ type listSessionsOutput struct {
 // registerSessionTools adds session registration and listing.
 func registerSessionTools(server *mcp.Server, handlers toolHandlers) {
 	mcp.AddTool[registerSessionInput, relay.IssuedSession](server, &mcp.Tool{Name: "register_session", Description: "Register this bridge's provider session and receive its session ID and a one-time secret for the X-Relay-Session header; registering again rotates the secret"}, handlers.registerSession)
+	mcp.AddTool[emptyInput, retireSessionOutput](server, &mcp.Tool{Name: "retire_session", Description: "Revoke this bridge's own session when its window closes; registering it again restores it"}, handlers.retireSession)
 	mcp.AddTool[listSessionsInput, listSessionsOutput](server, &mcp.Tool{Name: "list_sessions", Description: "List the registered sessions of an agent, with their claimed names and whether they are online", Annotations: readOnlyAnnotations}, handlers.listSessions)
 }
 
@@ -52,4 +53,19 @@ func (h toolHandlers) listSessions(ctx context.Context, _ *mcp.CallToolRequest, 
 	}
 	sessions, err := h.relay.Sessions(ctx, id, input.AgentID)
 	return nil, listSessionsOutput{Sessions: sessions}, toolError(err)
+}
+
+// retireSessionOutput confirms a retired session.
+type retireSessionOutput struct {
+	Retired bool `json:"retired"`
+}
+
+// retireSession revokes the caller's proven session.
+func (h toolHandlers) retireSession(ctx context.Context, _ *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, retireSessionOutput, error) {
+	id, err := agentID(ctx)
+	if err != nil {
+		return nil, retireSessionOutput{}, err
+	}
+	err = h.relay.RetireSession(ctx, id, sessionID(ctx))
+	return nil, retireSessionOutput{Retired: err == nil}, toolError(err)
 }
