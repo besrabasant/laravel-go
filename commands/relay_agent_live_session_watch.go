@@ -122,7 +122,7 @@ func (watch *relayWatch) poll() error {
 	watch.holdLock()
 	watch.err = watch.offers.Poll(func(offer livesession.WatchFileOffer) {
 		if offer.For == "" || offer.For == watch.session {
-			watch.print(offer.SenderName() + " sent you a relay message.")
+			watch.print(offerLine(offer))
 		}
 	})
 	for _, turn := range watch.turns.Poll() {
@@ -190,4 +190,12 @@ func watchPaths(installationID string) (string, string, error) {
 	}
 	lockPath, err := mcpproxy.LiveWatchLockPath(installationID)
 	return offersPath, lockPath, err
+}
+
+// offerLine describes an offered message, or a question for the user.
+func offerLine(offer livesession.WatchFileOffer) string {
+	if offer.Question {
+		return offer.SenderName() + " asked a question for you to answer."
+	}
+	return offer.SenderName() + " sent you a relay message."
 }

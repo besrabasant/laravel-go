@@ -52,3 +52,19 @@ func TestQuestionAndAnswerMarksSurviveEncryption(t *testing.T) {
 		t.Fatalf("answer header = %+v, body = %q", header, body)
 	}
 }
+
+// TestOnlyTheBoundAnswerIsTrusted marks the bound answer verified, an
+// unbound one pending, and withholds a foreign one.
+func TestOnlyTheBoundAnswerIsTrusted(t *testing.T) {
+	for _, tc := range []struct {
+		bound int64
+		want  string
+		body  string
+	}{{bound: 5, want: "true", body: "yes"}, {bound: 0, want: "pending", body: "yes"}, {bound: 6, want: "false", body: ""}} {
+		message := map[string]any{"id": float64(5), "body": "yes"}
+		markAnswer(message, tc.bound)
+		if message[answerVerifiedField] != tc.want || message["body"] != tc.body {
+			t.Fatalf("bound %d: %v", tc.bound, message)
+		}
+	}
+}

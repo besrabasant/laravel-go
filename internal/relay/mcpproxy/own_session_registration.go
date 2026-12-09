@@ -123,10 +123,10 @@ const sessionRetireTimeout = 5 * time.Second
 // messages, and returns the step that retires the session when the bridge
 // ends. After an in-place upgrade the newer bridge has rotated the secret,
 // so a retire from the older one is refused and changes nothing.
-func startSessionWork(ctx context.Context, remote *mcp.ClientSession, client relay.AgentClient, crypto CryptoHelper) func() {
-	useSendRoutes(crypto.InstallationID)
-	startOwnSession(ctx, remote, client)
-	startSessionOfferPoller(ctx, remote, client, crypto.InstallationID, crypto)
+func startSessionWork(ctx context.Context, remote *mcp.ClientSession, bridge autonomousBridge) func() {
+	useSendRoutes(bridge.installationID)
+	startOwnSession(ctx, remote, bridge.client)
+	startSessionOfferPoller(ctx, remote, bridge)
 	return func() { retireOwnSession(remote) }
 }
 

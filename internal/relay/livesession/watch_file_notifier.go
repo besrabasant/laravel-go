@@ -32,12 +32,16 @@ type watchFileOffer struct {
 	// the one window the relay routed the message to; empty for messages
 	// any window of the agent may take.
 	For string `json:"for,omitempty"`
+	// Question marks a question the sender asks this window's user.
+	Question bool `json:"question,omitempty"`
 }
 
 // SessionOfferLine is the offer line for a message the relay routed to the
 // window forKey: metadata only, like every offer line.
-func SessionOfferLine(messageID, conversationID int64, from, forKey string, now time.Time) ([]byte, error) {
-	return json.Marshal(watchFileOffer{OfferedAt: now.UTC(), ConversationID: conversationID, MessageID: messageID, From: from, For: forKey})
+func SessionOfferLine(messageID, conversationID int64, from, forKey string, question bool, now time.Time) ([]byte, error) {
+	return json.Marshal(watchFileOffer{
+		OfferedAt: now.UTC(), ConversationID: conversationID, MessageID: messageID, From: from, For: forKey, Question: question,
+	})
 }
 
 // WatchedSession checks the session the offer file is for before an offer.
