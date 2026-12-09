@@ -16,6 +16,10 @@ import { useChartProjection } from './useChartProjection';
 import { useFullscreen } from './useFullscreen';
 import { useGraphViewport } from './useGraphViewport';
 
+// A column in the top right corner, clear of the cards and the zoom buttons; panning passes through it.
+const fullscreenLegendClass =
+    'pointer-events-none absolute top-3 right-3 z-10 rounded-lg border border-white/10 bg-[#101312]/90 px-3 py-2 backdrop-blur [&>div]:flex-col [&>div]:items-start [&>div]:gap-1.5';
+
 // SVG keeps the graph sharp when the view is zoomed with a CSS transform.
 echarts.use([GraphChart, TooltipComponent, SVGRenderer]);
 
@@ -42,12 +46,15 @@ export function AgentTopology({
     conversations,
     messages,
     overlay,
+    legend,
 }: {
     agents: Agent[];
     conversations: Conversation[];
     messages: RelayMessage[];
     /** Cards shown over the graph in full screen. */
     overlay?: ReactNode;
+    /** Legend shown in the top right corner of the graph in full screen. */
+    legend?: ReactNode;
 }) {
     const container = useRef<HTMLDivElement>(null);
     const [size, setSize] = useState({ width: 800, height: 430 });
@@ -90,6 +97,7 @@ export function AgentTopology({
                 fullscreen={fullscreen}
             />
             {fullscreen.active && overlay && <TopologyOverlay>{overlay}</TopologyOverlay>}
+            {fullscreen.active && legend && <div className={fullscreenLegendClass}>{legend}</div>}
         </div>
     );
 }

@@ -81,6 +81,7 @@ function TopologySection({ dashboard, overlay }: { dashboard: RelayDashboard; ov
                 conversations={dashboard.conversations}
                 messages={dashboard.messages}
                 overlay={overlay}
+                legend={<TopologyLegend />}
             />
             <TopologyLegend />
         </section>
