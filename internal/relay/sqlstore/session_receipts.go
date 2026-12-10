@@ -44,11 +44,7 @@ func sessionAgent(ctx context.Context, session *int64) (int64, error) {
 // SessionInbox lists the agent's unacknowledged untargeted receipts and
 // those targeted to sessionID.
 func (*Store) SessionInbox(ctx context.Context, agentID, sessionID int64, limit int) ([]relay.Message, error) {
-	messages, err := db.Table("relay_message_receipts").
-		Join("relay_messages", "relay_message_receipts.message_id", "=", "relay_messages.id").
-		WhereEq("relay_message_receipts.recipient_id", agentID).
-		WhereNull("relay_message_receipts.acknowledged_at").
-		WhereRaw("(relay_message_receipts.target_session_id IS NULL OR relay_message_receipts.target_session_id = ?)", sessionID).
+	messages, err := pendingReceipts(agentID, sessionID).
 		Select("relay_messages.id as id", "relay_messages.conversation_id as conversation_id", "relay_messages.sender_id as sender_id",
 			"relay_messages.idempotency_key as idempotency_key", "relay_messages.protocol_version as protocol_version",
 			"relay_messages.created_at as created_at", "relay_messages.sender_session_id as sender_session_id",
@@ -59,6 +55,34 @@ func (*Store) SessionInbox(ctx context.Context, agentID, sessionID int64, limit 
 		return nil, fmt.Errorf("read relay session inbox: %w", err)
 	}
 	return messages, nil
+}
+
+// InboxIDs lists the same pending items as the inbox read for agentID and
+// sessionID (0: agent-level, untargeted only), but only their routing
+// fields: no body, ciphertext or idempotency key is read or returned.
+func (*Store) InboxIDs(ctx context.Context, agentID, sessionID int64, limit int) ([]relay.Message, error) {
+	messages, err := pendingReceipts(agentID, sessionID).
+		Select("relay_messages.id as id", "relay_messages.conversation_id as conversation_id", "relay_messages.sender_id as sender_id",
+			"relay_messages.created_at as created_at", "relay_messages.sender_session_id as sender_session_id",
+			"relay_message_receipts.target_session_id as target_session_id").
+		OrderBy("relay_messages.id").Limit(limit).Get[relay.Message](ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list relay inbox IDs: %w", err)
+	}
+	return messages, nil
+}
+
+// pendingReceipts joins the agent's unacknowledged receipts to their
+// messages: untargeted ones, and with a session those targeted to it.
+func pendingReceipts(agentID, sessionID int64) *db.Query {
+	query := db.Table("relay_message_receipts").
+		Join("relay_messages", "relay_message_receipts.message_id", "=", "relay_messages.id").
+		WhereEq("relay_message_receipts.recipient_id", agentID).
+		WhereNull("relay_message_receipts.acknowledged_at")
+	if sessionID == 0 {
+		return query.WhereNull("relay_message_receipts.target_session_id")
+	}
+	return query.WhereRaw("(relay_message_receipts.target_session_id IS NULL OR relay_message_receipts.target_session_id = ?)", sessionID)
 }
 
 // AcknowledgeAsSession acknowledges an untargeted receipt or one targeted

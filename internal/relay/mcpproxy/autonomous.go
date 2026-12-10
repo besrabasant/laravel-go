@@ -20,10 +20,6 @@ import (
 // autonomousPollInterval bounds normal inbox detection latency for an open bridge.
 const autonomousPollInterval = 5 * time.Second
 
-// autonomousInboxReconcileInterval is the longest wait between inbox reads
-// when no Socket.IO wake arrives.
-const autonomousInboxReconcileInterval = 5 * time.Second
-
 // autonomousPollFailureLimit restarts a watcher after repeated inbox transport failures.
 const autonomousPollFailureLimit = 3
 
@@ -59,6 +55,12 @@ type autonomousBridge struct {
 	roster      groupRoster
 	sessions    map[int64]string // Provider session ID per relay conversation.
 	sessionPath string           // Owner-only file that persists sessions.
+	// wake is the bridge process's shared Socket.IO wake source; nil means
+	// none, and pollers then use the disconnected interval.
+	wake *relayWake
+	// pollIntervals are the inbox poll waits while wake events do and do
+	// not arrive (--inbox-poll-connected, --inbox-poll-disconnected).
+	pollIntervals pollIntervals
 }
 
 // startAutonomousInbox attempts one worker start and returns its completion channel and ownership result.
@@ -172,17 +174,15 @@ func connectAutonomousClient(ctx context.Context, transport mcp.Transport) (*mcp
 	return client.Connect(ctx, transport, nil)
 }
 
-// processAutonomousInbox drives reply delivery from Socket.IO wakes and the
-// five-second reconciliation until the host closes its MCP bridge.
+// processAutonomousInbox drives reply delivery from Socket.IO wakes and
+// the reconciliation poll until the host closes its MCP bridge. The poll
+// waits the connected interval while the wake socket is up and the
+// disconnected one while it is down; every wake reads at once.
 func processAutonomousInbox(ctx context.Context, delivery *replydelivery.ReplyDelivery, bridge autonomousBridge) error {
-	wakeups := make(chan struct{}, 1)
-	client, err := connectAutonomousWakeClient(ctx, bridge, wakeups)
-	if err != nil {
-		slog.Warn("connect autonomous Socket.IO wake client; retaining inbox polling", "error", err)
-	} else {
-		defer client.Close()
+	wakeups := bridge.wake.Subscribe()
+	wait := func(waitContext context.Context) {
+		waitForPoll(waitContext, bridge.wake, wakeups, bridge.pollIntervals)
 	}
-	wait := func(waitContext context.Context) { waitForAutonomousWake(waitContext, wakeups) }
 	return processAutonomousInboxWith(ctx, deliverAutonomousReplies(delivery), wait)
 }
 
@@ -221,17 +221,6 @@ func waitForAutonomousPoll(ctx context.Context) {
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-	case <-timer.C:
-	}
-}
-
-// waitForAutonomousWake reconciles the durable inbox after a wake event or timeout.
-func waitForAutonomousWake(ctx context.Context, wakeups <-chan struct{}) {
-	timer := time.NewTimer(autonomousInboxReconcileInterval)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-wakeups:
 	case <-timer.C:
 	}
 }

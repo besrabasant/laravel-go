@@ -48,6 +48,7 @@ type SessionStore interface {
 	TouchSession(ctx context.Context, sessionID int64, now time.Time) error
 	RevokeSession(ctx context.Context, sessionID int64, at time.Time) error
 	SessionInbox(ctx context.Context, agentID, sessionID int64, limit int) ([]Message, error)
+	InboxIDs(ctx context.Context, agentID, sessionID int64, limit int) ([]Message, error)
 	AcknowledgeAsSession(ctx context.Context, messageID, agentID, sessionID int64) error
 }
 
@@ -89,13 +90,27 @@ func (s *Service) storeSession(ctx context.Context, agentID int64, providerKey, 
 }
 
 // AuthenticateSession checks that the secret proves sessionID, a live
-// session of agentID, and records that the session was seen.
+// session of agentID, and records that the session was seen. The store is
+// written at most once per session per [sessionTouchInterval]; requests in
+// between are decided in memory and cost no database statement.
 func (s *Service) AuthenticateSession(ctx context.Context, agentID, sessionID int64, secret string) error {
 	credential, err := s.sessions.SessionCredential(ctx, sessionID)
 	if err != nil || credential.AgentID != agentID || credential.Revoked || !sameSecret(secret, credential.SecretHash) {
 		return ErrForbidden
 	}
-	return s.sessions.TouchSession(ctx, sessionID, time.Now())
+	return s.touchSession(ctx, sessionID, time.Now())
+}
+
+// touchSession writes the session's last-seen time when it is due.
+func (s *Service) touchSession(ctx context.Context, sessionID int64, now time.Time) error {
+	if s.touches != nil && !s.touches.claim(sessionID, now) {
+		return nil
+	}
+	err := s.sessions.TouchSession(ctx, sessionID, now)
+	if err != nil && s.touches != nil {
+		s.touches.release(sessionID)
+	}
+	return err
 }
 
 // sameSecret compares a secret with a stored hash in constant time.

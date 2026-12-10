@@ -1,7 +1,12 @@
+// SPDX-License-Identifier: MIT
+// Version: 1.0.0
+
 package migrations
 
 import "go.laravel.com/db"
 
+// All lists the migrations in the order they run; names are their
+// stable identity in the migrations table.
 var All = []db.Migration{
 	{Name: "0001_01_01_000000_create_users_table", Run: createUsersTable},
 	{Name: "0001_01_01_000001_create_cache_table", Run: createCacheTable},
@@ -16,4 +21,5 @@ var All = []db.Migration{
 	{Name: "2026_12_08_120000_create_relay_sessions", Run: createRelaySessions},
 	{Name: "2026_12_09_090000_create_relay_session_requests", Run: createRelaySessionRequests},
 	{Name: "2026_12_09_120000_add_enrollment_groups", Run: addEnrollmentGroups},
+	{Name: "2026_12_10_120000_add_relay_session_request_indexes", Run: addRelaySessionRequestIndexes},
 }

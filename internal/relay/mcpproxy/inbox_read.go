@@ -53,7 +53,9 @@ func decryptRelayReadResult(ctx context.Context, remote *mcp.ClientSession, cryp
 	return encodeDecryptedRelayResponse(result, withReadTranscripts(ctx, remote, output, visible), visible)
 }
 
-// prepareInboxRead retries locally committed work before exposing newer inbox state.
+// prepareInboxRead retries locally committed work before exposing newer
+// inbox state. A pending invitation that keeps failing is retried with
+// backoff and never fails the read.
 func prepareInboxRead(ctx context.Context, remote *mcp.ClientSession, crypto MLSClient, toolName string) error {
 	if toolName != "read_inbox" {
 		return nil
@@ -61,7 +63,7 @@ func prepareInboxRead(ctx context.Context, remote *mcp.ClientSession, crypto MLS
 	if err := flushApplicationOutbox(ctx, remote, crypto); err != nil {
 		return fmt.Errorf("retry pending encrypted message delivery: %w", err)
 	}
-	if err := recoverPendingInvitations(ctx, remote, crypto); err != nil {
+	if err := recoverInvitationsForInbox(ctx, remote, crypto, inboxInvitationRetries); err != nil {
 		return fmt.Errorf("retry pending MLS group delivery: %w", err)
 	}
 	return nil

@@ -101,3 +101,12 @@ func clampLimit(limit int) int {
 	}
 	return min(limit, 100)
 }
+
+// InboxIDs lists what [Service.SessionInbox] (sessionID > 0) or
+// [Service.Inbox] (sessionID 0) would return, with only the routing fields:
+// ID, conversation, sender, sender and target session and creation time.
+// Pollers that only decide whether something new arrived use it, so no
+// ciphertext leaves the database.
+func (s *Service) InboxIDs(ctx context.Context, agentID, sessionID int64, limit int) ([]Message, error) {
+	return s.sessions.InboxIDs(ctx, agentID, sessionID, clampLimit(limit))
+}

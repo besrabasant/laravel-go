@@ -78,7 +78,7 @@ func newLiveTrafficHub(ctx context.Context) *livetraffic.Hub {
 func newRelayService(store *sqlstore.Store, notifier relay.MessageNotifier, observer relay.ActivityObserver) *relay.Service {
 	return relay.NewRelayService(store, store, store, store, store, notifier).
 		UseSessions(store).UseSessionRequests(store).UseActivityObserver(observer).UseSendBudget(store).UseKeyPackageCounter(store).
-		UseSessionRegistrationBudget(store).UseBudgetLock(store)
+		UseSessionRegistrationBudget(store).UseBudgetLock(store).UseRetention(store)
 }
 
 // From returns the application services bound to ctx.

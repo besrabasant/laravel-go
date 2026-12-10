@@ -4,6 +4,8 @@
 package mcpproxy
 
 import (
+	"context"
+
 	"app/internal/relay"
 	"app/internal/relay/replydelivery"
 )
@@ -16,7 +18,7 @@ func newWatcherBridge(relayURL, token string, client relay.AgentClient, crypto C
 		allowExperimentalPQMLS: crypto.AllowExperimentalPQMLS, replyFromWorkingSession: options.ReplyFromWorkingSession,
 		membership:          newLocalDirectConversation(crypto, crypto.AgentIdentity),
 		liveSessionDelivery: options.LiveSessionDelivery, liveClaimTimeout: options.LiveClaimTimeout, roster: crypto,
-		rateLimits: options.rateLimits(),
+		rateLimits: options.rateLimits(), pollIntervals: options.pollIntervals(),
 	}
 }
 
@@ -27,4 +29,17 @@ func (options SecureBridgeOptions) rateLimits() replydelivery.PeerRateLimits {
 		return replydelivery.TestPeerRateLimits()
 	}
 	return replydelivery.PeerRateLimits{}
+}
+
+// pollIntervals maps the --inbox-poll-* flags to the bridge's poll waits.
+func (options SecureBridgeOptions) pollIntervals() pollIntervals {
+	return pollIntervals{Connected: options.InboxPollConnected, Disconnected: options.InboxPollDisconnected}
+}
+
+// newWakingWatcherBridge describes this bridge to its pollers with the
+// process's one Socket.IO wake source, which lives as long as ctx.
+func newWakingWatcherBridge(ctx context.Context, relayURL, token string, client relay.AgentClient, crypto CryptoHelper, options SecureBridgeOptions) autonomousBridge {
+	bridge := newWatcherBridge(relayURL, token, client, crypto, options)
+	bridge.wake = newRelayWake(ctx, bridge)
+	return bridge
 }

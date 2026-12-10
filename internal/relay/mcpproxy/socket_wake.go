@@ -16,23 +16,36 @@ import (
 
 const autonomousInboxWakeEvent = "relay:inbox-wake"
 
-// connectAutonomousWakeClient subscribes the watcher to its authenticated private inbox room.
-func connectAutonomousWakeClient(ctx context.Context, bridge autonomousBridge, wakeups chan<- struct{}) (*socketio.Socket, error) {
-	origin, path, err := socketIOEndpoint(bridge.relayURL)
+// connectRelayWakeClient subscribes wake to the agent's authenticated
+// private inbox room until ctx ends. Connecting is asynchronous: wake
+// reports connected only once the socket's connect event fires.
+func connectRelayWakeClient(ctx context.Context, relayURL, token string, wake *relayWake) error {
+	client, err := newRelayWakeSocket(relayURL, token)
+	if err != nil {
+		return err
+	}
+	if err := registerSocketWakeHandlers(client, wake); err != nil {
+		client.Close()
+		return err
+	}
+	client.Connect()
+	go closeSocketWakeClient(ctx, client)
+	return nil
+}
+
+// newRelayWakeSocket creates, without connecting, an authenticated client
+// for the relay's Socket.IO endpoint.
+func newRelayWakeSocket(relayURL, token string) (*socketio.Socket, error) {
+	origin, path, err := socketIOEndpoint(relayURL)
 	if err != nil {
 		return nil, err
 	}
 	options := socketio.DefaultOptions()
-	configureSocketIOClient(options, path, bridge.token)
+	configureSocketIOClient(options, path, token)
 	client, err := socketio.Connect(origin, options)
 	if err != nil {
 		return nil, fmt.Errorf("create relay Socket.IO client: %w", err)
 	}
-	if err := registerSocketWakeHandlers(client, wakeups); err != nil {
-		return nil, err
-	}
-	client.Connect()
-	go closeSocketWakeClient(ctx, client)
 	return client, nil
 }
 
@@ -45,10 +58,21 @@ func configureSocketIOClient(options *socketio.Options, path, token string) {
 	options.SetTransports(types.NewSet(socketio.Polling, socketio.WebSocket))
 }
 
-// registerSocketWakeHandlers turns connection recovery and inbox events into coalesced wakeups.
-func registerSocketWakeHandlers(client *socketio.Socket, wakeups chan<- struct{}) error {
-	for _, event := range []types.EventName{"connect", types.EventName(autonomousInboxWakeEvent)} {
-		if err := client.On(event, func(...any) { signalAutonomousWake(wakeups) }); err != nil {
+// socketWakeHandlers maps the socket's events to the wake source: connect
+// and disconnect change its state, and an inbox wake signals it.
+func socketWakeHandlers(wake *relayWake) map[types.EventName]func(...any) {
+	return map[types.EventName]func(...any){
+		"connect":       func(...any) { wake.setConnected(true) },
+		"disconnect":    func(...any) { wake.setConnected(false) },
+		"connect_error": func(...any) { wake.setConnected(false) },
+		types.EventName(autonomousInboxWakeEvent): func(...any) { wake.signal() },
+	}
+}
+
+// registerSocketWakeHandlers subscribes the wake source to the socket.
+func registerSocketWakeHandlers(client *socketio.Socket, wake *relayWake) error {
+	for event, handler := range socketWakeHandlers(wake) {
+		if err := client.On(event, handler); err != nil {
 			return fmt.Errorf("subscribe to relay Socket.IO event: %w", err)
 		}
 	}

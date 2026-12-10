@@ -18,19 +18,29 @@ func registerInboxTools(server *mcp.Server, handlers toolHandlers) {
 	mcp.AddTool[acknowledgeInput, acknowledgeOutput](server, &mcp.Tool{Name: "acknowledge_message", Description: "Acknowledge a message after processing it; repeating the acknowledgement is safe", Annotations: &mcp.ToolAnnotations{IdempotentHint: true}}, handlers.acknowledgeMessage)
 }
 
-// readInbox returns unacknowledged encrypted messages for the authenticated agent.
+// readInbox returns unacknowledged encrypted messages for the authenticated
+// agent, or with ids_only just their IDs and routing fields.
 func (h toolHandlers) readInbox(ctx context.Context, _ *mcp.CallToolRequest, input inboxInput) (*mcp.CallToolResult, inboxOutput, error) {
 	id, err := agentID(ctx)
 	if err != nil {
 		return nil, inboxOutput{}, err
 	}
-	var messages []relay.Message
-	if session := sessionID(ctx); session > 0 {
-		messages, err = h.relay.SessionInbox(ctx, id, session, input.Limit)
-	} else {
-		messages, err = h.relay.Inbox(ctx, id, input.Limit)
-	}
+	messages, err := h.inboxMessages(ctx, id, input)
 	return nil, inboxOutput{Messages: messages}, toolError(err)
+}
+
+// inboxMessages reads the session's or the agent's inbox, or only its
+// routing fields when the caller asked for IDs.
+func (h toolHandlers) inboxMessages(ctx context.Context, agent int64, input inboxInput) ([]relay.Message, error) {
+	session := sessionID(ctx)
+	switch {
+	case input.IDsOnly:
+		return h.relay.InboxIDs(ctx, agent, session, input.Limit)
+	case session > 0:
+		return h.relay.SessionInbox(ctx, agent, session, input.Limit)
+	default:
+		return h.relay.Inbox(ctx, agent, input.Limit)
+	}
 }
 
 // readConversation returns one chronological page from a member conversation.

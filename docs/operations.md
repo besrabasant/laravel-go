@@ -46,6 +46,8 @@ SERVER_PORT=8000
 DATABASE_URL=postgres://relay:replace-me@db.internal/agent_relay?sslmode=require
 ```
 
+For MySQL or MariaDB (`mysql://` or `mariadb://`), the relay adds `interpolateParams=true` to `DATABASE_URL` unless the URL sets that option itself, so each query is one round trip instead of a server-side prepare, execute and close. Keep the default `utf8mb4` charset; set `interpolateParams=false` only to restore server-side prepared statements.
+
 Protect this environment file and database backups. Install the sample unit, then run migrations with the same environment as the service before starting it:
 
 ```sh
@@ -100,10 +102,12 @@ Do not claim successful backup/restore until the exact SQLCipher database and ma
 
 ## Message retention
 
-Messages are not deleted automatically. Preview the number of messages older than an RFC3339 cutoff:
+The scheduler (`schedule:work` or `schedule:run`) purges, once a day, messages older than thirty days that every recipient has acknowledged (`relay:messages:purge --retention=720h --delivered-only --force`). A message any recipient has not acknowledged is never purged automatically. It also removes, once a day, sessions retired or not seen for thirty days and answered, cancelled or expired session requests older than that (`relay:sessions:prune --retention=720h`); a session that an unacknowledged message or a pending request still names is kept.
+
+To purge by hand, preview the number of messages older than an RFC3339 cutoff:
 
 ```sh
 go run . relay:messages:purge --before=2025-01-01T00:00:00Z
 ```
 
-The command is a dry run unless `--force` is supplied. To permanently delete the matching messages and their inbox receipts, repeat the command with `--force`. The cutoff must be in the past. Back up the database first if the messages may be needed later.
+Pass `--retention=<age>` instead of `--before` for a cutoff relative to now, and `--delivered-only` to keep every message that still waits in an inbox. The command is a dry run unless `--force` is supplied. To permanently delete the matching messages and their inbox receipts, repeat the command with `--force`. The cutoff must be in the past. Back up the database first if the messages may be needed later.

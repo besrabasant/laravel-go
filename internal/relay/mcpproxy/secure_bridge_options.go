@@ -34,6 +34,13 @@ type SecureBridgeOptions struct {
 	// LiveClaimTimeout is how long an offered message may stay
 	// unacknowledged before the background turn; zero means the default.
 	LiveClaimTimeout time.Duration
+	// InboxPollConnected is the longest wait between inbox polls while the
+	// relay's Socket.IO wake events arrive; zero means
+	// [DefaultInboxPollConnected]. Set through --inbox-poll-connected.
+	InboxPollConnected time.Duration
+	// InboxPollDisconnected is the wait while they do not; zero means
+	// [DefaultInboxPollDisconnected]. Set through --inbox-poll-disconnected.
+	InboxPollDisconnected time.Duration
 	// TestRateLimits raises the per-peer hourly delivery budgets from 10 to
 	// [replydelivery.TestRateLimitPerPeerPerHour] for testing; set only
 	// through --test-rate-limits.
@@ -67,7 +74,7 @@ func (options SecureBridgeOptions) validate() error {
 	if options.OnlyConversation > 0 && !autonomousWorkerDisabled() {
 		return errors.New("--" + OnlyConversationFlag + " is accepted only for reply-turn child bridges started by the relay watcher")
 	}
-	return options.validateLiveDelivery()
+	return errors.Join(options.validateLiveDelivery(), options.validatePollIntervals())
 }
 
 // validateLiveDelivery refuses live delivery where it must not run: in a
@@ -86,6 +93,15 @@ func (options SecureBridgeOptions) validateLiveDelivery() error {
 		return errors.New("--live-session-delivery is not available on Windows")
 	case options.LiveClaimTimeout < 0:
 		return errors.New("--live-session-claim-timeout must not be negative")
+	}
+	return nil
+}
+
+// validatePollIntervals refuses negative poll intervals; zero selects the
+// default.
+func (options SecureBridgeOptions) validatePollIntervals() error {
+	if options.InboxPollConnected < 0 || options.InboxPollDisconnected < 0 {
+		return errors.New("--inbox-poll-connected and --inbox-poll-disconnected must not be negative")
 	}
 	return nil
 }

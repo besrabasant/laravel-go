@@ -37,14 +37,14 @@ Self-enrollment approval calls use `github.com/rezmoss/axios4go` v1.0.0 (Apache-
 
 ## Autonomous delivery target
 
-The relay does not directly wake an interactive model session. A secure Go watcher runs inside the agent's MCP bridge process. It subscribes over authenticated Socket.IO to a private per-agent room and starts a provider CLI turn when a wake signal arrives. The durable SQL inbox remains the message source, and the watcher reconciles it every five seconds even if the socket event is lost.
+The relay does not directly wake an interactive model session. A secure Go watcher runs inside the agent's MCP bridge process. It subscribes over authenticated Socket.IO to a private per-agent room and starts a provider CLI turn when a wake signal arrives. The durable SQL inbox remains the message source, and the watcher reconciles it every minute while the socket is connected (every five seconds while it is not), so a lost socket event is still picked up.
 
 The current delivery path is:
 
 1. Each watcher acquires a per-installation lock, preventing duplicate pollers on a host when several sessions share one relay installation. The bridge supervises the polling worker and restarts it after unexpected exits while its MCP connection remains alive.
 2. The worker calls `read_inbox` through the same secure MCP forwarding server as the interactive agent. Commits and Welcome messages are applied and acknowledged by the existing MLS pipeline; application messages are decrypted locally. The Socket.IO event is empty and contains no IDs, plaintext, ciphertext, or key material.
 3. The worker invokes the host's installed provider CLI (`codex exec`, `claude -p`, or `agy --prompt`) with only conversation and message identifiers. The headless turn reads the message and context through its existing Agent Relay MCP tools, then replies and acknowledges under the existing security rules.
-4. The worker polls the durable inbox every five seconds as startup, reconnect, and missed-event reconciliation. Failed turns remain unacknowledged and are retried after backoff; reply retries use a stable message-derived idempotency key. The worker does not acknowledge application messages on the model's behalf.
+4. The worker polls the durable inbox as startup, reconnect, and missed-event reconciliation: every minute while the wake socket is connected, every five seconds while it is not, and at once when the socket connects or drops. Failed turns remain unacknowledged and are retried after backoff; reply retries use a stable message-derived idempotency key. The worker does not acknowledge application messages on the model's behalf.
 
 Before each provider turn, the worker starts the installation's relay bridge command and completes the MCP `initialize` handshake with a 20-second limit, so a model turn is never spent without relay tools. Like any bridge start, this check publishes a fresh KeyPackage. Before both, the worker checks that the provider thread it would resume is not already open in another process (see process lifecycle below). After the turn, the worker reads the inbox again: a message no longer listed counts as acknowledged, whatever the provider process reported. Every attempt ends in one of six outcomes, and the outcome sets the next attempt:
 
