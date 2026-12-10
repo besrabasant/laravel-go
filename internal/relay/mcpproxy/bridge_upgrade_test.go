@@ -48,3 +48,29 @@ func fakeBridgeUpgrade(replaceErr error) (bridgeUpgrade, *bool) {
 		},
 	}, started
 }
+
+// TestAFailedReplacementTriesADetachedSuccessorFirst starts no child when
+// the detached successor takes over (its Replace never returns then).
+func TestAFailedReplacementTriesADetachedSuccessorFirst(t *testing.T) {
+	upgrade, started := fakeBridgeUpgrade(errors.New("exec failed"))
+	detached := false
+	upgrade.detach = func(*bridgeupgrade.StdioTransport, func()) error {
+		detached = true
+		return errors.New("successor failed")
+	}
+	if !upgrade.moveOnto(t.Context(), nil, func() {}) || !detached || !*started {
+		t.Fatalf("detached %v, child started %v; want both tried in order", detached, *started)
+	}
+}
+
+// TestABusySessionIsNotDetached leaves a busy session for the next check.
+func TestABusySessionIsNotDetached(t *testing.T) {
+	upgrade, started := fakeBridgeUpgrade(bridgeupgrade.ErrBusy)
+	upgrade.detach = func(*bridgeupgrade.StdioTransport, func()) error {
+		t.Fatal("a busy session was detached")
+		return nil
+	}
+	if upgrade.moveOnto(t.Context(), nil, func() {}) || *started {
+		t.Fatal("a busy session was moved")
+	}
+}
