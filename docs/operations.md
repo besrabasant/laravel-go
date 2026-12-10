@@ -46,6 +46,8 @@ SERVER_PORT=8000
 DATABASE_URL=postgres://relay:replace-me@db.internal/agent_relay?sslmode=require
 ```
 
+For MySQL or MariaDB (`mysql://` or `mariadb://`), the relay adds `interpolateParams=true` to `DATABASE_URL` unless the URL sets that option itself, so each query is one round trip instead of a server-side prepare, execute and close. Keep the default `utf8mb4` charset; set `interpolateParams=false` only to restore server-side prepared statements.
+
 Protect this environment file and database backups. Install the sample unit, then run migrations with the same environment as the service before starting it:
 
 ```sh
