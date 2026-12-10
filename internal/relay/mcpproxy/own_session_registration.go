@@ -42,10 +42,19 @@ func startOwnSession(ctx context.Context, remote *mcp.ClientSession, client rela
 				return
 			}
 		}
-		for waitFor(ctx, sessionHeartbeat) {
+		keepSessionOnline(ctx, remote, relayActivity)
+	}()
+}
+
+// keepSessionOnline calls who_am_i only when the bridge made no other
+// relay call for a heartbeat interval; any call already marks the session
+// seen, so a bridge whose pollers call the relay sends no heartbeat.
+func keepSessionOnline(ctx context.Context, remote *mcp.ClientSession, activity *relayActivityClock) {
+	for waitFor(ctx, activity.heartbeatWait(time.Now(), sessionHeartbeat)) {
+		if activity.heartbeatDue(time.Now(), sessionHeartbeat) {
 			_, _ = remote.CallTool(ctx, &mcp.CallToolParams{Name: "who_am_i", Arguments: map[string]any{}})
 		}
-	}()
+	}
 }
 
 // registerOwnSession registers once and stores the credential.

@@ -19,8 +19,11 @@ import (
 const keyPackageStockCheckInterval = 2 * time.Minute
 
 // restockKeyPackagesWhileConnected publishes a new KeyPackage soon after
-// the last one is used, until ctx ends.
-func restockKeyPackagesWhileConnected(ctx context.Context, remote *mcp.ClientSession, helper MLSClient) {
+// the last one is used, until ctx ends. Only the bridge holding lease
+// checks; every bridge of an installation shares one agent and one stock,
+// so the others skip the check and take over when the holder exits.
+func restockKeyPackagesWhileConnected(ctx context.Context, remote *mcp.ClientSession, helper MLSClient, lease *installationLease) {
+	defer lease.Release()
 	ticker := time.NewTicker(keyPackageStockCheckInterval)
 	defer ticker.Stop()
 	for {
@@ -28,7 +31,9 @@ func restockKeyPackagesWhileConnected(ctx context.Context, remote *mcp.ClientSes
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			restockIfEmpty(ctx, remote, helper)
+			if lease.Holds() {
+				restockIfEmpty(ctx, remote, helper)
+			}
 		}
 	}
 }

@@ -17,24 +17,6 @@ import (
 	"app/internal/relay"
 )
 
-type bearerTransport struct {
-	base  http.RoundTripper
-	token string
-}
-
-func (transport bearerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	clone := request.Clone(request.Context())
-	clone.Header = request.Header.Clone()
-	if clone.Header == nil {
-		clone.Header = make(http.Header)
-	}
-	clone.Header.Set("Authorization", "Bearer "+transport.token)
-	if credential := ownSession.Load(); credential != nil {
-		clone.Header.Set(relaySessionHeader, credential.header())
-	}
-	return transport.base.RoundTrip(clone)
-}
-
 // Run exposes the relay's remote MCP tools over the local client's stdio transport.
 func Run(ctx context.Context, relayURL, token string) error {
 	remote, err := ConnectRemote(ctx, relayURL, token)
@@ -149,7 +131,7 @@ func startKeyPackageRefresh(ctx context.Context, remote *mcp.ClientSession, cryp
 	}
 	refreshScheduleContext, stopRefreshSchedule := context.WithCancel(ctx)
 	go refreshKeyPackagesWhileConnected(refreshScheduleContext, remote, crypto, err != nil)
-	go restockKeyPackagesWhileConnected(refreshScheduleContext, remote, crypto)
+	go restockKeyPackagesWhileConnected(refreshScheduleContext, remote, crypto, newInstallationMaintenanceLease(crypto.InstallationID))
 	return stopRefreshSchedule
 }
 
