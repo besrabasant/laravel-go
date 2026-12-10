@@ -32,9 +32,12 @@ type Service struct {
 	budgetLock        BudgetLock
 	registrations     SessionRegistrationBudget
 	keyPackageCounter KeyPackageCounter
+	// touches skips last-seen writes a session made within the touch interval.
+	touches *sessionTouchThrottle
 }
 
 // NewRelayService constructs the application service from its storage ports.
 func NewRelayService(agents AgentStore, conversations ConversationStore, messages MessageStore, keyPackages KeyPackageStore, memberships MembershipStore, notifier MessageNotifier) *Service {
-	return &Service{agents: agents, conversations: conversations, messages: messages, keyPackages: keyPackages, memberships: memberships, notifier: notifier}
+	return &Service{agents: agents, conversations: conversations, messages: messages, keyPackages: keyPackages, memberships: memberships, notifier: notifier,
+		touches: newSessionTouchThrottle(sessionTouchInterval)}
 }
