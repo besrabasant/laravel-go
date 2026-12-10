@@ -30,7 +30,7 @@ func startSessionOfferPoller(ctx context.Context, remote *mcp.ClientSession, bri
 		return
 	}
 	poller := &sessionOfferPoller{
-		inbox: mcpRoutedInbox{remote: remote}, sink: sink, offered: map[int64]offerKind{},
+		inbox: newMCPRoutedInbox(remote), sink: sink, offered: map[int64]offerKind{},
 		wake: bridge.wake, wakeups: bridge.wake.Subscribe(), intervals: bridge.pollIntervals,
 	}
 	go poller.run(ctx)

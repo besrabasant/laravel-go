@@ -48,19 +48,33 @@ type routedItem struct {
 	TargetSessionID int64 `json:"target_session_id"`
 }
 
-// poll offers each new message routed to this window once.
+// poll offers each new message routed to this window once. Pending
+// questions are listed only when something is routed to this window.
 func (poller *sessionOfferPoller) poll(ctx context.Context, credential *sessionCredential) error {
 	items, err := poller.inbox.RoutedItems(ctx)
 	if err != nil {
 		return err
 	}
+	mine := itemsFor(items, credential.ID)
+	if len(mine) == 0 {
+		return nil
+	}
 	questions := poller.inbox.PendingQuestions(ctx)
-	for _, item := range items {
-		if item.TargetSessionID == credential.ID {
-			err = errors.Join(err, poller.offerOnce(ctx, item, credential.ProviderKey, questions[item.ID]))
-		}
+	for _, item := range mine {
+		err = errors.Join(err, poller.offerOnce(ctx, item, credential.ProviderKey, questions[item.ID]))
 	}
 	return err
+}
+
+// itemsFor keeps the items targeted to sessionID.
+func itemsFor(items []routedItem, sessionID int64) []routedItem {
+	var mine []routedItem
+	for _, item := range items {
+		if item.TargetSessionID == sessionID {
+			mine = append(mine, item)
+		}
+	}
+	return mine
 }
 
 // offerOnce offers an item once as a message, and once more as a question

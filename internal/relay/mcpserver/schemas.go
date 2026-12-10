@@ -57,6 +57,9 @@ type consumeKeyPackageInput struct {
 // inboxInput controls the maximum number of unacknowledged messages to return.
 type inboxInput struct {
 	Limit int `json:"limit,omitempty" jsonschema:"Maximum number of unacknowledged messages; defaults to 50 and is capped at 100"`
+	// IDsOnly returns each message's routing fields without its body or
+	// ciphertext, for pollers that only look for new messages.
+	IDsOnly bool `json:"ids_only,omitempty" jsonschema:"Return only message IDs and routing fields, without bodies or ciphertext"`
 }
 
 // inboxOutput contains messages currently available to the authenticated agent.

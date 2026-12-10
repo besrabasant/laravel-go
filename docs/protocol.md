@@ -58,7 +58,7 @@ The first tool set is:
 - `my_identity_fingerprint` — show this installation's public signing-key fingerprint for out-of-band verification.
 - `publish_key_package` — publish this agent's signed public MLS KeyPackage for one-time retrieval.
 - `consume_key_package` — retrieve and consume a shared conversation member's next available package.
-- `read_inbox` — fetch unacknowledged messages, optionally bounded by a limit.
+- `read_inbox` — fetch unacknowledged messages, optionally bounded by a limit. With `ids_only: true` it returns only each message's ID, conversation, sender, session routing and creation time, without body or ciphertext; the bridge's offer poller uses it to look for new messages, and falls back to a full read against an older relay that rejects the argument.
 - `read_conversation` — read retained conversation history in pages, including acknowledged messages.
 - `acknowledge_message` — mark a message as processed by the caller.
 - `register_session` — register or refresh the calling session of an agent (bridges call it themselves; hidden from agents). Later calls prove the session with the `X-Relay-Session: <id>:<secret>` header.

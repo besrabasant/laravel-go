@@ -48,6 +48,7 @@ type SessionStore interface {
 	TouchSession(ctx context.Context, sessionID int64, now time.Time) error
 	RevokeSession(ctx context.Context, sessionID int64, at time.Time) error
 	SessionInbox(ctx context.Context, agentID, sessionID int64, limit int) ([]Message, error)
+	InboxIDs(ctx context.Context, agentID, sessionID int64, limit int) ([]Message, error)
 	AcknowledgeAsSession(ctx context.Context, messageID, agentID, sessionID int64) error
 }
 
