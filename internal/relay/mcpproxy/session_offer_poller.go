@@ -6,15 +6,6 @@ package mcpproxy
 import (
 	"context"
 	"errors"
-	"time"
-)
-
-// sessionOfferInterval is how often a window's bridge looks for messages
-// the relay routed to that window when the relay's wake events are not
-// available; sessionOfferFallback when they are.
-const (
-	sessionOfferInterval = 5 * time.Second
-	sessionOfferFallback = 60 * time.Second
 )
 
 // sessionOfferPoller offers the messages the relay routed to this window
@@ -25,10 +16,11 @@ type sessionOfferPoller struct {
 	inbox   routedInbox
 	sink    routedOfferSink
 	offered map[int64]offerKind
-	// wakeups receives the relay's inbox wake events; interval is the
-	// longest wait between looks.
-	wakeups  chan struct{}
-	interval time.Duration
+	// wake is the bridge's shared wake source and wakeups its
+	// subscription; intervals are the longest waits between looks.
+	wake      *relayWake
+	wakeups   <-chan struct{}
+	intervals pollIntervals
 }
 
 // offerKind is how a message was last offered to the window.

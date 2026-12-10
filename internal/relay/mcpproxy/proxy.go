@@ -106,7 +106,7 @@ func servePreparedSecureBridge(ctx context.Context, remote *mcp.ClientSession, r
 	defer stopWorkers()
 	stopKeyPackageRefresh := startKeyPackageRefresh(workers, remote, crypto)
 	defer stopKeyPackageRefresh()
-	bridge := newWatcherBridge(relayURL, token, client, crypto, options)
+	bridge := newWakingWatcherBridge(workers, relayURL, token, client, crypto, options)
 	defer startSessionWork(workers, remote, bridge)()
 	if err := startOptionalAutonomousInbox(workers, prepared.server, bridge, options.Autonomous); err != nil {
 		return err
