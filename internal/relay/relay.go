@@ -34,6 +34,8 @@ type Service struct {
 	keyPackageCounter KeyPackageCounter
 	// touches skips last-seen writes a session made within the touch interval.
 	touches *sessionTouchThrottle
+	// retention deletes delivered messages and ended sessions.
+	retention RetentionStore
 }
 
 // NewRelayService constructs the application service from its storage ports.
